@@ -67,17 +67,17 @@ test("parseArgs: --remote は値を取らないフラグ", () => {
   assert.deepEqual(parseArgs(["--config", "w.toml"]), { remote: false, config: "w.toml" });
 });
 
-test("buildTestDataEntries: 参加者ごとに受付QR用のログインキーが検証できる形で入り、管理者には入らない", () => {
+test("buildTestDataEntries: 参加者ごとに受付QR用のログインキーがサーバーと同じ形で入り、管理者には入らない", () => {
   const entries = Object.fromEntries(buildTestDataEntries({ ...base, count: 2 }));
   const stored = JSON.parse(entries["__scalars__/accounts-login-key/test-user-01"]);
-  assert.equal(stored.hash, hashPassword(deriveLoginKey("test-user-01"), stored.salt));
+  assert.deepEqual(stored, { key: deriveLoginKey("test-user-01") });
   assert.equal(entries["__scalars__/accounts-login-key/admin"], undefined);
 });
 
 test("buildTestDataEntries: 渡したログインキーを優先する(リモートはランダム値)", () => {
   const entries = Object.fromEntries(buildTestDataEntries({ ...base, count: 1, loginKeys: { "test-user-01": "random-key-value" } }));
   const stored = JSON.parse(entries["__scalars__/accounts-login-key/test-user-01"]);
-  assert.equal(stored.hash, hashPassword("random-key-value", stored.salt));
+  assert.deepEqual(stored, { key: "random-key-value" });
 });
 
 test("deriveLoginKey: 決定的で、IDごとに異なる64桁のhex", () => {

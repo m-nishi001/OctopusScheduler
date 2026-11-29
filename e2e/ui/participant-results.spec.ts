@@ -1,4 +1,4 @@
-import { adminRpc, createSession, expect, newDevice, test } from "./fixtures";
+import { adminRpc, createSession, expect, newDevice, test, issueLoginKey } from "./fixtures";
 import { fakeHost } from "./helpers/fake-host";
 import { expectNoHorizontalOverflow } from "./helpers/responsive";
 
@@ -22,7 +22,7 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ request }) => {
   for (const [i, id] of ids.entries()) {
     await adminRpc(request, "accounts_addMember", { id, name: NAMES[i] });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

@@ -62,13 +62,13 @@ export class AccountsRepository {
     return this.accountsApi.login({ id, password });
   }
 
-  /** 参加者の受付QR用ログインキーを(再)発行する。平文は戻り値でしか見られない。 */
-  async issueLoginKey(id: string): Promise<string> {
-    return (await this.accountsApi.issueLoginKey({ id })).key;
+  /** 参加者の受付QR用ログインキー(id → キー)。発行済みなら同じキーが返り、未発行の人だけ新しく作られる。 */
+  async issueLoginKeys(ids: string[]): Promise<Record<string, string>> {
+    return (await this.accountsApi.issueLoginKeys({ ids })).keys;
   }
 
-  async revokeLoginKey(id: string): Promise<void> {
-    return this.accountsApi.revokeLoginKey({ id });
+  async revokeLoginKeys(ids: string[], options?: { revokeSessions?: boolean }): Promise<void> {
+    return this.accountsApi.revokeLoginKeys({ ids, revokeSessions: options?.revokeSessions });
   }
 
   async loginWithKey(id: string, key: string): Promise<LoginResult> {

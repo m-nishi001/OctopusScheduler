@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { makeBadgePng } from "../../scripts/seed-content.js";
-import { ADMIN_TOKEN, adminRpc, createSession, expect, newDevice, openAdvanced, publishPortal, test } from "./fixtures";
+import { ADMIN_TOKEN, adminRpc, createSession, expect, newDevice, openAdvanced, publishPortal, test, issueLoginKey } from "./fixtures";
 
 /**
  * 名簿の顔写真: 管理者が名簿エディタでメンバーに写真を付けると、一覧にサムネイルが出て、
@@ -29,7 +29,7 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: nameOf(id) });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 
@@ -155,7 +155,7 @@ test.describe("名簿の顔写真", () => {
     await adminRpc(request, "accounts_deleteMember", { id: ids[2] });
     expect(await photoExists(request, hash)).toBe(false);
     await adminRpc(request, "accounts_addMember", { id: ids[2], name: nameOf(ids[2]) });
-    keys.set(ids[2], (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id: ids[2] })).key);
+    keys.set(ids[2], await issueLoginKey(request, ids[2]));
   });
 
   test("写真つきのメンバーがエントリーすると、会場の画面(エントリーのステージ)にその写真が出る。写真の無い人は頭文字", async ({ browser, request }) => {

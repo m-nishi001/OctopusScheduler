@@ -25,7 +25,7 @@ import type {
   AddMemberArgs,
   DeleteMemberArgs,
   GetSessionArgs,
-  IssueLoginKeyArgs,
+  IssueLoginKeysArgs,
   ListMembersArgs,
   LoginArgs,
   LoginWithKeyArgs,
@@ -34,7 +34,7 @@ import type {
   PutMemberPhotoArgs,
   AccountsEndpointName,
   ApplyRosterArgs,
-  RevokeLoginKeyArgs,
+  RevokeLoginKeysArgs,
   SetPasswordArgs,
   UpdateMemberArgs,
 } from "./accounts-api-contract";
@@ -47,7 +47,7 @@ import {
   getRosterUsage,
   getSession,
   InvalidCredentialsError,
-  issueLoginKey,
+  issueLoginKeys,
   listAccounts,
   LoginLockedError,
   listMembers,
@@ -55,7 +55,7 @@ import {
   loginWithKey,
   logout,
   applyRoster,
-  revokeLoginKey,
+  revokeLoginKeys,
   setPassword,
   updateMember,
 } from "./accounts-use-cases";
@@ -83,8 +83,8 @@ declare let _accounts_existsMemberPhotos: (args: MemberPhotoHashesArgs) => Promi
 declare let _accounts_getMemberPhotos: (args: MemberPhotoHashesArgs) => Promise<string>;
 declare let _accounts_setPassword: (args: SetPasswordArgs) => Promise<string>;
 declare let _accounts_login: (args: LoginArgs) => Promise<string>;
-declare let _accounts_issueLoginKey: (args: IssueLoginKeyArgs) => Promise<string>;
-declare let _accounts_revokeLoginKey: (args: RevokeLoginKeyArgs) => Promise<string>;
+declare let _accounts_issueLoginKeys: (args: IssueLoginKeysArgs) => Promise<string>;
+declare let _accounts_revokeLoginKeys: (args: RevokeLoginKeysArgs) => Promise<string>;
 declare let _accounts_loginWithKey: (args: LoginWithKeyArgs) => Promise<string>;
 declare let _accounts_logout: (args: LogoutArgs) => Promise<string>;
 declare let _accounts_getSession: (args: GetSessionArgs) => Promise<string>;
@@ -146,13 +146,13 @@ _accounts_login = async (args: LoginArgs): Promise<string> => {
   }
 };
 
-_accounts_issueLoginKey = async (args: IssueLoginKeyArgs): Promise<string> => {
-  return respond(() => issueLoginKey(resolveDeps(), args));
+_accounts_issueLoginKeys = async (args: IssueLoginKeysArgs): Promise<string> => {
+  return respond(() => issueLoginKeys(resolveDeps(), args));
 };
 
-_accounts_revokeLoginKey = async (args: RevokeLoginKeyArgs): Promise<string> => {
+_accounts_revokeLoginKeys = async (args: RevokeLoginKeysArgs): Promise<string> => {
   return respond(async () => {
-    await revokeLoginKey(resolveDeps(), args);
+    await revokeLoginKeys(resolveDeps(), args);
   });
 };
 
@@ -197,8 +197,8 @@ _accounts_getMemberPhotos = secureMember(_accounts_getMemberPhotos);
 _accounts_setPassword = secure("admin", _accounts_setPassword);
 _accounts_login = secure("public", _accounts_login);
 // キーの発行・失効は管理者のみ。キーでのログインは入口なので公開(キーそのものが資格情報)。
-_accounts_issueLoginKey = secure("admin", _accounts_issueLoginKey);
-_accounts_revokeLoginKey = secure("admin", _accounts_revokeLoginKey);
+_accounts_issueLoginKeys = secure("admin", _accounts_issueLoginKeys);
+_accounts_revokeLoginKeys = secure("admin", _accounts_revokeLoginKeys);
 _accounts_loginWithKey = secure("public", _accounts_loginWithKey);
 _accounts_logout = secure("public", _accounts_logout);
 _accounts_getSession = secure("public", _accounts_getSession);
@@ -217,8 +217,8 @@ export const ACCOUNTS_HANDLERS: Record<AccountsEndpointName, (args: any) => Prom
   getMemberPhotos: _accounts_getMemberPhotos,
   setPassword: _accounts_setPassword,
   login: _accounts_login,
-  issueLoginKey: _accounts_issueLoginKey,
-  revokeLoginKey: _accounts_revokeLoginKey,
+  issueLoginKeys: _accounts_issueLoginKeys,
+  revokeLoginKeys: _accounts_revokeLoginKeys,
   loginWithKey: _accounts_loginWithKey,
   logout: _accounts_logout,
   getSession: _accounts_getSession,

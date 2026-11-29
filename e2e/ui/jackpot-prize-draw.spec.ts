@@ -1,4 +1,4 @@
-import { adminRpc, createSession, expect, joinPortalAs, newDevice, openAdvanced, seedJackpot, test } from "./fixtures";
+import { adminRpc, createSession, expect, joinPortalAs, newDevice, openAdvanced, seedJackpot, test, issueLoginKey } from "./fixtures";
 import { advanceUntilStop, pressStop } from "./helpers/jackpot-console";
 import { captureTimeline, expectAnimating } from "./helpers/motion";
 import type { Page } from "@playwright/test";
@@ -21,7 +21,7 @@ let memberKey = "";
 
 test.beforeAll(async ({ request }) => {
   await adminRpc(request, "accounts_addMember", MEMBER);
-  memberKey = (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id: MEMBER.id })).key;
+  memberKey = await issueLoginKey(request, MEMBER.id);
 });
 test.afterAll(async ({ request }) => {
   for (const sessionId of sessionIds) await adminRpc(request, "sessionHub_closeSession", { sessionId }).catch(() => undefined);

@@ -1,5 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
-import { ADMIN_ID, ADMIN_PASSWORD, adminRpc, expect, newDevice, test } from "./fixtures";
+import { ADMIN_ID, ADMIN_PASSWORD, adminRpc, expect, issueLoginKey, newDevice, test } from "./fixtures";
+import { downloadBy, expectQrPng, qrLoginUrlOf } from "./helpers/member-qr";
 
 /**
  * 受付QR(参加者個別のログインキー)と、役割(管理者 / 参加者)ごとの入口の出し分け。
@@ -20,8 +21,7 @@ async function createParticipants(request: APIRequestContext) {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: `参加者${id.slice(-2)}` });
     await adminRpc(request, "accounts_setPassword", { id, password: PASSWORD });
-    const { key } = await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id });
-    keys.set(id, key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 }
 
@@ -80,31 +80,55 @@ test.describe("受付QRでのログイン", () => {
     await d.context.close();
   });
 
-  test("再発行すると古いキーは使えず、新しいキーで入れる。失効しても使えない", async ({ browser, request }) => {
+  test("出力し直しても同じQRで入れる。無効化すると古いQRは使えず、次に出力した新しいQRで入れる", async ({ browser, request }) => {
     const id = ids[1];
-    const old = keys.get(id)!;
-    const { key } = await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id });
-    keys.set(id, key);
+    const first = keys.get(id)!;
+    expect(await issueLoginKey(request, id)).toBe(first);
 
-    const a = await newDevice(browser, { mobile: true });
-    await a.page.goto(qrUrl(id, old));
-    await expect(a.page.getByText("QRコードでログインできませんでした")).toBeVisible();
-    await a.context.close();
+    /** 別のスマホでQRのURLを開き、入れるかどうかを確かめる。 */
+    const scan = async (key: string, accepted: boolean) => {
+      const d = await newDevice(browser, { mobile: true });
+      await d.page.goto(qrUrl(id, key));
+      if (accepted) await expect(d.page.getByTestId("home-greeting")).toBeVisible();
+      else await expect(d.page.getByText("QRコードでログインできませんでした")).toBeVisible();
+      await d.context.close();
+    };
+    await scan(first, true);
 
-    const b = await newDevice(browser, { mobile: true });
-    await b.page.goto(qrUrl(id, key));
-    await expect(b.page.getByTestId("home-greeting")).toBeVisible();
-    await b.context.close();
+    await adminRpc(request, "accounts_revokeLoginKeys", { ids: [id] });
+    await scan(first, false);
 
-    await adminRpc(request, "accounts_revokeLoginKey", { id });
-    const c = await newDevice(browser, { mobile: true });
-    await c.page.goto(qrUrl(id, key));
-    await expect(c.page.getByText("QRコードでログインできませんでした")).toBeVisible();
-    await c.context.close();
+    const next = await issueLoginKey(request, id);
+    keys.set(id, next);
+    expect(next).not.toBe(first);
+    await scan(first, false);
+    await scan(next, true);
+  });
+
+  test("無効化で「セッションも終了する」を選んだときだけ、ログイン中の端末がログアウトになる", async ({ browser, request }) => {
+    const id = ids[3];
+    const d = await newDevice(browser, { mobile: true });
+    await d.page.goto(qrUrl(id, await issueLoginKey(request, id)));
+    await expect(d.page.getByTestId("home-greeting")).toBeVisible();
+    const token = (await d.page.evaluate(() => localStorage.getItem("octopus-session-token")))!;
+    const session = async () => {
+      const res = await d.page.request.post("/rpc", { data: { name: "accounts_getSession", args: { token } } });
+      return (await res.json()).data as { id: string } | null;
+    };
+
+    await adminRpc(request, "accounts_revokeLoginKeys", { ids: [id] });
+    expect((await session())?.id).toBe(id);
+
+    await issueLoginKey(request, id);
+    await adminRpc(request, "accounts_revokeLoginKeys", { ids: [id], revokeSessions: true });
+    expect(await session()).toBeNull();
+    await d.page.reload();
+    await expect(d.page).toHaveURL(/#\/login/);
+    await d.context.close();
   });
 
   test("管理者には受付QRを発行できない", async ({ request }) => {
-    await expect(adminRpc(request, "accounts_issueLoginKey", { id: ADMIN_ID })).rejects.toThrow(/non-admin/);
+    await expect(adminRpc(request, "accounts_issueLoginKeys", { ids: [ADMIN_ID] })).rejects.toThrow(/non-admin/);
   });
 });
 
@@ -136,8 +160,8 @@ test.describe("役割ごとの入口", () => {
     await expect(d.page.getByTestId("home-greeting")).toBeVisible();
     const token = await d.page.evaluate(() => localStorage.getItem("octopus-session-token"));
     expect(token).toBeTruthy();
-    for (const name of ["accounts_listAccounts", "accounts_issueLoginKey", "accounts_setPassword", "sessionHub_listSessions"]) {
-      const res = await d.page.request.post("/rpc", { data: { name, args: { __octopusAuth: token, args: { id, password: "hacked-password-1" } } } });
+    for (const name of ["accounts_listAccounts", "accounts_issueLoginKeys", "accounts_revokeLoginKeys", "accounts_setPassword", "sessionHub_listSessions"]) {
+      const res = await d.page.request.post("/rpc", { data: { name, args: { __octopusAuth: token, args: { id, ids: [id], password: "hacked-password-1" } } } });
       const body = await res.text();
       expect(body, name).toContain("Unauthorized");
     }
@@ -159,44 +183,66 @@ test.describe("役割ごとの入口", () => {
 });
 
 test.describe("管理画面からの受付QR発行", () => {
-  test("参加者の行から発行するとQRが表示され、閉じると表示できない。再発行は確認が要る", async ({ browser, request }) => {
+  test("編集画面からPNGを出力でき、出力し直しても同じ画像。無効化は確認が要り、次の出力は新しいQRになる", async ({ browser, request }) => {
     const id = ids[2];
-    await adminRpc(request, "accounts_revokeLoginKey", { id });
+    await adminRpc(request, "accounts_revokeLoginKeys", { ids: [id] });
     const admin = await newDevice(browser, { signedIn: true });
     const external: string[] = [];
     admin.page.on("request", (req) => {
-      if (new URL(req.url()).host !== new URL(process.env.BASE!).host) external.push(req.url());
+      const url = new URL(req.url());
+      if (url.protocol.startsWith("http") && url.host !== new URL(process.env.BASE!).host) external.push(req.url());
     });
-    await admin.page.goto("/#/settings");
-    await admin.page.getByRole("tab", { name: "メンバー" }).click();
+    await admin.page.goto("/#/settings?tab=members");
     const row = admin.page.locator("tbody tr", { hasText: id });
     await expect(row).toContainText("未発行");
+    await row.getByRole("button", { name: "編集" }).click();
+    const field = admin.page.getByTestId("member-qr-field");
+    const png = field.getByTestId("member-qr-png");
+    await expect(field).toContainText("受付QR: 未発行");
+    await expect(png).toHaveText("QRを発行してダウンロード");
 
-    await row.getByRole("button", { name: /受付QRを発行/ }).click();
-    const sheet = admin.page.getByTestId("login-qr-sheet");
-    await expect(sheet.locator("img")).toHaveAttribute("src", /^data:image\/gif/);
-    await expect(sheet).toContainText(`ID: ${id}`);
-    // QRはブラウザ内で作り、外部のQR生成サービスへは送らない
-    expect(external.filter((u) => /qrserver|qr/i.test(u))).toEqual([]);
-
-    await admin.page.getByRole("button", { name: "閉じる" }).first().click();
-    await expect(sheet).toHaveCount(0);
+    const first = await downloadBy(admin.page, png);
+    expect(first.filename).toBe(`${id}_参加者03.png`);
+    await expect(png).toHaveText("QRを再ダウンロード(同じQR)");
     await expect(row).toContainText("発行済み");
+    const firstKey = await issueLoginKey(request, id);
+    expectQrPng(first.bytes, await qrLoginUrlOf(admin.page, request, id, firstKey));
+    expect((await downloadBy(admin.page, png)).bytes.equals(first.bytes)).toBe(true);
 
-    // 再発行は確認ダイアログが出て、キャンセルすれば何も起きない
-    await row.getByRole("button", { name: /受付QRを再発行/ }).click();
-    await admin.page.getByRole("button", { name: "キャンセル" }).click();
-    await expect(sheet).toHaveCount(0);
+    // 確認でキャンセルすれば、何も起きない
+    const confirm = admin.page.getByRole("dialog", { name: "受付QRの無効化" });
+    await field.getByTestId("member-qr-invalidate").click();
+    await expect(confirm).toContainText("参加者03さんの受付QRを無効化します");
+    await confirm.getByRole("button", { name: "キャンセル" }).click();
+    await expect(confirm).toBeHidden();
+    await expect(field).toContainText("受付QR: 発行済み");
+
+    await field.getByTestId("member-qr-invalidate").click();
+    await confirm.getByRole("button", { name: "無効化", exact: true }).click();
+    await expect(field).toContainText("無効化しました。新しいQRは[QRを発行してダウンロード]から発行できます");
+    await expect(field).toContainText("受付QR: 未発行");
+
+    const second = await downloadBy(admin.page, png);
+    await expect(field).toContainText("受付QR: 発行済み");
+    const secondKey = await issueLoginKey(request, id);
+    expect(secondKey).not.toBe(firstKey);
+    expect(second.bytes.equals(first.bytes)).toBe(false);
+    expectQrPng(second.bytes, await qrLoginUrlOf(admin.page, request, id, secondKey));
+    keys.set(id, secondKey);
+    // QRはブラウザ内で作り、キーを外部へ送らない
+    expect(external.filter((u) => /qr/i.test(u) || u.includes(firstKey) || u.includes(secondKey))).toEqual([]);
     await admin.context.close();
   });
 
-  test("管理者の行には発行ボタンが出ない", async ({ browser }) => {
+  test("管理者の行は受付QRが「—」で、行にも編集画面にも受付QRの操作が出ない", async ({ browser }) => {
     const admin = await newDevice(browser, { signedIn: true });
-    await admin.page.goto("/#/settings");
-    await admin.page.getByRole("tab", { name: "メンバー" }).click();
+    await admin.page.goto("/#/settings?tab=members");
     const row = admin.page.locator("tbody tr", { hasText: ADMIN_ID }).first();
-    await expect(row).toBeVisible();
-    await expect(row.getByRole("button", { name: /受付QR/ })).toHaveCount(0);
+    await expect(row.locator('td[data-label="受付QR"]')).toHaveText("—");
+    await expect(row.getByRole("button", { name: /QR/ })).toHaveCount(0);
+    await row.getByRole("button", { name: "編集" }).click();
+    await expect(admin.page.getByTestId("member-is-admin")).toBeVisible();
+    await expect(admin.page.getByTestId("member-qr-field")).toHaveCount(0);
     await admin.context.close();
   });
 });
@@ -204,7 +250,7 @@ test.describe("管理画面からの受付QR発行", () => {
 test.describe("受付の混雑", () => {
   test(`${CROWD}人が同時にQRを読み取っても、全員が自分の名前でログインできる`, async ({ browser, request }) => {
     // 直前までのテストで失効・再発行したキーに依存しないよう、全員のキーを発行し直す
-    for (const id of ids) keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    for (const id of ids) keys.set(id, await issueLoginKey(request, id));
 
     const devices = await Promise.all(ids.map(() => newDevice(browser, { mobile: true })));
     // 受付で一斉に読み取った状況: 全員のログインを同時に始める

@@ -1,5 +1,5 @@
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
-import { acceptConfirm, adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, route, seedJackpot, test, type Device } from "./fixtures";
+import { acceptConfirm, adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, route, seedJackpot, test, type Device, issueLoginKey } from "./fixtures";
 
 /**
  * ジャックポットの抽選状態(当選者・景品の在庫・確変の予定)は、ホストの端末ではなくセッションの結果ファイル(サーバー)が正本。
@@ -40,7 +40,7 @@ const revealedCount = async (request: APIRequestContext, sessionId: string) =>
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: nameOf(id) });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

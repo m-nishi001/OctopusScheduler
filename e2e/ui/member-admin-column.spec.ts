@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
-import { ADMIN_ID, adminRpc, expect, newDevice, test } from "./fixtures";
+import { ADMIN_ID, adminRpc, expect, newDevice, test, issueLoginKey } from "./fixtures";
 
 /**
  * 設定>メンバーの CSV の「管理者」列(あり/なし)。
@@ -31,7 +31,7 @@ test.afterAll(async ({ request }) => {
 test.describe("名簿 CSV の管理者列", () => {
   test("あり で管理者になり(新しい人も)、受付QRのキーが消える。なし で外れる", async ({ browser, request }) => {
     await adminRpc(request, "accounts_addMember", { id: PROMOTED, name: "管理候補" });
-    await adminRpc(request, "accounts_issueLoginKey", { id: PROMOTED });
+    await issueLoginKey(request, PROMOTED);
     expect((await accounts(request)).find((m) => m.id === PROMOTED)).toMatchObject({ hasLoginKey: true });
 
     const admin = await newDevice(browser, { signedIn: true });

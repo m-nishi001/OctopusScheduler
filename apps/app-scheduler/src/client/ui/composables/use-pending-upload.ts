@@ -10,11 +10,15 @@ import { diffPending, fromEntries, toCatalog } from "@model/media/media-catalog"
  */
 export function usePendingUpload() {
   const count = ref<number | null>(null);
+  // 数え直しは並行して走り、サーバーの応答は始めた順に返るとは限らない。最後に始めた回の結果だけを反映する。
+  let latest = 0;
 
   const refresh = async () => {
+    const run = ++latest;
     try {
       const repository = container.resolve(AssetRepository);
       const [local, remote] = await Promise.all([repository.readEntries(), repository.listRemote()]);
+      if (run !== latest) return;
       count.value = diffPending(fromEntries(local), toCatalog(remote), Infinity, new Set()).pending.length;
     } catch (error) {
       console.warn("未アップロードの件数を数えられませんでした", error);

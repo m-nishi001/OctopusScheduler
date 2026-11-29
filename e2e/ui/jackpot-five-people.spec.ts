@@ -1,4 +1,4 @@
-import { adminRpc, createSession, expect, loginByQr, nextButton, newDevice, openAdvanced, openEventTab, route, seedJackpot, test } from "./fixtures";
+import { adminRpc, createSession, expect, loginByQr, nextButton, newDevice, openAdvanced, openEventTab, route, seedJackpot, test, issueLoginKey } from "./fixtures";
 import { ackOf, pressMain } from "./helpers/jackpot-console";
 
 /**
@@ -25,7 +25,7 @@ const PRIZES = Array.from({ length: 10 }, (_, i) => ({ id: `jp-five-p${i + 1}`, 
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: nameOf(id) });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

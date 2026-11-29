@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { acceptConfirm, adminRpc, createSession, expect, newDevice, openAdvanced, test } from "./fixtures";
+import { acceptConfirm, adminRpc, createSession, expect, newDevice, openAdvanced, test, issueLoginKey } from "./fixtures";
 
 /**
  * エントリー受付: 管理者がイベントを開始してエントリーを受け付け、参加者(10人 + 途中参加)がスマホから
@@ -20,7 +20,7 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: nameOf(id) });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

@@ -85,10 +85,15 @@ export async function createSession(page: Page, label: string, options: { demo?:
   return { id, name };
 }
 
+/** 参加者の受付QRのログインキーを返す(発行済みなら同じキー)。 */
+export async function issueLoginKey(request: APIRequestContext, id: string): Promise<string> {
+  return (await adminRpc<{ keys: Record<string, string> }>(request, "accounts_issueLoginKeys", { ids: [id] })).keys[id];
+}
+
 /** 架空の参加者アカウントを作り、受付QRのログインキーを返す(テストの準備用)。 */
 export async function addParticipant(request: APIRequestContext, id: string, name: string): Promise<string> {
   await adminRpc(request, "accounts_addMember", { id, name });
-  return (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key;
+  return issueLoginKey(request, id);
 }
 
 /** テスト用の参加者(メンバー)を削除する。 */

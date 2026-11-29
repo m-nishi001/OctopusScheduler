@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { adminRpc, createSession, expect, joinPortalAs, newDevice, nextButton, openAdvanced, seedJackpot, test } from "./fixtures";
+import { adminRpc, createSession, expect, joinPortalAs, newDevice, nextButton, openAdvanced, seedJackpot, test, issueLoginKey } from "./fixtures";
 import { changedFrames, captureTimeline } from "./helpers/motion";
 import { sampleRepeatedRows, stoppedWinRows } from "./helpers/slot";
 
@@ -17,7 +17,7 @@ let memberKey = "";
 
 test.beforeAll(async ({ request }) => {
   await adminRpc(request, "accounts_addMember", MEMBER);
-  memberKey = (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id: MEMBER.id })).key;
+  memberKey = await issueLoginKey(request, MEMBER.id);
 });
 test.afterAll(async ({ request }) => {
   for (const sessionId of sessionIds) await adminRpc(request, "sessionHub_closeSession", { sessionId }).catch(() => undefined);

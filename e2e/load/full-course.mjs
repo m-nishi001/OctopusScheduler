@@ -118,7 +118,7 @@ async function setup() {
   const pollCount = Math.round(n * cfg.pollRatio);
   const created = await inChunks(ids, 10, async (id) => {
     await admin("accounts_addMember", { id, name: `負荷${id.slice(-2)}` });
-    const { key } = await admin("accounts_issueLoginKey", { id });
+    const key = (await admin("accounts_issueLoginKeys", { ids: [id] })).keys[id];
     return { id, key };
   });
   created.forEach((c, i) => {
