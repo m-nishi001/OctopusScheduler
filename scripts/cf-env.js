@@ -9,6 +9,7 @@
  *   npm run dev:down | staging:down           Worker / D1 / R2 を削除し、wrangler.<env>.toml も消す
  *   npm run prod:up                本番の作成と更新を兼ねる。常に空の状態(管理者だけ)。初期管理者のパスワードは
  *                                  環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD で必ず渡す。リソースがあれば作り直さずマイグレーションとデプロイだけ
+ *                                  (空の状態の up は、パスワードの Worker Secret が未登録のときだけ登録する。登録済みの値は上書きしない)
  *   npm run prod:down              標準入力で Worker 名を入力しないと止まる
  *
  * 認証は wrangler の通常の方法(`wrangler login` または CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID)。
@@ -115,10 +116,14 @@ export function renderUpSummary({ env, url, seed, session, withResults = false, 
       "",
       `=== ${env.name} 起動完了(テストデータなし) ===`,
       `  URL        : ${urlText}`,
-      `  管理者     : ID ${blank.adminId}(初回ログイン時にブートストラップ用 Secret から作られます)`,
-      blank.generatedPassword
-        ? `  パスワード : ${blank.generatedPassword}(今回ランダムに生成。再表示されないので控えてください)`
-        : "  パスワード : 環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD に指定した値",
+      ...(blank.unchanged
+        ? ["  管理者     : Secret が登録済みのため、ID もパスワードも変更していません(これまでのものを使ってください)"]
+        : [
+            `  管理者     : ID ${blank.adminId}(初回ログイン時にブートストラップ用 Secret から作られます)`,
+            blank.generatedPassword
+              ? `  パスワード : ${blank.generatedPassword}(今回ランダムに生成。再表示されないので控えてください)`
+              : "  パスワード : 環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD に指定した値",
+          ]),
       ...(down ? ["", `  ${down}`] : []),
       "",
     ].join("\n");
@@ -238,6 +243,37 @@ export function renderTimings(timings, totalMs) {
   return ["", "所要時間(並列実行のため合計は一致しません):", ...lines, `  ${"全体".padEnd(10)}: ${(totalMs / 1000).toFixed(1)}s`].join("\n");
 }
 
+/** `wrangler secret list --format json` の出力([{ name, type }])から名前を取り出す。形が違えば例外。 */
+export function parseSecretNames(output) {
+  const list = JSON.parse(output);
+  if (!Array.isArray(list) || !list.every((secret) => typeof secret?.name === "string")) throw new Error(`secret list の出力の形式が想定と違います: ${output.trim()}`);
+  return list.map((secret) => secret.name);
+}
+
+/**
+ * ブートストラップ管理者の Secret が未登録なら登録し、登録したかを返す。登録済みなら何も変えない。
+ * D1/R2 の有無からは推測しない(作成のあと、登録の前に失敗した環境があり得る)。
+ * 有無を確認できないときは、上書きしないように例外で止める。
+ * パスワードの登録を「完了」の印にするので、ID を先に登録する。
+ */
+export function ensureBootstrapSecrets({ list, put }, { adminId, password }) {
+  let names;
+  try {
+    names = parseSecretNames(list());
+  } catch (error) {
+    const message = [
+      "管理者パスワードの Worker Secret が登録済みか確認できなかったため、登録していません(登録済みの値は変えていません)。",
+      "デプロイは終わっています。インターネット接続と Cloudflare のログインを確認して、もう一度実行してください。",
+      errorText(error).trim(),
+    ].join("\n");
+    throw new Error(message, { cause: error });
+  }
+  if (names.includes("OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD")) return false;
+  if (adminId !== "admin") put("OCTOPUS_BOOTSTRAP_ADMIN_ID", adminId);
+  put("OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD", password);
+  return true;
+}
+
 /** Worker Secret を登録する(値は標準入力で渡すので履歴・ファイルに残らない)。 */
 function putSecret(env, name, value) {
   runWithRetry(() => runWrangler(["secret", "put", name, "--config", env.tomlName], { cwd: ROOT, input: value, stdio: ["pipe", "pipe", "pipe"] }));
@@ -278,17 +314,16 @@ async function up(env, { withResults, noSeed }) {
   const url = parseDeployUrl(deployOut);
   if (url) writeFileSync(urlFile(env), url);
   if (blankMode) {
-    // 最初のログインより前に管理者のパスワードを反映しておく。prod は既存の環境(管理者作成済み)を上書きしない。
+    // 最初のログインより前に管理者のパスワードを反映しておく。Secret が登録済みなら上書きしない。
     const adminId = process.env.OCTOPUS_BOOTSTRAP_ADMIN_ID?.trim() || "admin";
-    if (env.seed || result.created.length > 0) {
-      await timed("secret", timings, async () => {
-        putSecret(env, "OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD", bootstrap.password);
-        if (adminId !== "admin") putSecret(env, "OCTOPUS_BOOTSTRAP_ADMIN_ID", adminId);
-      });
-    } else {
-      console.log("既存の環境を更新しました(管理者のパスワードは変更していません)。");
-    }
-    console.log(renderUpSummary({ env, url, blank: { adminId, generatedPassword: bootstrap.generated ? bootstrap.password : null } }));
+    const registered = await timed("secret", timings, async () =>
+      ensureBootstrapSecrets(
+        { list: () => ctx.run(["secret", "list", "--config", env.tomlName, "--format", "json"]), put: (name, value) => putSecret(env, name, value) },
+        { adminId, password: bootstrap.password }
+      )
+    );
+    const generatedPassword = bootstrap.generated ? bootstrap.password : null;
+    console.log(renderUpSummary({ env, url, blank: registered ? { adminId, generatedPassword } : { unchanged: true } }));
     console.log(renderTimings(timings, Date.now() - startedAt));
     return;
   }

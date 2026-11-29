@@ -79,7 +79,7 @@ runner より前の起動スクリプトとの契約は、次のとおりです�
 
 1. `npx wrangler login`、または環境変数 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` で認証する（`wrangler` はリポジトリ内の依存なので、単体で呼ぶときは `npx` が必要。`npm run` 経由なら不要）
 2. `npm run build`
-3. `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD=<8文字以上> npm run prod:up`（完了すると `https://octopus-scheduler.<アカウントのサブドメイン>.workers.dev` が表示される。反映に数十秒かかり、その間は 404 や error 1042 が出ることがある）。新規に作ったときだけ、このパスワードが初回管理者（ID は既定 `admin`、変えるなら `OCTOPUS_BOOTSTRAP_ADMIN_ID`）の Worker Secret として登録される。値は標準入力で渡すので履歴・ファイルに残らない（[詳細](authentication.md)）
+3. `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD=<8文字以上> npm run prod:up`（完了すると `https://octopus-scheduler.<アカウントのサブドメイン>.workers.dev` が表示される。反映に数十秒かかり、その間は 404 や error 1042 が出ることがある）。Worker Secret が未登録のときだけ（新しく作ったときと、前回が登録の前に失敗したとき）、このパスワードが初回管理者（ID は既定 `admin`、変えるなら `OCTOPUS_BOOTSTRAP_ADMIN_ID`）の Worker Secret として登録される。登録済みの値は上書きしない。登録済みかを確認できなければ、何も登録せずに止まるので、もう一度実行する。値は標準入力で渡すので履歴・ファイルに残らない（[詳細](authentication.md)）
 
 ### 初回だけ必要な手作業
 
@@ -111,7 +111,7 @@ npx wrangler whoami
 2. `scripts/setup-cloudflare.js`: D1 データベースと R2 バケットが無ければ作成し、`wrangler.example.toml` から `wrangler.prod.toml` を生成
 3. `wrangler d1 migrations apply DB --remote`: `packages/infrastructures/migrations` を適用
 4. `wrangler deploy`
-5. 新規に作ったときだけ、初期管理者のパスワードを Worker Secret に登録
+5. `wrangler secret list` で確認して、パスワードの Worker Secret が未登録のときだけ、初期管理者のパスワードを登録
 
 テストデータは入れません（`--with-results` / `--no-seed` / `prod:seed` は無い）。
 
