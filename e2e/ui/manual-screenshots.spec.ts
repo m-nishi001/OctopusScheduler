@@ -147,10 +147,10 @@ test("管理画面(設定・名簿・QR)", async ({ browser, request }) => {
     const first = page.locator("tbody tr").first();
     await shoot(page, "a-04-settings-members", [
       page.getByTestId("member-add"),
+      page.getByTestId("member-qr-bulk"),
       page.getByTestId("table-export"),
       checkboxLabel("table-export-media"),
       page.getByTestId("table-import-open"),
-      page.getByTestId("member-qr-bulk"),
       first.getByTestId("member-thumb"),
       [first.locator("td").nth(4), first.locator("td").nth(6)],
       first.getByRole("button", { name: "編集" }),
