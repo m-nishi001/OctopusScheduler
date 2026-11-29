@@ -6,6 +6,7 @@ import { Participant, createRng } from "./lib/participant.mjs";
 import { Operator } from "./lib/operators.mjs";
 import { Crowd } from "./lib/crowd.mjs";
 import { rpc } from "./lib/http.mjs";
+import { expectQuizConsole, expectQuizStep } from "../ui/helpers/quiz-console";
 
 /**
  * 負荷テスト(画面つき): 実ブラウザのホスト・管理・参加者3人と、合成の参加者47人 + 管理1台が、同じセッションに同時にいる状態で、
@@ -135,11 +136,13 @@ test("実ブラウザ(ホスト・管理・参加者3)+ 合成の参加者47・�
         await admin.page.getByTestId("start-quiz").click();
         await expect.poll(() => route(host.page)).toBe(`/execute/quiz/${quizId}/intro`);
       }
+      await expectQuizConsole(admin.page, "intro");
       await nextButton(admin.page).click(); // → エントリー画面(受付済みの人はそのまま)
       await expect.poll(() => route(host.page)).toBe(`/execute/quiz/${quizId}/entry`);
       // エントリー人数の表示は、エントリー受付の回答ラウンドが現在のラウンドである間(最初のクイズの前)だけ確かめる
       // (サーバが同時に持てる回答ラウンドは1つなので、2問目以降の前は、直前のクイズの回答ラウンドが残っている)
       if (index === 0) await expect(host.page.getByTestId("stage-count")).toHaveText(`${REAL + SYNTHETIC}`, { timeout: 30_000 });
+      await expectQuizConsole(admin.page, "entry");
       await nextButton(admin.page).click(); // → 出題(回答受付が始まる。合成の参加者が一斉に反応する)
       await expect.poll(() => route(host.page)).toBe(`/execute/quiz/${quizId}/play`);
       await expect(admin.page.getByTestId("now")).toContainText("回答受付中");
@@ -183,11 +186,13 @@ test("実ブラウザ(ホスト・管理・参加者3)+ 合成の参加者47・�
       expect(stored.round.answerRev).toBeGreaterThanOrEqual(stored.answers.length);
 
       // 正解発表 → 結果。正解(2番)を選んだ人が正解と出る
+      await expectQuizStep(admin.page, "closed");
       await nextButton(admin.page).click();
       await expect.poll(() => route(host.page)).toBe(`/execute/quiz/${quizId}/answer`);
       await expect(p1.page.getByTestId("quiz-verdict")).toHaveText("正解！");
       await expect(p2.page.getByTestId("quiz-verdict")).toContainText("残念");
       await expect(p3.page.getByTestId("quiz-panel")).toContainText("あなたは回答していません");
+      await expectQuizConsole(admin.page, "answer");
       await nextButton(admin.page).click();
       await expect.poll(() => route(host.page)).toBe(`/execute/quiz/${quizId}/result`);
       await expect(host.page.locator(".ranking-item").first()).toBeVisible({ timeout: 60_000 });

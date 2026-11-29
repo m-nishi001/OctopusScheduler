@@ -88,7 +88,7 @@
                             </UiButton>
                         </div>
                     </div>
-                    <p class="console__sub" data-testid="quiz-state">
+                    <p class="console__sub" data-testid="quiz-state" :data-step="quizStepText">
                         <template v-if="quizState">{{ quizPageLabel }}<template v-if="roundSummary"> ・ 回答 {{ roundSummary.answerCount }} 人</template></template>
                     </p>
                     <p class="console__sub" data-testid="jackpot-state" :data-ack="jackpot?.ack ?? 0">
@@ -316,6 +316,7 @@ interface QuizState {
     title?: string;
 }
 const quizState = computed(() => (state.value.roomState?.data?.quiz as QuizState | undefined) ?? null);
+const quizStepText = computed(() => JSON.stringify(readPublishedNextStep(state.value.roomState?.data, 'quiz') ?? null));
 const roundSummary = computed(() => state.value.round);
 const QUIZ_PAGE_LABELS: Record<string, string> = { intro: 'イントロ', entry: 'エントリー受付', play: '出題中', answer: '正解発表', result: '結果発表' };
 const quizPageLabel = computed(() => QUIZ_PAGE_LABELS[quizState.value?.page ?? ''] ?? '');

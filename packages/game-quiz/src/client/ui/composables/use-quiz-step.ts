@@ -5,7 +5,7 @@ import { StartQuizUseCase } from "../../control/use-cases/start-quiz-use-case";
 import { buildQuizHostState } from "../../model/quiz-host-state";
 import type { QuizHostPage } from "../../model/quiz-host-state";
 import type { QuizDisplayRoute } from "../../model/quiz-session";
-import { useQuizHost } from "./use-quiz-host";
+import { WHOLE_SCREEN, useQuizHost } from "./use-quiz-host";
 import { useQuizSession } from "./use-quiz-session";
 
 export interface QuizStepOptions {
@@ -41,7 +41,7 @@ export function useQuizStep(options: QuizStepOptions): { quizId: string } {
     }
   };
   // セッションのホストなら、管理端末の「次へ」でも進める。
-  const host = useQuizHost({ advance: () => void goNext() });
+  const host = useQuizHost({ advance: { position: WHOLE_SCREEN, run: () => void goNext() } });
 
   const handleKeydown = (event: KeyboardEvent) => {
     if (event.key === "Enter") void goNext();

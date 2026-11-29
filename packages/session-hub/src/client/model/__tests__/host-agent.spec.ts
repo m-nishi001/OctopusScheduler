@@ -34,22 +34,22 @@ describe("HostCommandRouter", () => {
       await Promise.resolve();
       seen.push(`q:${c.type}`);
     }, null);
-    await router.dispatch(cmd("jackpot", "advance"));
+    await router.dispatch(cmd("jackpot", "back"));
     await router.dispatch(cmd("quiz", "next"));
     await router.dispatch(cmd("unknown", "x"));
-    expect(seen).toEqual(["j:advance", "q:next"]);
+    expect(seen).toEqual(["j:back", "q:next"]);
   });
 
   it("ガードが false を返したコマンドは破棄し、解除すれば再び通る", async () => {
     const router = new HostCommandRouter();
     const seen: string[] = [];
     router.register("jackpot", (c) => void seen.push(c.type), null);
-    router.setGuard((c) => c.type !== "advance");
-    await router.dispatch(cmd("jackpot", "advance"));
+    router.setGuard((c) => c.type !== "skip");
+    await router.dispatch(cmd("jackpot", "skip"));
     await router.dispatch(cmd("jackpot", "back"));
     router.setGuard(null);
-    await router.dispatch(cmd("jackpot", "advance"));
-    expect(seen).toEqual(["back", "advance"]);
+    await router.dispatch(cmd("jackpot", "skip"));
+    expect(seen).toEqual(["back", "skip"]);
   });
 
   it("登録解除後は呼ばれず、同じ名前空間は後勝ち。古い解除関数は新しい登録を消さない", async () => {
@@ -112,12 +112,14 @@ describe("HostCommandRouter: 段階を指定する「次へ」", () => {
     expect(others).toEqual(["back"]);
   });
 
-  it("段階を登録しない名前空間の「次へ」は、そのまま処理へ渡す", async () => {
+  it("段階を登録しない名前空間には、「次へ」を届けない(段階を照合しない「次へ」の経路は無い)", async () => {
     const router = new HostCommandRouter();
     const seen: string[] = [];
-    router.register("quiz", (c) => void seen.push(c.type), null);
-    await router.dispatch(cmd("quiz", "advance"));
-    expect(seen).toEqual(["advance"]);
+    router.register("media", (c) => void seen.push(c.type), null);
+    await router.dispatch(cmd("media", "advance"));
+    await router.dispatch({ ...cmd("media", "advance"), payload: { step: { screenInstanceId: "a" } } });
+    await router.dispatch(cmd("media", "stop"));
+    expect(seen).toEqual(["stop"]);
     expect(router.nextSteps()).toEqual({});
   });
 });

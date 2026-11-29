@@ -4,6 +4,8 @@ import type { QuizSessionScope } from '../../../server/quiz-api-contract';
 import { QuizRoundGateway } from '../../model/quiz-round-gateway';
 import type { OpenedRound } from '../../model/quiz-round-gateway';
 
+export type AnswerWindowPhase = 'answering' | 'closing' | 'closed';
+
 export interface UseAnswerWindowDeps {
   gateway?: Pick<QuizRoundGateway, 'open' | 'close'>;
 }
@@ -36,31 +38,25 @@ export function useAnswerWindow(deps?: UseAnswerWindowDeps) {
   const gateway = deps?.gateway ?? container.resolve(QuizRoundGateway);
 
   const timeLeft = ref(0);
-  const showModal = ref(false);
-  const isLoading = ref(false);
-  const canProceed = ref(false);
+  const phase = ref<AnswerWindowPhase>('answering');
   const errorMessage = ref<string | null>(null);
 
   let timer: ReturnType<typeof setInterval> | undefined;
   let currentQuizId = '';
   let currentScope: QuizSessionScope = 'live';
   let onFinishCallback: (() => void) | undefined;
-  let finishing = false;
   /** 画面を離れた。以降は、タイマーを作らず、締切処理も始めない。 */
   let disposed = false;
 
   async function finish(): Promise<void> {
-    if (finishing || disposed) return;
-    finishing = true;
+    if (phase.value !== 'answering' || disposed) return;
+    phase.value = 'closing';
     if (timer) {
       clearInterval(timer);
       timer = undefined;
     }
     onFinishCallback?.();
 
-    showModal.value = true;
-    isLoading.value = true;
-    canProceed.value = false;
     errorMessage.value = null;
 
     try {
@@ -70,15 +66,14 @@ export function useAnswerWindow(deps?: UseAnswerWindowDeps) {
       console.error('Failed to close the answer round', err);
       errorMessage.value = '受付終了の通知に失敗しました(締切時刻には自動で終了します)。';
     }
-    isLoading.value = false;
-    canProceed.value = true;
+    phase.value = 'closed';
   }
 
   async function start(args: StartAnswerWindowArgs): Promise<void> {
     currentQuizId = args.quizId;
     currentScope = args.scope;
     onFinishCallback = args.onFinish;
-    finishing = false;
+    phase.value = 'answering';
     timeLeft.value = args.timeLimit;
 
     // 受付は出題の瞬間に開く(エントリー画面などに回答されないように)。
@@ -104,7 +99,6 @@ export function useAnswerWindow(deps?: UseAnswerWindowDeps) {
   }
 
   function emergencyStop(): void {
-    if (showModal.value) return; // already stopping/stopped
     void finish();
   }
 
@@ -117,5 +111,5 @@ export function useAnswerWindow(deps?: UseAnswerWindowDeps) {
     });
   }
 
-  return { timeLeft, showModal, isLoading, canProceed, errorMessage, start, emergencyStop };
+  return { timeLeft, phase, errorMessage, start, emergencyStop };
 }

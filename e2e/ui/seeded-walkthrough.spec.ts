@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { adminRpc, expect, newDevice, nextButton, openAdvanced, route, test } from "./fixtures";
 import { expectNoHorizontalOverflow } from "./helpers/responsive";
+import { expectQuizConsole, expectQuizStep } from "./helpers/quiz-console";
 
 /**
  * 第三者の目線の通しチェック(シード済みの環境向け)。
@@ -170,8 +171,10 @@ test.describe("第三者の通しチェック(シード済みの環境)", () => 
     await admin.page.getByTestId("advanced").getByRole("button", { name: "イントロ" }).click();
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/seed-quiz-1/intro");
     await shot(host.page, "quiz-host-intro");
+    await expectQuizConsole(admin.page, "intro");
     await nextButton(admin.page).click(); // エントリー
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/seed-quiz-1/entry");
+    await expectQuizConsole(admin.page, "entry");
     await nextButton(admin.page).click(); // 出題
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/seed-quiz-1/play");
     await shot(host.page, "quiz-host-play");
@@ -186,11 +189,13 @@ test.describe("第三者の通しチェック(シード済みの環境)", () => 
     await expect(admin.page.getByTestId("quiz-state")).toContainText("回答 2 人");
 
     await nextButton(admin.page).click(); // 回答受付中は主ボタンが「受付を締め切る」
+    await expectQuizStep(admin.page, "closed");
     await nextButton(admin.page).click(); // 正解発表
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/seed-quiz-1/answer");
     await expect(taro.page.getByTestId("quiz-verdict")).toHaveText("正解！");
     await expect(hanako.page.getByTestId("quiz-verdict")).toContainText("残念");
     await shot(taro.page, "quiz-portal-answer");
+    await expectQuizConsole(admin.page, "answer");
     await nextButton(admin.page).click(); // 結果発表
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/seed-quiz-1/result");
     await expect(host.page.getByText("テスト参加者05").first()).toBeVisible({ timeout: 30_000 });

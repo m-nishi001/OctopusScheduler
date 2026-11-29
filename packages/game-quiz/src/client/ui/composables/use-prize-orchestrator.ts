@@ -1,4 +1,5 @@
-import { ref, readonly, onUnmounted } from "vue";
+import { computed, shallowRef, onUnmounted } from "vue";
+import type { QuizResultStep } from "../../model/quiz-host-state";
 import { useQuizSound } from "./use-quiz-sound";
 
 /** 結果発表のあとの景品ダイアログの進行。景品の BGM を鳴らしてダイアログを出し、Enter で閉じて戻る。 */
@@ -12,47 +13,44 @@ export function usePrizeOrchestrator(options: {
     | undefined;
   onNavigateHome: () => void;
 }) {
-  const isPrizeDialogVisible = ref(false);
+  const current = shallowRef<QuizResultStep>({ kind: "ranking" });
   const sound = useQuizSound();
-  let keydownHandler: ((event: KeyboardEvent) => void) | null = null;
+
+  const handleKeydown = (event: KeyboardEvent) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      confirm();
+    }
+  };
 
   const showPrizeDialog = async () => {
+    if (current.value.kind !== "ranking") return;
+    const opening: QuizResultStep = { kind: "prizeOpening" };
+    current.value = opening;
     const settings = options.getSettings();
     if (settings?.prizeBgm) {
       await sound.play("quiz:prize", settings.prizeBgm); // 失敗しても例外にならない(ダイアログは出す)
     }
-    isPrizeDialogVisible.value = true;
-
-    // Attach keydown handler
-    keydownHandler = (event: KeyboardEvent) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        event.stopPropagation();
-        confirm();
-      }
-    };
-    document.addEventListener("keydown", keydownHandler);
+    if (current.value !== opening) return;
+    current.value = { kind: "prizeOpen" };
+    document.addEventListener("keydown", handleKeydown);
   };
 
-  /** 賞品のダイアログを閉じて、ホームへ戻る(Enter キーと、管理端末の「次へ」で共通)。 */
+  /** 賞品のダイアログから、ホームへ戻る(Enter キーと、管理端末の「次へ」で共通)。 */
   const confirm = () => {
-    void hidePrizeDialog();
+    void sound.stop();
     options.onNavigateHome();
   };
 
   const hidePrizeDialog = async () => {
+    current.value = { kind: "ranking" };
+    document.removeEventListener("keydown", handleKeydown);
     await sound.stop();
-    isPrizeDialogVisible.value = false;
-
-    // Remove keydown handler
-    if (keydownHandler) {
-      document.removeEventListener("keydown", keydownHandler);
-      keydownHandler = null;
-    }
   };
 
   const dispose = () => {
-    hidePrizeDialog();
+    void hidePrizeDialog();
   };
 
   onUnmounted(() => {
@@ -60,7 +58,7 @@ export function usePrizeOrchestrator(options: {
   });
 
   return {
-    isPrizeDialogVisible: readonly(isPrizeDialogVisible),
+    step: computed(() => current.value),
     showPrizeDialog,
     hidePrizeDialog,
     confirm,

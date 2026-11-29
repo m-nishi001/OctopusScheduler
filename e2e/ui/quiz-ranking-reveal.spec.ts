@@ -1,6 +1,7 @@
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
 import { acceptConfirm, adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, openEventTab, route, sampleQuiz, test, seedQuizzes } from "./fixtures";
 import { expectNoHorizontalOverflow, expectOverlayCenteredWithoutScroll, VIEWPORTS } from "./helpers/responsive";
+import { expectQuizConsole, expectQuizStep, expectRankingFinished } from "./helpers/quiz-console";
 
 /**
  * クイズの順位発表のネタバレ防止と「あなたは N 位!」。
@@ -80,6 +81,7 @@ async function playToResult(browser: Browser, request: APIRequestContext, label:
   await nextButton(admin.page).click(); // 受付を締め切る
   const next = nextButton(admin.page);
   await expect(next).not.toContainText("締め切る");
+  await expectQuizStep(admin.page, "closed");
   await next.click(); // → 正解発表
   await expect.poll(() => route(host.page)).toBe("/execute/quiz/qr1/answer");
   await expect(taro.page.getByTestId("quiz-verdict")).toHaveText("正解！");
@@ -87,6 +89,7 @@ async function playToResult(browser: Browser, request: APIRequestContext, label:
   await expect(jiro.page.getByTestId("results-page")).toBeVisible();
 
   // 順位発表が始まる
+  await expectQuizConsole(admin.page, "answer");
   await next.click();
   await expect.poll(() => route(host.page)).toBe("/execute/quiz/qr1/result");
   return { admin, host, taro, hanako, jiro, next, sessionId, all: [admin, host, taro, hanako, jiro] };
@@ -99,7 +102,7 @@ const savedRounds = async (request: APIRequestContext, sessionId: string) =>
 test.describe("クイズの順位発表(参加者ポータル)", () => {
   test("会場の1位の祝福演出とほぼ同時に自分の順位が出る(とじるボタンは無い)。景品の間は出たまま、ロビーへ戻ると消える", async ({ browser, request }) => {
     test.setTimeout(240_000);
-    const { host, taro, hanako, jiro, next, sessionId, all } = await playToResult(browser, request, "順位発表会場");
+    const { admin, host, taro, hanako, jiro, next, sessionId, all } = await playToResult(browser, request, "順位発表会場");
 
     // 発表の間は、会場の画面を見るよう促すだけ
     for (const p of [taro.page, hanako.page]) {
@@ -155,18 +158,17 @@ test.describe("クイズの順位発表(参加者ポータル)", () => {
     await taro.page.setViewportSize(VIEWPORTS.phone);
     await hanako.page.setViewportSize(VIEWPORTS.phone);
 
-    // 会場の祝福演出が終わるまで待ってから「次へ」で景品。景品のダイアログが出ている間も、順位は出たまま
-    await expect(banner).toBeHidden({ timeout: 30_000 });
-    // (会場の演出が完全に終わる前の「次へ」は何も起きないので、景品が出るまで押し直す)
-    await expect(async () => {
-      await next.click();
-      await expect(host.page.getByText("おめでとうございます")).toBeVisible({ timeout: 1500 });
-    }).toPass({ timeout: 20_000 });
+    // 会場の順位発表が終わるまで待ってから「次へ」で景品。景品のダイアログが出ている間も、順位は出たまま
+    await expectRankingFinished(host.page);
+    await expectQuizConsole(admin.page, "result");
+    await next.click();
+    await expect(host.page.getByText("おめでとうございます")).toBeVisible();
     await host.page.waitForTimeout(2000);
     await expect(taro.page.getByTestId("quiz-my-rank")).toBeVisible();
     await expect(hanako.page.getByTestId("quiz-my-rank")).toBeVisible();
 
     // もう一度「次へ」でロビーへ。順位の全画面は消え、通常の表示(クイズの表示なし)に戻る
+    await expectQuizStep(admin.page, "prizeOpen");
     await next.click();
     await expect.poll(() => route(host.page)).toBe(`/session/host/${sessionId}`);
     await expect(taro.page.getByTestId("quiz-my-rank")).toHaveCount(0);
