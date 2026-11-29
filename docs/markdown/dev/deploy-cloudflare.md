@@ -4,6 +4,7 @@
 > - 認証して `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD=<8文字以上> npm run build && npm run prod:up` を実行するだけ。D1・R2 の作成も自動
 > - 初回管理者のパスワードは `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD` で渡す（ランダム生成はしない）
 > - 作ったものは `npm run prod:down`（Worker 名の入力が必要）でまとめて削除できる
+> - コマンドを使わない場合は、[`deploy/setup-cloudflare`](#画面の案内に沿って構築するdeploysetup-cloudflare) のメニューで同じことができる
 > - 開発用・検証用の環境（`dev:up` / `staging:up`）は本番と完全に別。詳しくは[開発中の通し動作確認](dev-verification.md#3-cloudflare-上の環境dev--staging--prodの作成削除)
 > - セッション機能は Durable Object + WebSocket で、無料プランで数百人まで動く
 
@@ -20,11 +21,65 @@
 
 アカウントに初めてデプロイするときだけ、[R2 の有効化と課金通知](#初回だけ必要な手作業)が必要です。
 
+## 画面の案内に沿って構築する（`deploy/setup-cloudflare`）
+
+コマンドに慣れていない人向けに、Cloudflare のログインから構築・削除までをメニューで行えます。git は要りません。Node.js 22.12 以上が無ければ、公式の配布物を取得して SHA256 を照合し、フォルダ内の `.tools/` に置きます（管理者権限は不要。`.tools/` は消せば取り直します）。
+
+| OS | 起動 |
+| --- | --- |
+| Windows | `deploy/setup-cloudflare.bat` をダブルクリック |
+| macOS / Linux | `bash deploy/setup-cloudflare.sh`（ZIP を解凍すると実行権限が失われるので、`bash` を付けて起動する） |
+
+| メニュー | 内容 |
+| --- | --- |
+| 1. 本番環境を構築・更新する | `prod` を作る・更新する |
+| 2. 検証環境を構築・更新する | `staging` を作る・更新する |
+| 3. 環境を削除する | `prod` / `staging` を削除する。Worker 名を入力するまで進まない |
+| 4. ログイン状態を確認・再ログインする | `wrangler whoami` / `login` |
+
+- どちらの環境も**空の状態**（管理者だけ。テストデータなし）で作ります。初期管理者のパスワードは、伏せ字で2回入力します（環境変数 `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD` があればそれを使う）。すでにある環境を更新しても、管理者のパスワードは変わりません。
+- 構築の前に、ログイン（未ログインならブラウザが開く）、R2 が有効か、ビルド済みの一式があるかを確認します。ビルド済みの一式が無く、ソースがあるフォルダなら `npm ci && npm run build` を実行します。ビルドし直すときは `--rebuild` を付けます。
+- 完了すると、アプリの公開 URL が表示されます。
+- メニューを使わず `... setup-cloudflare.sh staging` のように引数でも実行できます。引数の一覧は `--help`。`--check-only` は Node.js とビルド済みの一式の確認だけをして、Cloudflare に接続しません。Windows 版の `--no-pause` は、最後の Enter 待ちを省きます。
+
+内部では `scripts/cf-deploy-wizard.js` が `scripts/cf-env.js <prod|staging> <up|down>` を起動します（`staging` の構築は `--no-seed`）。wrangler は、依存がインストールされていればそれを使い、無ければ `package-lock.json` と同じ版を `npx` で取得します。
+
+### 共有フォルダで配る（軽量 ZIP）
+
+```
+npm run build && npm run package:deploy
+```
+
+`deploy-bundle/octopus-scheduler-deploy.zip` ができます。受け取った人は、解凍して `deploy/setup-cloudflare` を起動するだけです。
+
+- 入るのは、ビルド成果物（`dist/cloudflare/`）、マイグレーション、`wrangler.example.toml`、`deploy/`、構築に使う `scripts/` と、最小の `package.json` だけです（許可リストは `scripts/package-deploy-zip.js`）。`wrangler.<env>.toml`・`.dev.vars`・`.env*`・`.wrangler/`・`.tools/`・`node_modules/` は入りません。
+- ビルド済み専用です。中ではビルドできないので、足りないファイルがあれば ZIP を取り直します。
+- リポジトリ丸ごとを ZIP にしても、ビルド済みの一式があれば同じように動きます。ただし gitignore 対象の環境固有ファイル（設定ファイルや認証情報）が混ざることがあるので、**配るときは軽量 ZIP を使ってください**。
+- 別の版の ZIP を解凍して構築すれば、同じ名前の環境が更新されます。
+
+### アプリが `/tools/` で配るファイル
+
+データの投入に使うファイルは、ビルドで `dist/cloudflare/assets/tools/` に入り、デプロイしたアプリの `<公開 URL>/tools/` から取得できます。利用者の PC には、アプリの URL を知っている起動スクリプトがこれらを取得して実行します。
+
+| ファイル | 役割 |
+| --- | --- |
+| `upload-data.mjs` | データ（CSV / ZIP）をアプリに投入する。依存の無い1ファイル（`scripts/uploader/` から作る）。使い方は `--help` |
+| `deploy-runner.ps1` / `deploy-runner.sh` | 下の3つと上のファイルを取得し、Node.js を用意して `upload-data.mjs` を起動する |
+| `ensure-node.ps1` / `ensure-node.sh` / `node-version.txt` | 使う Node.js を用意する。取得する版は `node-version.txt` の1か所 |
+
+runner より前の起動スクリプトとの契約は、次のとおりです。配布済みの起動スクリプトが動き続けるように、この契約は変えないでください。
+
+- 起動スクリプトは、アプリの URL を検査してから `<URL>/tools/deploy-runner.{ps1,sh}` をファイルに保存して実行する（`iex` や `curl | bash` は使わない）。
+- 環境変数 `OCTOPUS_APP_URL`（末尾の `/` なし）・`OCTOPUS_DEPLOY_DIR`（起動スクリプトのあるフォルダ）・`OCTOPUS_DATA_DIR`（データのあるフォルダ）を設定する。`OCTOPUS_DEPLOY_DIR` には `config.json` を置く。
+- 利用者の引数はそのまま渡し、runner の終了コードを返す。
+
+取得したスクリプトを実行し、管理者のパスワードを送るので、アプリの URL は `https://` だけを許可します（例外は `http://localhost` と `http://127.0.0.1`）。`user@host` の形は拒否し、取得時のリダイレクトは追いません。起動スクリプト・runner・`upload-data.mjs` のそれぞれで同じ判定をします。
+
 ## 手順
 
 1. `npx wrangler login`、または環境変数 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` で認証する（`wrangler` はリポジトリ内の依存なので、単体で呼ぶときは `npx` が必要。`npm run` 経由なら不要）
 2. `npm run build`
-3. `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD=<8文字以上> npm run prod:up`（完了すると `https://octopus-scheduler.<アカウントのサブドメイン>.workers.dev` が表示される。反映に数十秒かかり、その間は 404 や error 1042 が出ることがある）。新規に作ったときだけ、このパスワードが初回管理者（ID は既定 `admin`、変えるなら `OCTOPUS_BOOTSTRAP_ADMIN_ID`）の Worker Secret として登録される。値は標準入力で渡すので履歴・ファイルに残らない（[詳細](authentication.md)）
+3. `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD=<8文字以上> npm run prod:up`（完了すると `https://octopus-scheduler.<アカウントのサブドメイン>.workers.dev` が表示される。反映に数十秒かかり、その間は 404 や error 1042 が出ることがある）。Worker Secret が未登録のときだけ（新しく作ったときと、前回が登録の前に失敗したとき）、このパスワードが初回管理者（ID は既定 `admin`、変えるなら `OCTOPUS_BOOTSTRAP_ADMIN_ID`）の Worker Secret として登録される。登録済みの値は上書きしない。登録済みかを確認できなければ、何も登録せずに止まるので、もう一度実行する。値は標準入力で渡すので履歴・ファイルに残らない（[詳細](authentication.md)）
 
 ### 初回だけ必要な手作業
 
@@ -56,7 +111,7 @@ npx wrangler whoami
 2. `scripts/setup-cloudflare.js`: D1 データベースと R2 バケットが無ければ作成し、`wrangler.example.toml` から `wrangler.prod.toml` を生成
 3. `wrangler d1 migrations apply DB --remote`: `packages/infrastructures/migrations` を適用
 4. `wrangler deploy`
-5. 新規に作ったときだけ、初期管理者のパスワードを Worker Secret に登録
+5. `wrangler secret list` で確認して、パスワードの Worker Secret が未登録のときだけ、初期管理者のパスワードを登録
 
 テストデータは入れません（`--with-results` / `--no-seed` / `prod:seed` は無い）。
 

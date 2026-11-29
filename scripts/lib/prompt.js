@@ -1,19 +1,8 @@
-/** 対話入力。端末(TTY)では伏せ字の入力ができ、端末でなければ標準入力を1行ずつ読む。 */
+// 対話入力。端末(TTY)では伏せ字の入力ができ、端末でなければ標準入力を1行ずつ読む。
+// データアップローダー(TypeScript。型は prompt.d.ts)と環境構築ウィザードが共用する。
 import { createInterface } from "node:readline";
-import type { Interface } from "node:readline";
 
-export interface Prompter {
-  /** 端末から対話で入力できるか。 */
-  readonly interactive: boolean;
-  /** 質問して1行読む。入力が終わっていれば null。`mask` なら入力を `*` で表示する。 */
-  ask(question: string, options?: { mask?: boolean }): Promise<string | null>;
-  close(): void;
-}
-
-type Input = NodeJS.ReadStream;
-type Output = NodeJS.WritableStream;
-
-function askMasked(input: Input, output: Output, question: string): Promise<string | null> {
+function askMasked(input, output, question) {
   return new Promise((resolve, reject) => {
     let value = "";
     input.setEncoding("utf8");
@@ -21,13 +10,13 @@ function askMasked(input: Input, output: Output, question: string): Promise<stri
     input.setRawMode(true);
     output.write(question);
     input.resume();
-    const finish = (): void => {
+    const finish = () => {
       input.removeListener("data", onData);
       input.setRawMode(false);
       input.pause();
       output.write("\n");
     };
-    const onData = (chunk: string): void => {
+    const onData = (chunk) => {
       for (const ch of chunk) {
         if (ch === "\r" || ch === "\n" || ch === "\u0004") {
           finish();
@@ -53,11 +42,11 @@ function askMasked(input: Input, output: Output, question: string): Promise<stri
 }
 
 /** 標準入力・標準出力を使う入力係を作る。 */
-export function createPrompter(input: Input = process.stdin, output: Output = process.stdout): Prompter {
+export function createPrompter(input = process.stdin, output = process.stdout) {
   const interactive = Boolean(input.isTTY);
   // 端末でないときは、先読みされた行を失わないように、1つの読み取り口を使い続ける
-  let reader: Interface | null = null;
-  let lines: AsyncIterator<string> | null = null;
+  let reader = null;
+  let lines = null;
   return {
     interactive,
     async ask(question, options = {}) {
