@@ -1,6 +1,6 @@
 import type { Browser, Page } from "@playwright/test";
 import { devices } from "@playwright/test";
-import { adminRpc, createSession, expect, isGas, newDevice, publishPortal, test } from "./fixtures";
+import { adminRpc, createSession, expect, isGas, newDevice, publishPortal, test, issueLoginKey } from "./fixtures";
 import { fakeHost } from "./helpers/fake-host";
 import { expectFitsEverySize } from "./helpers/responsive";
 
@@ -32,7 +32,7 @@ const DEVICE_PRESETS = ["iPhone SE", "iPhone 13 Mini", "iPhone 15 Pro Max", "Pix
 test.beforeAll(async ({ request }) => {
   for (const [i, id] of ids.entries()) {
     await adminRpc(request, "accounts_addMember", { id, name: names[i] });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

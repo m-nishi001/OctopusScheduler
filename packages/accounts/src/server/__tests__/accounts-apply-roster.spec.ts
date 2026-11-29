@@ -4,7 +4,7 @@ import {
   addMember,
   applyRoster,
   getSession,
-  issueLoginKey,
+  issueLoginKeys,
   listAccounts,
   loginWithKey,
   listMembers,
@@ -27,6 +27,11 @@ function createDeps(): AccountsAuthDeps {
   };
 }
 
+/** 1人分の受付QRのキーを発行して返す。 */
+async function issueKey(deps: Parameters<typeof issueLoginKeys>[0], id: string): Promise<{ key: string }> {
+  return { key: (await issueLoginKeys(deps, { ids: [id] })).keys[id] };
+}
+
 /** 管理者と、写真・パスワード・受付QR・セッションを持つ参加者を用意する。 */
 async function setup() {
   const deps = createDeps();
@@ -37,7 +42,7 @@ async function setup() {
   await putMemberPhoto(deps, { hash: A, dataUrl: "data:image/webp;base64,QUJD" });
   await putMemberPhoto(deps, { hash: B, dataUrl: "data:image/webp;base64,QUJD" });
   await setPassword(deps, { id: "u1", password: "password-1" });
-  await issueLoginKey(deps, { id: "u1" });
+  await issueKey(deps, "u1");
   const { token } = await login(deps, { id: "u1", password: "password-1" });
   return { deps, token };
 }
@@ -113,7 +118,7 @@ describe("applyRoster", () => {
   describe("管理者の付与・剥奪", () => {
     it("管理者にした人は、受付QRのキーが消える(キーでログインできなくなる)。パスワードは残る", async () => {
       const { deps } = await setup();
-      const { key } = await issueLoginKey(deps, { id: "u2" });
+      const { key } = await issueKey(deps, "u2");
       await setPassword(deps, { id: "u2", password: "password-2" });
       await applyRoster(deps, { upserts: [{ id: "u2", name: "次郎", isAdmin: true }], deleteIds: [] }, "root");
       expect((await listAccounts(deps)).find((m) => m.id === "u2")).toMatchObject({ isAdmin: true, hasPassword: true });

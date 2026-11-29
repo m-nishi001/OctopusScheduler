@@ -14,9 +14,8 @@
             <UiButton v-if="selectedIds.length" variant="danger" icon="delete" :loading="removing" @click="removeSelected">
                 選択を削除({{ selectedIds.length }})
             </UiButton>
-            <UiButton :disabled="issuing || withoutKey.length === 0" :loading="issuing" data-testid="member-issue-missing"
-                @click="issueMissing">
-                未発行の参加者に受付QRを発行({{ withoutKey.length }}人)
+            <UiButton data-testid="member-qr-bulk" @click="qrDialogOpen = true">
+                受付QR<template v-if="selectedQrCount">(選択{{ selectedQrCount }}人)</template>
             </UiButton>
             <TableIoToolbar :count="members.length" :on-export="roster.onExport" media-label="写真も含める(ZIP)"
                 @import="importOpen = true" />
@@ -37,10 +36,6 @@
             </template>
             <template #cell-actions="{ row }">
                 <div class="members-editor__row-actions">
-                    <UiButton v-if="!row.isAdmin" size="sm" :disabled="issuing"
-                        :aria-label="`${row.name} の受付QRを${row.hasLoginKey ? '再発行' : '発行'}`" @click="issueOne(row)">
-                        {{ row.hasLoginKey ? 'QR再発行' : 'QR発行' }}
-                    </UiButton>
                     <UiButton size="sm" icon="edit" icon-only aria-label="編集" @click="openEdit(row)" />
                     <UiButton size="sm" variant="danger" icon="delete" icon-only aria-label="削除" @click="removeOne(row)" />
                 </div>
@@ -85,11 +80,13 @@
                         :error="formError">
                         <input v-model="formPassword" type="password" autocomplete="new-password" data-testid="member-password" />
                     </UiField>
+                    <MemberQrField v-if="qrMember" :key="qrMember.id" :member="qrMember" :admin-selected="formIsAdmin"
+                        :reload="load" />
                 </fieldset>
             </form>
         </UiDialog>
 
-        <LoginQrSheet v-model="sheetOpen" :cards="sheetCards" />
+        <MemberQrDialog v-model="qrDialogOpen" :members="members" :selected-ids="selectedIds" :reload="load" />
     </section>
 </template>
 
@@ -107,11 +104,10 @@ import {
     uploadMemberPhotos,
 } from '@octopus/accounts';
 import type { Member, RosterUsage } from '@octopus/accounts';
-import { SessionAdminRepository, buildLoginUrl } from '@octopus/session-hub';
 import { useAuthSession } from '../../../../control/auth/auth-session';
-import LoginQrSheet from './login-qr-sheet.vue';
-import type { LoginQrCard } from './login-qr-sheet.vue';
-import { qrDataUrl } from './login-qr';
+import MemberQrDialog from './member-qr-dialog.vue';
+import MemberQrField from './member-qr-field.vue';
+import { memberQrTargets } from './member-qr-targets';
 import { describeRosterCapacity } from './roster-capacity';
 
 /** サーバー側 setPassword の最小文字数(accounts-use-cases.ts の MIN_PASSWORD_LENGTH と同じ)。 */
@@ -119,7 +115,7 @@ const MIN_PASSWORD_LENGTH = 8;
 
 const repo = container.resolve(AccountsRepository);
 const photos = container.resolve(MemberPhotoCache);
-const { confirm, confirmDelete } = useConfirm();
+const { confirmDelete } = useConfirm();
 const { currentMember } = useAuthSession();
 
 const columns: DataTableColumn[] = [
@@ -173,58 +169,6 @@ async function load() {
 
 onMounted(load);
 
-// ---- 受付QR(参加者ごとのログインキー) ----
-// 平文のキーは発行直後の1回しか見られないため、シートを開いている間だけ画面に保持し、閉じたら破棄する。
-const sessionAdmin = container.resolve(SessionAdminRepository);
-const issuing = ref(false);
-const sheetOpen = ref(false);
-const sheetCards = ref<LoginQrCard[]>([]);
-const withoutKey = computed(() => members.value.filter((a) => !a.isAdmin && !a.hasLoginKey));
-
-watch(sheetOpen, (open) => {
-    if (!open) sheetCards.value = [];
-});
-
-/** 順番に(1人ずつ)発行する。途中で失敗しても、そこまでに発行できた分はシートに出す。 */
-async function issueFor(rows: Member[]) {
-    if (issuing.value || rows.length === 0) return;
-    issuing.value = true;
-    const cards: LoginQrCard[] = [];
-    try {
-        const base = await sessionAdmin.appBaseUrl();
-        for (const row of rows) {
-            const key = await repo.issueLoginKey(row.id);
-            cards.push({ id: row.id, name: row.name, qr: qrDataUrl(buildLoginUrl(row.id, key, base)) });
-        }
-    } catch (e) {
-        toast.error(`受付QRの発行に失敗しました: ${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-        issuing.value = false;
-    }
-    if (cards.length > 0) {
-        sheetCards.value = cards;
-        sheetOpen.value = true;
-    }
-    await load();
-}
-
-async function issueOne(row: Member) {
-    if (row.hasLoginKey) {
-        const ok = await confirm({
-            title: '受付QRの再発行',
-            message: `「${row.name}」のQRコードを再発行します。すでに配布したQRコードは使えなくなります。`,
-            confirmLabel: '再発行',
-            danger: true,
-        });
-        if (!ok) return;
-    }
-    await issueFor([row]);
-}
-
-async function issueMissing() {
-    await issueFor(withoutKey.value);
-}
-
 // ---- 追加・編集 ----
 const dialogOpen = ref(false);
 const editing = ref<Member | null>(null);
@@ -266,6 +210,13 @@ function resetForm(row: Member | null) {
     pickedUrl.value = undefined;
     dialogOpen.value = true;
 }
+
+/** 受付QRの操作を出す相手(保存済みの一般メンバー)。発行・無効化のあとの状態は、読み直した名簿から引く。 */
+const qrMember = computed(() => {
+    if (!editing.value || editing.value.isAdmin) return undefined;
+    const id = editing.value.id;
+    return members.value.find((m) => m.id === id);
+});
 
 const openAdd = () => resetForm(null);
 const openEdit = (row: Member) => resetForm(row);
@@ -347,6 +298,10 @@ async function removeIds(ids: string[], message: string) {
 const removeOne = (row: Member) => removeIds([row.id], `「${row.name}」を削除しますか?`);
 const removeSelected = () => removeIds([...selectedIds.value], `選択した${selectedIds.value.length}件を削除しますか?`);
 
+// ---- 受付QR(参加者ごとのログインキー) ----
+const qrDialogOpen = ref(false);
+const selectedQrCount = computed(() => memberQrTargets(members.value, selectedIds.value).selected.length);
+
 // ---- CSV ----
 const importOpen = ref(false);
 const roster = rosterTableIo({
@@ -393,8 +348,6 @@ const roster = rosterTableIo({
     flex-wrap: wrap;
     gap: var(--ui-space-2, 8px);
 }
-
-
 
 .members-editor__row-actions {
     display: flex;

@@ -1,5 +1,5 @@
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
-import { acceptConfirm, adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, route, seedJackpot, test, type Device } from "./fixtures";
+import { acceptConfirm, adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, route, seedJackpot, test, type Device, issueLoginKey } from "./fixtures";
 
 /**
  * エントリーの取り消し(管理コンソールのエントリー一覧の「外す」)。抽選の対象が「エントリーした人のみ」のとき、間違ったエントリーを外す。
@@ -25,7 +25,7 @@ const serverState = (request: APIRequestContext, sessionId: string) => adminRpc<
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: nameOf(id) });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

@@ -22,8 +22,8 @@ export const ACCOUNTS_ENDPOINTS = [
   "getMemberPhotos",
   "setPassword",
   "login",
-  "issueLoginKey",
-  "revokeLoginKey",
+  "issueLoginKeys",
+  "revokeLoginKeys",
   "loginWithKey",
   "logout",
   "getSession",
@@ -150,17 +150,19 @@ export interface LoginResult {
   member: Member;
 }
 
-export interface IssueLoginKeyArgs {
-  id: string;
+export interface IssueLoginKeysArgs {
+  ids: string[];
 }
 
-/** 発行直後の1回だけ平文のキーを返す(サーバーにはハッシュしか残らない)。再発行すると古いキーは無効になる。 */
-export interface IssueLoginKeyResult {
-  key: string;
+/** id → キー。発行済みの人には同じキーを返す(=同じQR)。キーは無効化するまで変わらない。 */
+export interface IssueLoginKeysResult {
+  keys: Record<string, string>;
 }
 
-export interface RevokeLoginKeyArgs {
-  id: string;
+export interface RevokeLoginKeysArgs {
+  ids: string[];
+  /** 真なら、ログイン中のセッションも終了する。 */
+  revokeSessions?: boolean;
 }
 
 export interface LoginWithKeyArgs {
@@ -200,8 +202,8 @@ export interface AccountsApi {
   setPassword(args: SetPasswordArgs, options?: ApiCallOptions): Promise<void>;
   login(args: LoginArgs, options?: ApiCallOptions): Promise<LoginResult>;
   /** 参加者(管理者以外)の受付QR用ログインキーを発行する。管理者には発行できない。 */
-  issueLoginKey(args: IssueLoginKeyArgs, options?: ApiCallOptions): Promise<IssueLoginKeyResult>;
-  revokeLoginKey(args: RevokeLoginKeyArgs, options?: ApiCallOptions): Promise<void>;
+  issueLoginKeys(args: IssueLoginKeysArgs, options?: ApiCallOptions): Promise<IssueLoginKeysResult>;
+  revokeLoginKeys(args: RevokeLoginKeysArgs, options?: ApiCallOptions): Promise<void>;
   /** 受付QRのキーでログインする。失敗理由は区別しない(パスワードログインと同じ失敗カウンタ・ロックを共有)。 */
   loginWithKey(args: LoginWithKeyArgs, options?: ApiCallOptions): Promise<LoginResult>;
   logout(args: LogoutArgs, options?: ApiCallOptions): Promise<void>;

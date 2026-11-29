@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { unzipSync } from "fflate";
 import type { Page } from "@playwright/test";
 import { makeBadgePng } from "../../scripts/seed-content.js";
-import { ADMIN_ID, adminRpc, expect, newDevice, test } from "./fixtures";
+import { ADMIN_ID, adminRpc, expect, newDevice, test, issueLoginKey } from "./fixtures";
 
 /**
  * 名簿の CSV 一括取込・書き出し(写真つき): 管理者が名簿エディタで、40人分の CSV と画像フォルダを渡して取り込み、
@@ -248,7 +248,7 @@ test.describe("名簿の CSV 取込・書き出し", () => {
     await admin.context.close();
 
     const target = (await roster(request)).find((m) => m.id === idOf(3))!;
-    const key = (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id: target.id })).key;
+    const key = await issueLoginKey(request, target.id);
     const login = await request.post("/rpc", { data: { name: "accounts_loginWithKey", args: { id: target.id, key } } });
     const token = (await login.json()).data.token as string;
     const read = await request.post("/rpc", { data: { name: "accounts_getMemberPhotos", args: { __octopusAuth: token, args: { hashes: [target.photo] } } } });

@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import type { Browser, APIRequestContext, Page } from "@playwright/test";
 import { makeWav, TUNES } from "../../scripts/seed-content.js";
-import { adminRpc, createSession, expect, joinPortalAs, newDevice, openAdvanced, seedJackpot, test } from "./fixtures";
+import { adminRpc, createSession, expect, joinPortalAs, newDevice, openAdvanced, seedJackpot, test, issueLoginKey } from "./fixtures";
 import { advanceUntilStop, pressStop, stopAndMeasure } from "./helpers/jackpot-console";
 import { allStarts, installSoundTrace, soundFade, soundTrace, type SoundEvent } from "./helpers/sound-trace";
 
@@ -27,7 +27,7 @@ const PRIZE_BGM = `lot-prize-${stamp}.wav`;
 
 test.beforeAll(async ({ request }) => {
   await adminRpc(request, "accounts_addMember", MEMBER);
-  memberKey = (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id: MEMBER.id })).key;
+  memberKey = await issueLoginKey(request, MEMBER.id);
 });
 test.afterAll(async ({ request }) => {
   for (const sessionId of sessionIds) await adminRpc(request, "sessionHub_closeSession", { sessionId }).catch(() => undefined);

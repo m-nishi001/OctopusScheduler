@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { adminRpc, expect, newDevice, nextButton, openAdvanced, route, test } from "./fixtures";
+import { adminRpc, expect, newDevice, nextButton, openAdvanced, route, test, issueLoginKey } from "./fixtures";
 import { expectNoHorizontalOverflow } from "./helpers/responsive";
 import { expectQuizConsole, expectQuizStep } from "./helpers/quiz-console";
 
@@ -29,7 +29,7 @@ const shot = async (page: Page, name: string) => {
 
 /** 受付QR相当でログインした参加者のスマホ。シードの参加者は、管理者がログインキーを発行して入る。 */
 async function loginAs(browser: import("@playwright/test").Browser, request: APIRequestContext, id: string) {
-  const { key } = await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id });
+  const key = await issueLoginKey(request, id);
   const d = await newDevice(browser, { mobile: true });
   await d.page.goto(`/#/login?id=${encodeURIComponent(id)}&key=${encodeURIComponent(key)}`);
   await expect(d.page.getByTestId("home-greeting")).toBeVisible();

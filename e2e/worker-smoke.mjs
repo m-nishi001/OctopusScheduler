@@ -38,7 +38,7 @@ const check = (name, ok, extra = "") => {
 const participants = [];
 async function participant(id, name) {
   await rpc("accounts_addMember", { id, name }, ADMIN_TOKEN);
-  const { key } = await rpc("accounts_issueLoginKey", { id }, ADMIN_TOKEN);
+  const key = (await rpc("accounts_issueLoginKeys", { ids: [id] }, ADMIN_TOKEN)).keys[id];
   const { token } = await rpc("accounts_loginWithKey", { id, key });
   participants.push(id);
   return token;

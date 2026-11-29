@@ -1,5 +1,5 @@
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
-import { adminRpc, createSession, expect, loginByQr, newDevice, openAdvanced, route, seedJackpot, test, type Device } from "./fixtures";
+import { adminRpc, createSession, expect, loginByQr, newDevice, openAdvanced, route, seedJackpot, test, type Device, issueLoginKey } from "./fixtures";
 
 /**
  * ジャックポットのサイクルの切れ目(当選ダイアログ → 「次へ」 → メンバー抽選の画面)が、通信が遅くても待たされないこと。
@@ -47,7 +47,7 @@ const serverState = (request: APIRequestContext, sessionId: string) => adminRpc<
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: `遅延${id.slice(-1)}` });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { acceptConfirm, adminRpc, createSession, expect, newDevice, openAdvanced, test } from "./fixtures";
+import { acceptConfirm, adminRpc, createSession, expect, newDevice, openAdvanced, test, issueLoginKey } from "./fixtures";
 
 /**
  * 参加者ポータル: 管理者が公開したセッションに、ログイン済みの参加者が参加コード無しで入り、
@@ -20,7 +20,7 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: nameOf(id) });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

@@ -41,6 +41,28 @@ describe("usePendingUpload(未アップロードの件数)", () => {
     window.dispatchEvent(new CustomEvent("assets:updated"));
     await flushPromises();
     expect(wrapper.text()).toBe("2");
+    wrapper.unmount();
+  });
+
+  it("先に始めた数え直しが後から返っても、新しい結果を古い結果で上書きしない", async () => {
+    let local: string[] = [];
+    const replies: Array<() => void> = []; // サーバーの一覧の応答を、テストが決めた順に返す
+    container.registerInstance(AssetRepository, {
+      readEntries: async () => local.map(entry),
+      listRemote: () => new Promise((resolve) => replies.push(() => resolve([]))),
+    } as never);
+    const wrapper = mount(defineComponent({ setup() { const { count } = usePendingUpload(); return () => h("span", count.value === null ? "-" : String(count.value)); } }));
+    await flushPromises();
+    local = ["a"]; // 画面を開いた直後の数え直しが返る前に、素材を追加する
+    window.dispatchEvent(new CustomEvent("assets:updated"));
+    await flushPromises();
+    replies[1]();
+    await flushPromises();
+    expect(wrapper.text()).toBe("1");
+    replies[0]();
+    await flushPromises();
+    expect(wrapper.text()).toBe("1");
+    wrapper.unmount();
   });
 
   it("数えられなければ、件数は出さない(0と取り違えない)。外れたら購読を外す", async () => {

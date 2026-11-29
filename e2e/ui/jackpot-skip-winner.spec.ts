@@ -1,5 +1,5 @@
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
-import { acceptConfirm, adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, route, seedJackpot, test, type Device } from "./fixtures";
+import { acceptConfirm, adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, route, seedJackpot, test, type Device, issueLoginKey } from "./fixtures";
 
 /**
  * 不在の当選者を飛ばす(管理コンソールの「この人を飛ばす(不在)」)。
@@ -38,7 +38,7 @@ const revealedCount = async (request: APIRequestContext, sessionId: string) =>
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: nameOf(id) });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

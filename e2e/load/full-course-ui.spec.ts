@@ -1,5 +1,5 @@
 import type { Browser } from "@playwright/test";
-import { adminRpc, createSession, errors, expect, loginByQr, newDevice, nextButton, openAdvanced, openEventTab, publishPortal, route, sampleQuiz, seedJackpot, test, seedQuizzes } from "../ui/fixtures";
+import { adminRpc, createSession, errors, expect, loginByQr, newDevice, nextButton, openAdvanced, openEventTab, publishPortal, route, sampleQuiz, seedJackpot, test, seedQuizzes, issueLoginKey } from "../ui/fixtures";
 import type { Device } from "../ui/fixtures";
 import { Metrics } from "./lib/metrics.mjs";
 import { Participant, createRng } from "./lib/participant.mjs";
@@ -45,7 +45,7 @@ async function setupMembers(request: import("@playwright/test").APIRequestContex
     await Promise.all(
       allIds.slice(i, i + 10).map(async (id) => {
         await adminRpc(request, "accounts_addMember", { id, name: `負荷${id.slice(-2)}` });
-        keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+        keys.set(id, await issueLoginKey(request, id));
       })
     );
   }

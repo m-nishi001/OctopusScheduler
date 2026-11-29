@@ -2,7 +2,7 @@ import type { APIRequestContext, Browser } from "@playwright/test";
 import { makeBadgePng, makeWav, TUNES } from "../../scripts/seed-content.js";
 import { allStarts, installSoundTrace, soundTrace } from "./helpers/sound-trace";
 import { pressMain } from "./helpers/jackpot-console";
-import { adminRpc, createSession, demoDrawSetting, expect, isGas, loginByQr, newDevice, nextButton, openEventTab, publishPortal, route, seedJackpot, test, type Device } from "./fixtures";
+import { adminRpc, createSession, demoDrawSetting, expect, isGas, loginByQr, newDevice, nextButton, openEventTab, publishPortal, route, seedJackpot, test, type Device, issueLoginKey } from "./fixtures";
 
 /**
  * ジャックポットの画面の流れ: オープニング → 説明(1ページずつ) → デモ抽選(練習。既定 ON) → 本抽選。
@@ -21,7 +21,7 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: `流れ${id.slice(-2)}` });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

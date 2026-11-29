@@ -20,6 +20,8 @@ export default defineConfig({
     baseURL: process.env.BASE,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
+    // ブラウザのロケールが UTF-8 でないと(LANG が未設定の環境)、Chromium は日本語のダウンロード名を "download" にするので固定する。
+    launchOptions: { env: { ...(process.env as Record<string, string>), LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } },
   },
   outputDir: process.env.E2E_OUTPUT_DIR ?? "../node_modules/.cache/e2e-results",
 });
