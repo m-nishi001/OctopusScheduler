@@ -31,16 +31,23 @@ export function fadeStartDelayMs(stopSec: number, fadeMs: number): number {
 }
 
 /**
- * 当選BGMを1回だけ流し、停止開始から `stopSec` 秒後(リールが止まる瞬間)に無音になるようフェードを予約する。
- * フェードは時間で予約するだけで、待たない(音の都合で進行を止めない)。失敗しても演出は止めない。
- * 曲が無い(空)ときは何もしない(同じチャンネルで流れている景品抽選BGMを、巻き込んで止めないように)。
+ * 停止開始(いま)から `stopSec` 秒後(リールが止まる瞬間)に当選BGMが無音になるようフェードを予約する。
+ * 時間で予約するだけで、待たない(音の都合で進行を止めない)。曲が無い(空)ときは何もしない。
  */
-export async function playWinningBgm(name: string | null | undefined, stopSec: number, ctx: BgmDeps): Promise<void> {
+export function fadeOutWinningBgm(name: string | null | undefined, stopSec: number, ctx: Pick<BgmDeps, "sound">): void {
   if (!name) return;
   const fadeMs = Math.min(WINNING_BGM_FADE_MS, Math.max(0, stopSec * 1000));
   setTimeout(() => {
     void ctx.sound.screen.stop({ key: name, fadeMs });
   }, fadeStartDelayMs(stopSec, fadeMs));
+}
+
+/**
+ * 停止の開始で当選BGMを1回だけ流し、リールが止まる瞬間に無音になるようにする。失敗しても演出は止めない。
+ * 曲が無い(空)ときは何もしない(同じチャンネルで流れている景品抽選BGMを、巻き込んで止めないように)。
+ */
+export async function playWinningBgm(name: string | null | undefined, stopSec: number, ctx: BgmDeps): Promise<void> {
+  fadeOutWinningBgm(name, stopSec, ctx);
   await playBgm(name, ctx);
 }
 

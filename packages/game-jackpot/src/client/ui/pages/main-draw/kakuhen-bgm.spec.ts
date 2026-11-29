@@ -21,9 +21,11 @@ const LOAD_MS = 300;
 type Phase = "dummy-full" | "dummy-decel" | "final-full" | "final-decel";
 
 describe("確変の景品抽選で、回転中に鳴っているBGM", () => {
+  let backend: FakeSoundBackend;
   beforeEach(() => {
     vi.useFakeTimers();
-    sound.system = new SoundSystem(new FakeSoundBackend());
+    backend = new FakeSoundBackend();
+    sound.system = new SoundSystem(backend);
     const later = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), LOAD_MS));
     container.clearInstances();
     container.registerInstance(ScreenSettingsService, { fetchScreenSetting: () => later({ prizeLotteryBgms: ["lottery.mp3"] }) } as unknown as ScreenSettingsService);
@@ -61,25 +63,31 @@ describe("確変の景品抽選で、回転中に鳴っているBGM", () => {
       while (!finished) await vi.advanceTimersByTimeAsync(SAMPLE_MS);
     }
     clearInterval(sampler);
-    return heard;
+    return { heard, plays: () => backend.calls.filter((c) => c.startsWith("play:")).length };
   }
 
-  it("当選BGMがあるとき: 2回目も、全速の回転中は景品抽選BGMが鳴り続け、減速中は確変の当選BGMが鳴る(無音の区間が無い)", async () => {
-    const heard = await run({ bgm1: "dummy.mp3", bgm2: "win.mp3" });
+  it("当選BGMがあるとき: 利用者が止めるダミーは景品抽選BGM → 当選BGM。操作なしの2回目は、回り始めから確変の当選BGMが1回の再生で鳴り続ける", async () => {
+    const { heard, plays } = await run({ bgm1: "dummy.mp3", bgm2: "win.mp3" });
 
+    expect(heard["dummy-full"].slice(-5)).toEqual(Array(5).fill("lottery.mp3"));
+    expect(heard["dummy-decel"].slice(0, 4)).toEqual(Array(4).fill("dummy.mp3"));
     // 全速の回転(約1秒)の始めから終わりまで鳴っている
     expect(heard["final-full"].length).toBeGreaterThanOrEqual(9);
-    expect(heard["final-full"]).toEqual(heard["final-full"].map(() => "lottery.mp3"));
-    // 減速の始めから、当選BGMのフェードが始まるまで(5秒の停止のうち 3.5 秒)
+    expect(heard["final-full"]).toEqual(heard["final-full"].map(() => "win.mp3"));
+    // 減速の始めから、当選BGMのフェードが始まるまで(5秒の停止のうち 3.5 秒)。そのあとは消える(止まった後は無音)
     expect(heard["final-decel"].slice(0, 34)).toEqual(Array(34).fill("win.mp3"));
-    expect(heard["dummy-decel"].slice(0, 4)).toEqual(Array(4).fill("dummy.mp3"));
+    expect(heard["final-decel"].slice(36).every((k) => k === null)).toBe(true);
+    // 鳴らし始めは、景品抽選BGM(ダミー)・ダミーの当選BGM・確変の当選BGM の各1回だけ(停止の開始で鳴らし直さない・重ならない)
+    expect(plays()).toBe(3);
   });
 
-  it("当選BGMが空のとき: 2回目は、回り始めから止まるまで景品抽選BGMが鳴り続ける", async () => {
-    const heard = await run({ bgm1: "", bgm2: "" });
-    const final = [...heard["final-full"], ...heard["final-decel"]];
+  it("当選BGMが空のとき: 利用者が止めるダミーは止まるまで景品抽選BGM。操作なしの2回目は、景品抽選BGMを流さず無音", async () => {
+    const { heard, plays } = await run({ bgm1: "", bgm2: "" });
 
+    expect(heard["dummy-decel"].slice(0, 19)).toEqual(Array(19).fill("lottery.mp3"));
+    const final = [...heard["final-full"], ...heard["final-decel"]];
     expect(final.length).toBeGreaterThanOrEqual(59);
-    expect(final).toEqual(final.map(() => "lottery.mp3"));
+    expect(final).toEqual(final.map(() => null));
+    expect(plays()).toBe(1);
   });
 });

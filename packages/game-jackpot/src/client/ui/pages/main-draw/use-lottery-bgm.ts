@@ -15,12 +15,7 @@ export type LotteryBgmKey = 'memberLotteryBgms' | 'memberResultBgms' | 'prizeLot
  * 失敗したり終わらなくても(自動再生が止められた・読み込みが終わらないなど)、抽選の進行は続く。
  */
 export interface LotteryBgmPlayer {
-  /**
-   * 次に流す曲を選んで、先に読み込んでおく(鳴らさない・待たない)。次の `playRandom` はこの曲を流すので、読み込みの分だけ鳴り出しが遅れない。
-   * 回している時間が短いとき(確変の2回目)に使う。`stop` で取り消す。
-   */
-  cue(): void;
-  /** 設定した中から1曲をランダムに選び(`cue` した曲があればそれ)、1回だけ流し始める(待たない)。未設定なら何もしない(無音)。 */
+  /** 設定した中から1曲をランダムに選び、1回だけ流し始める(待たない)。未設定なら何もしない(無音)。 */
   playRandom(): void;
   /** フェードアウトして止める。鳴っていなければ何もしない。例外にはならない。 */
   fadeOut(): Promise<void>;
@@ -65,30 +60,16 @@ export function useLotteryBgm(key: LotteryBgmKey): LotteryBgmPlayer {
   /** 再生を始めた(または、始めないと決まった)ら解決する。フェードアウトが、再生の準備中に来ても待てるようにする。 */
   let ready: Promise<void> = Promise.resolve();
 
-  /** `cue` で用意した次の曲(読み込み中を含む)。 */
-  let cued: Promise<SoundSource | null> | null = null;
-
-  /** 設定から1曲を選んで、素材を読み込む。未設定・素材なし・読み込み失敗は null(無音)。例外にはならない。 */
-  const choose = async (): Promise<SoundSource | null> => {
+  const start = async (mine: number): Promise<void> => {
     try {
       const cfg = await screenSettingsService.fetchScreenSetting('main', 'main-screen-settings');
       const name = pickLotteryBgm(cfg?.[key]);
-      if (!name) return null;
+      if (!name) return;
       const blob = await repo.blobOf(name);
-      return blob ? { key: name, load: async () => blob } : null;
-    } catch (e) {
-      console.error(`Failed to load ${key}:`, e);
-      return null;
-    }
-  };
-
-  const start = async (mine: number, chosen: Promise<SoundSource | null>): Promise<void> => {
-    try {
-      const source = await chosen;
-      if (!source || mine !== generation) return;
-      const name = source.key;
+      if (!blob || mine !== generation) return;
       console.log(`[LotteryBgm] ${key} play`, name);
       current = name;
+      const source: SoundSource = { key: name, load: async () => blob };
       await screen.stop({ key: name }); // 同じ曲が残っていれば、止めて頭から鳴らし直す
       if (mine !== generation) return;
       const result = await screen.play(source, { loop: false });
@@ -110,19 +91,11 @@ export function useLotteryBgm(key: LotteryBgmKey): LotteryBgmPlayer {
   };
 
   return {
-    cue: () => {
-      cued = choose().then(async (source) => {
-        if (source) await screen.preload(source);
-        return source;
-      });
-    },
     playRandom: () => {
       const mine = ++generation;
       playing = false;
       current = null;
-      const chosen = cued ?? choose();
-      cued = null;
-      ready = start(mine, chosen);
+      ready = start(mine);
     },
     fadeOut: async () => {
       try {
@@ -142,7 +115,6 @@ export function useLotteryBgm(key: LotteryBgmKey): LotteryBgmPlayer {
     stop: async () => {
       generation++;
       playing = false;
-      cued = null;
       try {
         if (current) await screen.stop({ key: current });
       } catch (e) {

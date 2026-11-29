@@ -10,20 +10,21 @@ import type { JackpotPublished, JackpotStage } from "@octopus/session-hub";
 export const JACKPOT_STOP_COMMAND = "jackpot.stopRoulette";
 
 /**
- * 当選者を飛ばして引き直したあと、景品を演出し直さずに結果だけ見せるステップのラベル(景品はもう決まっているため)。
+ * 利用者の操作なしで景品の結果が画面に見えるステップのラベル(確変の本抽選の自動の停止と、当選者を飛ばして引き直したあとの結果だけの表示)。
  * 止める操作ではない(STOP_LABELS に含めない)ので、参加者のスマホに停止ボタンは出ない。
  */
 export const SHOW_PRIZE_RESULT = "showPrizeResult";
 
 /** 当選者が確定して画面に見えるステップのラベル。 */
 const REVEAL_MEMBER = ["stopMemberDraw"];
-const REVEAL_PRIZE = ["stopPrizeDraw", "stopKakuhenFinalDraw", SHOW_PRIZE_RESULT];
-/** 参加者のスマホからも止めてよいステップのラベル。 */
-const STOP_LABELS = ["stopMemberDraw", "stopPrizeDraw", "stopKakuhenDummyDraw", "stopKakuhenFinalDraw"];
+const REVEAL_PRIZE: readonly string[] = ["stopPrizeDraw", SHOW_PRIZE_RESULT];
+/** 利用者が回転を止めるステップのラベル(参加者のスマホからも止めてよい)。景品抽選BGMが鳴るのは、この操作で止める回転だけ。 */
+const STOP_LABELS = ["stopMemberDraw", "stopPrizeDraw", "stopKakuhenDummyDraw"] as const;
+export type StopLabel = (typeof STOP_LABELS)[number];
 
 /** 次の操作のラベルが「止める」(回転を止める操作)か。 */
 export function canStopAt(label: string | undefined): boolean {
-  return !!label && STOP_LABELS.includes(label);
+  return (STOP_LABELS as readonly (string | undefined)[]).includes(label);
 }
 
 /** 抽選1回ぶんの「どこまで見えたか」を追跡する。 */
