@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { zipSync } from "fflate";
-import { buildZip, buildZipOfCsvs, readZip } from "./zip";
+import { buildZip, buildZipOfCsvs, buildZipOfFiles, readZip } from "./zip";
 
 const bytes = (...n: number[]) => new Uint8Array(n);
 
@@ -48,3 +48,28 @@ import { unzipSync } from "fflate";
 function readZipNames(zip: Uint8Array): Record<string, Uint8Array> {
   return unzipSync(zip);
 }
+
+describe("buildZipOfFiles", () => {
+  it("任意のパスに入れて読み戻せる(日本語のファイル名も)", () => {
+    const zip = buildZipOfFiles([["u1_架空 太郎.png", bytes(1, 2, 3)], ["sub/b.bin", bytes(4)]]);
+    const out = unzipSync(zip);
+    expect(Object.keys(out)).toEqual(["u1_架空 太郎.png", "sub/b.bin"]);
+    expect([...out["u1_架空 太郎.png"]]).toEqual([1, 2, 3]);
+    expect([...out["sub/b.bin"]]).toEqual([4]);
+    // 汎用ビットフラグの11ビット目(ファイル名は UTF-8)が立つ。展開ソフトで文字化けしないため。
+    expect(new DataView(zip.buffer, zip.byteOffset).getUint16(6, true) & 0x800).toBe(0x800);
+  });
+
+  it("再圧縮しない(無圧縮で格納する)", () => {
+    const data = new Uint8Array(1000);
+    const zip = buildZipOfFiles([["a.bin", data]]);
+    expect(new DataView(zip.buffer, zip.byteOffset).getUint16(8, true)).toBe(0);
+    expect(zip.length).toBeGreaterThan(data.length);
+  });
+
+  it("同じパスは先のものを残す", () => {
+    const out = unzipSync(buildZipOfFiles([["a.png", bytes(1)], ["a.png", bytes(2)]]));
+    expect(Object.keys(out)).toEqual(["a.png"]);
+    expect([...out["a.png"]]).toEqual([1]);
+  });
+});

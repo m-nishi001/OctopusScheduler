@@ -22,6 +22,15 @@ export function buildZipOfCsvs(csvs: Iterable<readonly [string, string]>, media:
   return zipSync(entries);
 }
 
+/** 任意のパスのファイルを ZIP にまとめる。画像などの圧縮済みのデータ向けで、再圧縮しない。同じパスは先のものを残す。 */
+export function buildZipOfFiles(files: Iterable<readonly [string, Uint8Array]>): Uint8Array {
+  const entries: Record<string, [Uint8Array, { level: 0 }]> = {};
+  for (const [path, bytes] of files) {
+    if (!(path in entries)) entries[path] = [bytes, { level: 0 }];
+  }
+  return zipSync(entries);
+}
+
 /** 取込用 ZIP を展開する。CSV(最初の `.csv`。`csvs` はすべての `.csv`: ファイル名 → 中身)と、素材(ほかのファイル。フォルダ名は付けない)を返す。 */
 export function readZip(zip: Uint8Array): { csv: Uint8Array | null; csvs: Map<string, Uint8Array>; media: Map<string, Uint8Array> } {
   const files = unzipSync(zip);
