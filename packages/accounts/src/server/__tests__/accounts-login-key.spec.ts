@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { InMemoryKeyValueStorage } from "@octopus/infrastructures/testing";
+import type { ILock } from "@octopus/infrastructures/interfaces";
 import {
   addMember,
+  applyRoster,
   deleteMember,
   getSession,
   InvalidCredentialsError,
@@ -45,6 +47,46 @@ async function issueKey(deps: AccountsAuthDeps, id: string): Promise<{ key: stri
 }
 
 const stored = (deps: AccountsAuthDeps, id: string) => deps.storage.get(`accounts-login-key/${id}`);
+
+/** 実物と同じく、同じキーは順番に実行し、再入できないロック。 */
+function createLock(): ILock {
+  const tails = new Map<string, Promise<unknown>>();
+  return {
+    withLock: <T>(key: string, _timeoutMs: number, fn: () => Promise<T> | T) => {
+      const run = (tails.get(key) ?? Promise.resolve()).then(() => fn());
+      tails.set(key, run.catch(() => undefined));
+      return run;
+    },
+  };
+}
+
+/** 積まれている非同期の処理を、進めるところまで進める(ストレージはメモリ上なので、待つのは保留した書き込みとロックだけ)。 */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/**
+ * 発行がキーを書く直前で止まるようにして発行を始め、その間に `competing` を始めてから書き込みを進める。
+ * 競合する操作が発行の途中に割り込めると、消したはずのキーがあとから書かれて残る。
+ */
+async function raceWithIssue(deps: AccountsAuthDeps, id: string, competing: () => Promise<unknown>) {
+  const set = deps.storage.set.bind(deps.storage);
+  let reached!: () => void;
+  let release!: () => void;
+  const atWrite = new Promise<void>((resolve) => (reached = resolve));
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  vi.spyOn(deps.storage, "set").mockImplementation(async (key, value) => {
+    if (key === `accounts-login-key/${id}`) {
+      reached();
+      await gate;
+    }
+    return set(key, value);
+  });
+  const issuing = issueKey(deps, id);
+  await atWrite;
+  const other = competing();
+  await settle();
+  release();
+  await Promise.all([issuing, other]);
+}
 
 const message = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => e.message);
 
@@ -112,33 +154,18 @@ describe("login key", () => {
     await expect(loginWithKey(deps, { id: "bob", key: keys.bob })).resolves.toBeTruthy();
   });
 
-  it("handles more members than the concurrency limit, each under its own lock", async () => {
+  it("handles more members than the concurrency limit", async () => {
     const deps = { ...(await setup()), generateId: () => crypto.randomUUID() };
     const ids = Array.from({ length: 25 }, (_, i) => `m${i}`);
     for (const id of ids) await addMember(deps, { id, name: id });
-    const lockKeys: string[] = [];
-    deps.lock = {
-      withLock: async (key, _timeout, fn) => {
-        lockKeys.push(key);
-        return fn();
-      },
-    };
     const { keys } = await issueLoginKeys(deps, { ids });
     expect(Object.keys(keys).sort()).toEqual([...ids].sort());
     expect(new Set(Object.values(keys)).size).toBe(ids.length);
-    expect(lockKeys.sort()).toEqual(ids.map((id) => `accounts-login-key-${id}`).sort());
   });
 
   it("concurrent issues for the same member settle on a single key", async () => {
     const deps = { ...(await setup()), generateId: () => crypto.randomUUID() };
-    let tail: Promise<unknown> = Promise.resolve();
-    deps.lock = {
-      withLock: <T>(_key: string, _timeout: number, fn: () => Promise<T> | T) => {
-        const run = tail.then(() => fn());
-        tail = run.catch(() => undefined);
-        return run;
-      },
-    };
+    deps.lock = createLock();
     const results = await Promise.all(Array.from({ length: 5 }, () => issueKey(deps, "alice")));
     expect(new Set(results.map((r) => r.key)).size).toBe(1);
     await expect(loginWithKey(deps, { id: "alice", key: results[0].key })).resolves.toBeTruthy();
@@ -243,5 +270,35 @@ describe("login key", () => {
     expect(list.find((m) => m.id === "alice")?.hasLoginKey).toBe(true);
     expect(list.find((m) => m.id === "bob")?.hasLoginKey).toBeUndefined();
     expect(JSON.stringify(list)).not.toContain(key);
+  });
+});
+
+describe("login key の発行と、名簿の変更・無効化の競合", () => {
+  async function setupWithLock() {
+    const deps = await setup();
+    deps.lock = createLock();
+    return deps;
+  }
+
+  it.each([
+    ["個別編集で管理者にする", (deps: AccountsAuthDeps) => updateMember(deps, { id: "alice", name: "Alice", isAdmin: true })],
+    [
+      "一括反映で管理者にする",
+      (deps: AccountsAuthDeps) => applyRoster(deps, { upserts: [{ id: "alice", name: "Alice", isAdmin: true }], deleteIds: [] }, "admin"),
+    ],
+    ["無効化する", (deps: AccountsAuthDeps) => revokeLoginKeys(deps, { ids: ["alice"] })],
+    ["削除する", (deps: AccountsAuthDeps) => deleteMember(deps, "alice")],
+  ])("発行の途中で%sと、キーは残らない", async (_name, competing) => {
+    const deps = await setupWithLock();
+    await raceWithIssue(deps, "alice", () => competing(deps));
+    expect(await stored(deps, "alice")).toBeNull();
+  });
+
+  it("昇格のあとに始まった発行は、拒否して何も書かない", async () => {
+    const deps = await setupWithLock();
+    const promoting = updateMember(deps, { id: "alice", name: "Alice", isAdmin: true });
+    await expect(issueLoginKeys(deps, { ids: ["alice"] })).rejects.toThrow(/non-admin/);
+    await promoting;
+    expect(await stored(deps, "alice")).toBeNull();
   });
 });
