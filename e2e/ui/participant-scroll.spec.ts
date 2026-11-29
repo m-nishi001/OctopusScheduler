@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { adminRpc, createSession, expect, newDevice, test } from "./fixtures";
+import { adminRpc, createSession, expect, newDevice, test, issueLoginKey } from "./fixtures";
 import { fakeHost } from "./helpers/fake-host";
 
 /**
@@ -14,7 +14,7 @@ const sessionIds: string[] = [];
 test.beforeAll(async ({ request }) => {
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: "太郎" });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

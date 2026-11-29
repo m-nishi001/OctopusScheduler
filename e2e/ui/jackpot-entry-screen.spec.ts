@@ -1,4 +1,4 @@
-import { adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, openEventTab, route, seedJackpot, seedStore, test, type Device } from "./fixtures";
+import { adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, openEventTab, route, seedJackpot, seedStore, test, type Device, issueLoginKey } from "./fixtures";
 
 /**
  * ジャックポットのエントリー画面。クイズと共通のエントリー画面で、抽選の対象が「エントリーした人のみ」のときだけオープニングの次に挟まる。
@@ -17,7 +17,7 @@ const sessionIds: string[] = [];
 test.beforeAll(async ({ request }) => {
   for (const [who, id] of Object.entries(ids)) {
     await adminRpc(request, "accounts_addMember", { id, name: names[who as keyof typeof names] });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { expectNoHorizontalOverflow, expectOverlayCenteredWithoutScroll } from "./helpers/responsive";
-import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, openEventTab, route, seedJackpot, test, type Device } from "./fixtures";
+import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, openEventTab, route, seedJackpot, test, type Device, issueLoginKey } from "./fixtures";
 
 /**
  * ジャックポットの抽選の対象:
@@ -25,7 +25,7 @@ test.beforeAll(async ({ request }) => {
   // ジャックポットの名簿は、アカウントの名簿から取り込まれる（ホストを開く前に作っておく）
   for (const id of ids) {
     await adminRpc(request, "accounts_addMember", { id, name: nameOf(id) });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 

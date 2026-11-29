@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import type { Page } from "@playwright/test";
 import { makeBadgePng } from "../../scripts/seed-content.js";
-import { adminRpc, expect, newDevice, openAdvanced, test } from "./fixtures";
+import { adminRpc, expect, newDevice, openAdvanced, test, issueLoginKey } from "./fixtures";
 import type { Device } from "./fixtures";
 import { done, failed, OUT_DIR, scene, shoot } from "./helpers/manual-shots";
 
@@ -150,14 +150,15 @@ test("管理画面(設定・名簿・QR)", async ({ browser, request }) => {
       page.getByTestId("table-export"),
       checkboxLabel("table-export-media"),
       page.getByTestId("table-import-open"),
-      page.getByTestId("member-issue-missing"),
+      page.getByTestId("member-qr-bulk"),
       first.getByTestId("member-thumb"),
       [first.locator("td").nth(4), first.locator("td").nth(6)],
       first.getByRole("button", { name: "編集" }),
     ]);
 
-    // 名簿のメンバー編集ダイアログ
-    await first.getByRole("button", { name: "編集" }).click();
+    // 名簿のメンバー編集ダイアログ(受付QRの欄が出る、写真のある一般メンバー)。縦に長いので、全体が入る高さで撮る
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await page.locator("tbody tr", { hasText: PEOPLE[0][0] }).first().getByRole("button", { name: "編集" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByTestId("member-photo-preview")).toBeVisible();
     await shoot(page, "a-42-roster-member-edit", [
@@ -167,10 +168,12 @@ test("管理画面(設定・名簿・QR)", async ({ browser, request }) => {
       dialog.getByTestId("member-photo-clear"),
       dialog.getByText("管理者にする"),
       dialog.getByTestId("member-password"),
+      dialog.getByTestId("member-qr-field"),
       dialog.getByRole("button", { name: "保存" }),
     ]);
     await dialog.getByRole("button", { name: "キャンセル" }).click();
     await expect(dialog).toBeHidden();
+    await page.setViewportSize(ADMIN_VIEW);
 
     // CSV取込のプレビュー: 書き出したCSVの一部に、名前の変更・追加・エラー(名前が空)の行を足す
     const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("table-export").click()]);
@@ -197,27 +200,27 @@ test("管理画面(設定・名簿・QR)", async ({ browser, request }) => {
     await page.reload();
   });
 
-  // 未発行の参加者(名簿に足しただけで、受付QRはまだ)がいる状態 → QRシート
-  await scene(["a-08-accounts-unissued", "a-09-qr-sheet"], async () => {
+  // 受付QRの一括ダイアログ。未発行の参加者(名簿に足しただけで、受付QRはまだ)も混ざった状態にする。QR は画面に出ない
+  await scene(["a-09-qr-dialog"], async () => {
     const tmp = ["kai-new-a", "kai-new-b"];
     try {
       await adminRpc(request, "accounts_addMember", { id: tmp[0], name: "青木 蓮" });
       await adminRpc(request, "accounts_addMember", { id: tmp[1], name: "石井 楓" });
       await page.goto("/#/home");
       await page.goto("/#/settings?tab=members");
-      const issue = page.getByTestId("member-issue-missing");
-      await expect(issue).toContainText("(2人)", { timeout: 30_000 });
-      await settle(page, 1500);
-      await shoot(page, "a-08-accounts-unissued", [issue]);
-      await issue.click();
-      const sheet = page.getByTestId("login-qr-sheet");
-      await expect(sheet).toBeVisible({ timeout: 30_000 });
-      // 本物のログインキーを写さないよう、QRは見本の別のQRに差し替えて撮る
-      await page.evaluate(async () => {
-        for (const img of Array.from(document.querySelectorAll<HTMLImageElement>(".login-qr-sheet__qr"))) img.src = "data:image/svg+xml;base64," + btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect width="29" height="29" fill="#fff"/>${Array.from({ length: 29 * 29 }, (_, i) => { const x = i % 29, y = Math.floor(i / 29); const finder = (x < 8 && y < 8) || (x > 20 && y < 8) || (x < 8 && y > 20); const on = finder ? x % 7 === 0 || y % 7 === 0 || x % 7 === 6 || y % 7 === 6 || ((x % 7) > 1 && (x % 7) < 5 && (y % 7) > 1 && (y % 7) < 5) : (x * 7 + y * 13 + x * y) % 5 < 2; return on ? `<rect x="${x}" y="${y}" width="1" height="1"/>` : ""; }).join("")}</svg>`);
-      });
-      await settle(page, 400);
-      await shoot(page, "a-09-qr-sheet", [sheet.locator("figure").first()]);
+      await expect(page.locator("tbody tr", { hasText: tmp[1] })).toContainText("未発行", { timeout: 30_000 });
+      await page.getByTestId("member-qr-bulk").click();
+      const dialog = page.getByRole("dialog", { name: "受付QR", exact: true });
+      await dialog.getByText("受付QRの仕組み").click();
+      await expect(dialog.getByTestId("member-qr-note")).toContainText("新規2人");
+      await settle(page, 800);
+      await shoot(page, "a-09-qr-dialog", [
+        dialog.locator("fieldset"),
+        dialog.locator("details"),
+        [dialog.getByTestId("member-qr-download"), dialog.getByTestId("member-qr-note")],
+        [checkboxLabel("member-qr-revoke-sessions"), dialog.getByTestId("member-qr-revoke")],
+      ]);
+      await page.keyboard.press("Escape");
     } finally {
       for (const id of tmp) await adminRpc(request, "accounts_deleteMember", { id }).catch(() => undefined);
     }
@@ -691,7 +694,7 @@ test("当日の操作(会場・手元・参加者)", async ({ browser, request }
   // 参加者6人(受付のQRでログインした想定)
   const phones: Device[] = [];
   for (const [id] of PEOPLE.slice(0, 6)) {
-    const { key } = await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id });
+    const key = await issueLoginKey(request, id);
     const d = await loginPhone(browser);
     await d.page.goto(`/#/login?id=${encodeURIComponent(id)}&key=${encodeURIComponent(key)}`);
     await expect(d.page.getByTestId("portal-conn")).toContainText("接続中", { timeout: 30_000 });

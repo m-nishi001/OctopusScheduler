@@ -2,7 +2,7 @@ import { strToU8, zipSync } from "fflate";
 import type { Page } from "@playwright/test";
 import { makeWav, TUNES } from "../../scripts/seed-content.js";
 import { installSoundTrace, soundTrace } from "./helpers/sound-trace";
-import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, route, test } from "./fixtures";
+import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, route, test, issueLoginKey } from "./fixtures";
 
 /**
  * クイズの開始BGM(イントロ画面)とランキングBGM(ランキング画面)。どちらも1回だけ流し(ループしない)、画面を離れたら止める。
@@ -148,7 +148,7 @@ test("@motion 当選者がいると、景品のダイアログが開いた時点
     ),
   };
   await adminRpc(request, "accounts_addMember", { id: WINNER_ID, name: "当選者" });
-  const { key } = await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id: WINNER_ID });
+  const key = await issueLoginKey(request, WINNER_ID);
 
   const admin = await newDevice(browser, { signedIn: true });
   const { id: sessionId } = await createSession(admin.page, "景品BGM");

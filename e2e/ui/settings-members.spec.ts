@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
+import { unzipSync } from "fflate";
 import { makeBadgePng } from "../../scripts/seed-content.js";
-import { ADMIN_ID, adminRpc, expect, newDevice, test } from "./fixtures";
+import { ADMIN_ID, adminRpc, expect, issueLoginKey, newDevice, test } from "./fixtures";
+import { downloadBy, expectQrPng, qrLoginUrlOf } from "./helpers/member-qr";
 
 /**
  * 設定の「メンバー」タブ1つで、名簿の人ごとに 写真・パスワード・管理者の権限・受付QR を扱える。
@@ -53,7 +55,7 @@ test.describe("設定のメンバータブ(名簿とアカウントを1つに統
     await admin.context.close();
   });
 
-  test("1つの表に ID/写真/名前/権限/パスワード/受付QR/操作 が並び、追加・パスワード・写真・QR発行までここで済む", async ({ browser, request }) => {
+  test("1つの表に ID/写真/名前/権限/パスワード/受付QR/操作 が並び、追加・パスワード・写真・QR出力までここで済む", async ({ browser, request }) => {
     const admin = await newDevice(browser, { signedIn: true });
     await admin.page.goto("/#/settings?tab=members");
     const heads = admin.page.locator("thead th");
@@ -70,13 +72,52 @@ test.describe("設定のメンバータブ(名簿とアカウントを1つに統
     expect(saved).toMatchObject({ name: nameOf(IDS[0]), hasPassword: true });
     expect(saved?.photo).toMatch(/^[0-9a-f]{16}$/);
 
-    // 受付QRの発行(シートに出る)→ 閉じると「発行済み」
-    await row.getByRole("button", { name: /受付QRを発行/ }).click();
-    const sheet = admin.page.getByTestId("login-qr-sheet");
-    await expect(sheet).toContainText(`ID: ${IDS[0]}`);
-    await expect(sheet.getByRole("img")).toHaveAttribute("src", /^data:image\/gif/);
-    await admin.page.getByRole("button", { name: "閉じる" }).first().click();
+    // 行の操作は編集と削除だけ。受付QRは、行を選んでツールバーの一括ダイアログから ZIP で出力する
+    await expect(row.getByRole("button")).toHaveCount(2);
+    const bulk = admin.page.getByTestId("member-qr-bulk");
+    await expect(bulk).toHaveText("受付QR");
+    await row.getByRole("checkbox").check();
+    await expect(bulk).toHaveText("受付QR(選択1人)");
+    await bulk.click();
+    const qrDialog = admin.page.getByRole("dialog", { name: "受付QR", exact: true });
+    await expect(qrDialog.getByTestId("member-qr-target-selected")).toBeChecked();
+    await expect(qrDialog.getByTestId("member-qr-note")).toContainText("(発行済み0人/新規1人)");
+    await expect(qrDialog.getByTestId("member-qr-revoke")).toBeDisabled();
+
+    const zip = await downloadBy(admin.page, qrDialog.getByTestId("member-qr-download"));
+    expect(zip.filename).toMatch(/^member-qr-\d{8}-\d{6}\.zip$/);
+    const files = unzipSync(zip.bytes);
+    const pngName = `${IDS[0]}_${nameOf(IDS[0])}.png`;
+    expect(Object.keys(files)).toEqual([pngName]);
+    const png = Buffer.from(files[pngName]);
+    expectQrPng(png, await qrLoginUrlOf(admin.page, request, IDS[0], await issueLoginKey(request, IDS[0])));
+    // 名簿を読み直して「発行済み」になる。出力し直しても、同じ画像になる
+    await expect(qrDialog.getByTestId("member-qr-note")).toContainText("(発行済み1人/新規0人)");
+    await expect(qrDialog.getByTestId("member-qr-download")).toBeEnabled();
+    const again = await downloadBy(admin.page, qrDialog.getByTestId("member-qr-download"));
+    expect(Buffer.from(unzipSync(again.bytes)[pngName]).equals(png)).toBe(true);
+    await expect(qrDialog.getByTestId("member-qr-download")).toBeEnabled();
+
+    // 一括の無効化は確認してから。次の出力は新しいQRになる
+    await qrDialog.getByTestId("member-qr-revoke").click();
+    const confirm = admin.page.getByRole("dialog", { name: "受付QRの無効化" });
+    await expect(confirm).toContainText("1人の受付QRを無効化します");
+    await confirm.getByRole("button", { name: "無効化", exact: true }).click();
+    await expect(qrDialog.getByTestId("member-qr-note")).toContainText("(発行済み0人/新規1人)");
+    expect((await accountOf(request, IDS[0]))?.hasLoginKey).toBeFalsy();
+    const renewed = await downloadBy(admin.page, qrDialog.getByTestId("member-qr-download"));
+    expect(Buffer.from(unzipSync(renewed.bytes)[pngName]).equals(png)).toBe(false);
+    await expect(qrDialog.getByTestId("member-qr-note")).toContainText("(発行済み1人/新規0人)");
+    await qrDialog.getByRole("button", { name: "閉じる" }).last().click();
+    await expect(qrDialog).toBeHidden();
     await expect(row).toContainText("発行済み");
+
+    // 編集画面から出力する PNG は、ZIP の中の画像と同じ
+    await row.getByRole("button", { name: "編集" }).click();
+    const single = await downloadBy(admin.page, admin.page.getByTestId("member-qr-png"));
+    expect(single.filename).toBe(pngName);
+    expect(single.bytes.equals(Buffer.from(unzipSync(renewed.bytes)[pngName]))).toBe(true);
+    await admin.page.getByRole("button", { name: "キャンセル" }).click();
 
     // 再読み込みしても、写真・パスワード・QRの状態が1回の読み込みで揃って出る
     await admin.page.reload();
@@ -101,8 +142,8 @@ test.describe("設定のメンバータブ(名簿とアカウントを1つに統
     await expect(dialog).toBeHidden();
     await expect(row).toContainText("管理者");
     await expect(row).toContainText("設定済み");
-    // 管理者の行には受付QRの操作が出ない
-    await expect(row.getByRole("button", { name: /受付QR/ })).toHaveCount(0);
+    // 管理者は受付QRの対象外
+    await expect(row.locator('td[data-label="受付QR"]')).toHaveText("—");
     expect(await accountOf(request, IDS[1])).toMatchObject({ isAdmin: true, hasPassword: true });
 
     await row.getByRole("button", { name: "編集" }).click();
@@ -132,7 +173,7 @@ test.describe("設定のメンバータブ(名簿とアカウントを1つに統
     await admin.context.close();
   });
 
-  test("スマホの画面幅でも、横にはみ出さず、追加・編集・QR発行ができる", async ({ browser, request }) => {
+  test("スマホの画面幅でも、横にはみ出さず、追加・編集・QR出力ができる", async ({ browser, request }) => {
     await cleanup(request); // 前のテストで作った人を残さない
     const phone = await newDevice(browser, { signedIn: true, mobile: true });
     await phone.page.goto("/#/settings?tab=members");
@@ -146,7 +187,7 @@ test.describe("設定のメンバータブ(名簿とアカウントを1つに統
     };
     await fits("一覧");
     // ツールバーのボタンは折り返して全部見える
-    for (const testId of ["member-add", "table-export", "table-import-open", "member-issue-missing"]) {
+    for (const testId of ["member-add", "table-export", "table-import-open", "member-qr-bulk"]) {
       const box = await phone.page.getByTestId(testId).boundingBox();
       expect(box, testId).not.toBeNull();
       expect(box!.x + box!.width, testId).toBeLessThanOrEqual(390 + 1);
@@ -172,15 +213,32 @@ test.describe("設定のメンバータブ(名簿とアカウントを1つに統
     await fits("編集ダイアログ");
     await dialog.getByRole("button", { name: "キャンセル" }).click();
 
-    // 受付QRの発行シート
-    await row.getByRole("button", { name: /受付QRを発行/ }).click();
-    const sheet = phone.page.getByTestId("login-qr-sheet");
-    await expect(sheet.getByRole("img")).toBeVisible();
-    await fits("QRシート");
-    await expect(phone.page.getByRole("button", { name: "印刷" })).toBeVisible();
-    await phone.page.getByRole("button", { name: "閉じる" }).first().click();
+    // 受付QRの一括ダイアログ(仕組みの説明を開いても、画面内に収まる)
+    await phone.page.getByTestId("member-qr-bulk").click();
+    const qrDialog = phone.page.getByRole("dialog", { name: "受付QR", exact: true });
+    await qrDialog.getByText("受付QRの仕組み").click();
+    await expect(qrDialog.getByText("QRを差し替えるには: 無効化 → 出力")).toBeVisible();
+    const qrBox = (await qrDialog.boundingBox())!;
+    expect(qrBox.x).toBeGreaterThanOrEqual(0);
+    expect(qrBox.x + qrBox.width).toBeLessThanOrEqual(390 + 1);
+    await fits("受付QRダイアログ");
+    const zip = await downloadBy(phone.page, qrDialog.getByTestId("member-qr-download"));
+    expect(zip.filename).toMatch(/\.zip$/);
+    await expect(qrDialog.getByTestId("member-qr-note")).toContainText("新規0人");
+    await qrDialog.getByRole("button", { name: "閉じる" }).last().click();
     await expect(row).toContainText("発行済み");
     expect((await accountOf(request, IDS[0]))?.hasLoginKey).toBe(true);
+
+    // 編集ダイアログの受付QR欄も、画面内で操作できる
+    await row.getByRole("button", { name: "編集" }).click();
+    const png = phone.page.getByTestId("member-qr-png");
+    await png.scrollIntoViewIfNeeded();
+    await expect(png).toHaveText("QRを再ダウンロード(同じQR)");
+    for (const testId of ["member-qr-png", "member-qr-invalidate", "member-qr-field-sessions"]) {
+      const box = (await phone.page.getByTestId(testId).boundingBox())!;
+      expect(box.x + box.width, testId).toBeLessThanOrEqual(390 + 1);
+    }
+    await fits("受付QR欄");
     await phone.context.close();
   });
 });

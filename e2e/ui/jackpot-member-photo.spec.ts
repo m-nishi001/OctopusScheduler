@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { makeBadgePng } from "../../scripts/seed-content.js";
-import { adminRpc, createSession, expect, loginByQr, nextButton, newDevice, openAdvanced, openEventTab, route, seedJackpot, test } from "./fixtures";
+import { adminRpc, createSession, expect, loginByQr, nextButton, newDevice, openAdvanced, openEventTab, route, seedJackpot, test, issueLoginKey } from "./fixtures";
 
 /**
  * ジャックポットのメンバーの顔写真は、共通の名簿(Member.photo)から出る。ジャックポット独自の写真は持たない。
@@ -33,7 +33,7 @@ test.beforeAll(async ({ request }) => {
     const hash = (await import("node:crypto")).createHash("sha256").update(png).digest("hex").slice(0, 16);
     await adminRpc(request, "accounts_putMemberPhoto", { hash, dataUrl: `data:image/png;base64,${png.toString("base64")}` });
     await adminRpc(request, "accounts_addMember", { id, name: nameOf(id), photo: hash });
-    keys.set(id, (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id })).key);
+    keys.set(id, await issueLoginKey(request, id));
   }
 });
 
