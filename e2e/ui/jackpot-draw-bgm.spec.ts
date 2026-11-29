@@ -327,7 +327,7 @@ test("@motion メンバー抽選と景品抽選で、停止から止まるまで
   expect(diffB, "メンバーを長くした方は、メンバーのほうが長くかかる").toBeLessThan(0);
 });
 
-test("@motion 確変: ダミー抽選と本抽選のそれぞれで、景品抽選BGMは当選BGMの前に即止まり、当選BGM(ダミーは当選BGM、本抽選は確変の当選BGM)は1回ずつ鳴って、フェードで消える", async ({ browser, request }) => {
+test("@motion 確変: ダミー抽選と本抽選(2回目)のそれぞれで、景品抽選BGMが回転中に鳴り、当選BGMの前に即止まる。当選BGM(ダミーは当選BGM、本抽選は確変の当選BGM)は1回ずつ鳴って、フェードで消える", async ({ browser, request }) => {
   test.setTimeout(420_000);
   const WIN1 = `lot-kwin1-${stamp}.wav`;
   const WIN2 = `lot-kwin2-${stamp}.wav`;
@@ -379,9 +379,7 @@ test("@motion 確変: ダミー抽選と本抽選のそれぞれで、景品抽�
   const [win1Id, win2Id] = await faded();
   const lotteries = ids.filter((id) => id !== win1Id && id !== win2Id);
   expect(starts.filter((x) => x.loop), "どの曲もループしない").toEqual([]);
-  // 景品抽選BGMはダミー抽選で鳴る。本抽選の景品抽選BGMは、始めてすぐに止める操作が来ると鳴らさずに取りやめる(以前からの動き)ので、0〜1回
-  expect(lotteries.length, "景品抽選BGMは、ダミー抽選で1回(本抽選で鳴れば2回)").toBeGreaterThanOrEqual(1);
-  expect(lotteries.length).toBeLessThanOrEqual(2);
+  expect(lotteries.length, "景品抽選BGMは、ダミー抽選と本抽選(2回目)で1回ずつ鳴る").toBe(2);
   expect(logs.filter((l) => l.includes("prizeLotteryBgms play")).length, "景品抽選BGMの再生の記録と、鳴った数が合う").toBe(lotteries.length);
   const startOf = (id: number) => starts.find((x) => x.id === id)!.t;
   const win1 = { id: win1Id, ...fadeOf(log, win1Id), start: startOf(win1Id) };
@@ -394,6 +392,12 @@ test("@motion 確変: ダミー抽選と本抽選のそれぞれで、景品抽�
     const next = startOf(id) < win1.start ? win1 : win2;
     expect(l.stopAt!, "景品抽選BGMは、次の当選BGMが鳴る前までに止まる").toBeLessThanOrEqual(next.start + 50);
   }
+  // 本抽選(2回目)は操作を待たず、全速で約1秒回して減速を始める。景品抽選BGMはその回し始めから鳴り、減速の開始(確変の当選BGM)まで続く
+  const second = lotteries[1];
+  expect(startOf(second), "2回目の景品抽選BGMは、ダミー抽選の当選BGMのあとに鳴る").toBeGreaterThan(win1.start);
+  const heardMs = fadeOf(log, second).stopAt! - startOf(second);
+  expect(heardMs, "2回目の景品抽選BGMが、全速の回転のあいだ鳴り続ける(鳴らしてすぐ取り消さない)").toBeGreaterThan(700);
+  expect(win2.start - fadeOf(log, second).stopAt!, "景品抽選BGMから確変の当選BGMへ、間を空けずに切り替わる").toBeLessThan(500);
   expect(win1.stopAt!, "ダミー抽選の当選BGMは、確変の当選BGMが鳴る前に消えている").toBeLessThanOrEqual(win2.start + 50);
   for (const w of [win1, win2]) expect(w.zeroAt! - w.startAt!, "当選BGMはフェードで消える").toBeGreaterThan(0);
   expect(pageErrors).toEqual([]);
