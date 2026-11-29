@@ -116,10 +116,6 @@ export function simulatedLatencyVars(env = process.env) {
   return lines.length ? `\n[vars]\n${lines.join("\n")}\n` : "";
 }
 
-export function wrangler(args, options = {}) {
-  return runWrangler(args, { stdio: ["ignore", "pipe", "pipe"], ...options });
-}
-
 export async function waitForReady(base, child, timeoutMs = 120_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -205,7 +201,7 @@ export async function main(argv = process.argv.slice(2)) {
   });
 
   try {
-    wrangler(["d1", "migrations", "apply", "DB", "--local", "--config", config, "--persist-to", state]);
+    runWrangler(["d1", "migrations", "apply", "DB", "--local", "--config", config, "--persist-to", state], { stdio: ["ignore", "pipe", "pipe"] });
     execFileSync("node", [join(ROOT, "scripts/seed-local-admin.js"), "--config", config, "--persist-to", state], {
       env: { ...process.env, SEED_ADMIN_ID: ADMIN.id, SEED_ADMIN_PASSWORD: ADMIN.password, SEED_SESSION_TOKEN: ADMIN.token },
       stdio: ["ignore", "ignore", "inherit"],

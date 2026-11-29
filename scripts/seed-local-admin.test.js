@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSeedEntries, hashPassword, parseBucketName } from "./seed-local-admin.js";
+import { join } from "node:path";
+import { buildSeedEntries, hashPassword, parseBucketName, resolveLocalTarget } from "./seed-local-admin.js";
 
 /** CloudflarePasswordHasher と同じ手順(WebCrypto)でハッシュを計算する。 */
 async function webCryptoHash(password, salt) {
@@ -56,4 +57,25 @@ test("parseBucketName: r2_buckets の bucket_name を取り出す", () => {
   const toml = `[[d1_databases]]\nbinding = "DB"\n\n[[r2_buckets]]\nbinding = "BUCKET"\nbucket_name = "my-bucket"\n`;
   assert.equal(parseBucketName(toml), "my-bucket");
   assert.throws(() => parseBucketName("name = 'x'"));
+});
+
+test("resolveLocalTarget: --config の省略時は root 配下の dev:stack の設定と永続化先を使う", () => {
+  assert.deepEqual(resolveLocalTarget({}, "/repo"), {
+    config: join("/repo", ".wrangler", "dev-stack", "wrangler.toml"),
+    persistTo: join("/repo", ".wrangler", "dev-stack", "state"),
+    usesDevStack: true,
+  });
+});
+
+test("resolveLocalTarget: --config の省略時でも指定した --persist-to は使う", () => {
+  assert.equal(resolveLocalTarget({ "persist-to": "s" }, "/repo").persistTo, "s");
+});
+
+test("resolveLocalTarget: --config の指定時は引数のままで --persist-to を足さない", () => {
+  assert.deepEqual(resolveLocalTarget({ config: "w.toml" }, "/repo"), { config: "w.toml", persistTo: undefined, usesDevStack: false });
+  assert.equal(resolveLocalTarget({ config: "w.toml", "persist-to": "s" }, "/repo").persistTo, "s");
+});
+
+test("resolveLocalTarget: 値の無い --config は省略とみなさず拒否する", () => {
+  assert.throws(() => resolveLocalTarget({ config: undefined }, "/repo"), /--config/);
 });

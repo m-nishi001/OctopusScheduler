@@ -75,8 +75,11 @@ IPごとのレート制限は、会場の共有IPから参加者が一斉にロ�
 ローカルの D1/R2 は worktree ごとに別なので、管理者とログイン済みセッションを投入するスクリプトがあります。`--local` 専用で、リモートには書き込みません。
 
 ```bash
+npm run seed:local-admin
 npm run seed:local-admin -- --config <wrangler.toml> [--persist-to <dir>]
 ```
+
+`--config` を省略すると、`dev:stack` と同じローカル設定 `.wrangler/dev-stack/wrangler.toml` を使います。このとき `--persist-to` も省略していれば `.wrangler/dev-stack/state` を使います（どちらもリポジトリのルート基準）。設定ファイルが無いときは失敗するので、先に `npm run dev:stack` を一度実行するか、`--config` を指定してください。`--config` を指定したときは、`--persist-to` は指定した場合だけ使います。
 
 | 環境変数 | 既定 |
 | --- | --- |

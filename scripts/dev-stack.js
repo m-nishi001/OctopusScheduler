@@ -16,9 +16,11 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { freePort, renderLocalToml, waitForReady, wrangler } from "./e2e-local.js";
-import { wranglerCommand } from "./lib/wrangler.js";
+import { freePort, renderLocalToml, waitForReady } from "./e2e-local.js";
+import { runWrangler, wranglerCommand } from "./lib/wrangler.js";
 import { assertDistFresh, currentFingerprint } from "./lib/dist-stamp.js";
+import { qrLoginUrl } from "./lib/qr-login-url.js";
+import { stackPaths } from "./lib/stack-paths.js";
 import { ensurePortalSession, seedDemoResults } from "./seed-session.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,16 +41,7 @@ export function parseArgs(argv) {
   return out;
 }
 
-/** 状態・設定の置き場所(worktree ごと)。 */
-export function stackPaths(root) {
-  const dir = join(root, ".wrangler", "dev-stack");
-  return { dir, config: join(dir, "wrangler.toml"), state: join(dir, "state") };
-}
-
-/** 受付QRが開くログインURL(キーはフラグメントに入れる。サーバーには送られない)。 */
-export function qrLoginUrl(base, id, key) {
-  return key ? `${base}/#/login?id=${encodeURIComponent(id)}&key=${encodeURIComponent(key)}` : "(キーなし)";
-}
+export { qrLoginUrl, stackPaths };
 
 /** 全参加者の「受付QR相当」ログインURLの一覧（複数のブラウザで試すときに使う）。 */
 export function participantLoginUrls(base, seed) {
@@ -82,7 +75,7 @@ export async function main(argv = process.argv.slice(2)) {
   mkdirSync(paths.dir, { recursive: true });
   writeFileSync(paths.config, renderLocalToml(readFileSync(join(ROOT, "wrangler.example.toml"), "utf8")));
 
-  wrangler(["d1", "migrations", "apply", "DB", "--local", "--config", paths.config, "--persist-to", paths.state]);
+  runWrangler(["d1", "migrations", "apply", "DB", "--local", "--config", paths.config, "--persist-to", paths.state], { stdio: ["ignore", "pipe", "pipe"] });
   const seedArgs = [join(ROOT, "scripts/seed-test-data.js"), "--config", paths.config, "--persist-to", paths.state];
   if (args.count) seedArgs.push("--count", String(args.count));
   const seed = JSON.parse(execFileSync("node", seedArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }));

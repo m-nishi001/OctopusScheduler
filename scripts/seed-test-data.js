@@ -20,7 +20,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildContentEntries, buildMemberPhoto } from "./seed-content.js";
-import { buildSeedEntries, hashPassword, parseBucketName, wrangler } from "./seed-local-admin.js";
+import { runWrangler } from "./lib/wrangler.js";
+import { buildSeedEntries, hashPassword, parseBucketName } from "./seed-local-admin.js";
 
 const SCALAR_PREFIX = "__scalars__/";
 export const DEFAULT_COUNT = 20;
@@ -108,9 +109,9 @@ function putAll({ entries, bucket, target, persist, config, dir }) {
     pairs.forEach(([, value], i) => writeFileSync(manifest[i].file, value));
     const manifestFile = join(dir, `manifest-${n++}.json`);
     writeFileSync(manifestFile, JSON.stringify(manifest));
-    wrangler(
+    runWrangler(
       ["r2", "bulk", "put", bucket, "--filename", manifestFile, "--content-type", contentType, "--concurrency", String(BULK_CONCURRENCY), "--force", ...target, "--config", config, ...persist],
-      { quiet: true }
+      { stdio: ["ignore", "pipe", "pipe"] }
     );
   }
 }
@@ -148,7 +149,7 @@ function main() {
   let existingMembers = [];
   try {
     const out = join(mkdtempSync(join(tmpdir(), "seed-test-")), "members.json");
-    wrangler(["r2", "object", "get", `${bucket}/${SCALAR_PREFIX}member-directory-members`, "--file", out, ...target, "--config", args.config, ...persist], { quiet: true });
+    runWrangler(["r2", "object", "get", `${bucket}/${SCALAR_PREFIX}member-directory-members`, "--file", out, ...target, "--config", args.config, ...persist], { stdio: ["ignore", "pipe", "pipe"] });
     existingMembers = JSON.parse(readFileSync(out, "utf8"));
   } catch {
     existingMembers = [];
