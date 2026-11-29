@@ -29,6 +29,7 @@ import {
 import { resolve, join, dirname, relative } from "path";
 import { fileURLToPath } from "url";
 import { NO_GIT_FINGERPRINT, tryCurrentFingerprint, writeDistStamp } from "./lib/dist-stamp.js";
+import { buildUploader } from "./build-uploader.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -154,6 +155,10 @@ const cloudflareAssetsCount = collectCloudflareDist(
   "assets",
   "app-scheduler"
 );
+
+// 公開アセットの /tools/ で配る、データアップローダー(dist/ を消したあとに作る必要がある)
+const uploader = await buildUploader();
+console.log(`  tools: upload-data.mjs (${uploader.size} bytes)`);
 
 console.log(
   `dist/cloudflare に成果物を集約しました。 (worker: ${cloudflareWorkerCount} files, assets: ${cloudflareAssetsCount} files)`

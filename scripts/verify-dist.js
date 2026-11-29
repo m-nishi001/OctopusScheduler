@@ -138,6 +138,14 @@ for (const bundle of bundles) {
   }
 }
 
+// 7. 公開アセットで配るデータアップローダー(混入と大きさの検査は、作るときの buildUploader() が行う)
+const UPLOADER = join(DIST, "cloudflare", "assets", "tools", "upload-data.mjs");
+if (!existsSync(UPLOADER) || statSync(UPLOADER).size === 0) {
+  errors.push(`[7] データアップローダーがありません(または空です): ${rel(UPLOADER)}\n      npm run build を実行してください。`);
+} else {
+  info.push(`${rel(UPLOADER)}: ${statSync(UPLOADER).size} bytes`);
+}
+
 // 5. Cloudflare Worker(ESM/strict)の内部ハンドラ変数が宣言されているか
 // 宣言なし代入は起動時に ReferenceError になり、Worker 全体が動かなくなる。
 const CF_WORKER = join(DIST, "cloudflare", "worker.js");
