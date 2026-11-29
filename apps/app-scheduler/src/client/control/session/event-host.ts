@@ -192,7 +192,7 @@ export function registerEventHost(agent: HostAgent, options: EventHostOptions = 
       if (!event || !parsed || event.pool === parsed.mode) return;
       await save(sessionId, { ...event, pool: parsed.mode });
     }
-  });
+  }, null);
 
   // ホストとして(再)接続したら、保存してあるイベントを公開し直す。
   let restoredFor: string | null = null;

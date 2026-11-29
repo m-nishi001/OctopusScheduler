@@ -36,7 +36,7 @@ async function consoleScene() {
   let n = 0;
   registerEventHost(agent, { storage: memoryStorage(), now: () => Date.now(), newId: () => `event-${++n}` });
   const navigations: unknown[] = [];
-  agent.router.register("session", (c) => void navigations.push(c.payload));
+  agent.router.register("session", (c) => void navigations.push(c.payload), null);
   await agent.connection.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
 
   const device = makeDevice(env.hub, { memberId: "admin2" });

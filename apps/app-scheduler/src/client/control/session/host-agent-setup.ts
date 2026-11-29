@@ -85,7 +85,7 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
     const target = router.resolve(toExecutePath(path)).fullPath;
     if (router.currentRoute.value.fullPath === target) return;
     await router.push(path);
-  });
+  }, null);
 
   // 参加者ポータルに出すイベント(管理端末の `event.start` / `event.end`)
   registerEventHost(agent);

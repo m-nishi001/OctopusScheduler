@@ -53,5 +53,5 @@ export function registerMediaCommands(
       if (parsed.type === "play") onFailure?.(parsed.assetId);
       else if (parsed.type === "show") onFailure?.(parsed.spec.kind === "slideshow" ? parsed.spec.folder : parsed.spec.id);
     });
-  });
+  }, null);
 }

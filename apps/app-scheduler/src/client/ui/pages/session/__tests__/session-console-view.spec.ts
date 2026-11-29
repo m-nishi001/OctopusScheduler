@@ -84,7 +84,7 @@ describe("session-console-view", () => {
     const meta = await env.repo.create({ name: "x" });
     const { agent, device: hostDevice } = registerHostAgent(env);
     const seen: unknown[] = [];
-    agent.router.register("session", (c) => void seen.push(c.payload));
+    agent.router.register("session", (c) => void seen.push(c.payload), null);
     await hostDevice.conn.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
     const { wrapper } = await mountConsole(meta.id);
 
@@ -103,7 +103,7 @@ describe("session-console-view", () => {
     const meta = await env.repo.create({ name: "リハ", mode: "demo" });
     const { agent, device: hostDevice } = registerHostAgent(env);
     const seen: unknown[] = [];
-    agent.router.register("session", (c) => void seen.push(c.payload));
+    agent.router.register("session", (c) => void seen.push(c.payload), null);
     await hostDevice.conn.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
     const { wrapper } = await mountConsole(meta.id);
     await button(wrapper, "ジャックポット: 抽選").trigger("click");

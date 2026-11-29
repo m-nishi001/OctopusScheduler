@@ -1,12 +1,18 @@
-import { onScopeDispose } from "vue";
+import { computed, onScopeDispose, type Ref } from "vue";
 import { container } from "tsyringe";
 import { HostAgent, JACKPOT_NS } from "@octopus/session-hub";
 import type { JackpotPublished } from "@octopus/session-hub";
-import { JACKPOT_STOP_COMMAND } from "@model/jackpot-host-state";
+import { JACKPOT_STOP_COMMAND, type JackpotStepPosition } from "@model/jackpot-host-state";
+import { CryptoIdGenerator } from "@model/common/crypto-id-generator";
+
+export interface JackpotAdvance {
+  position: Readonly<Ref<JackpotStepPosition>>;
+  run(): void;
+}
 
 export interface JackpotHostHandlers {
-  /** 管理端末の「次へ」。本番画面の Enter キーと同じ進行。 */
-  advance(): void;
+  /** 管理端末の「次へ」。本番画面の Enter キーと同じ進行。進められない画面では null。 */
+  advance: JackpotAdvance | null;
   /** 管理端末の「前へ」。説明画面のスライドを1つ戻す。戻る操作が無い画面では渡さない。 */
   back?(): void;
   /** ルーレット/スロットを止める。管理端末、またはホストが許可した参加者から届く。 */
@@ -65,11 +71,15 @@ export function useJackpotHost(handlers: JackpotHostHandlers, options: JackpotHo
   /** 画面を離れた後。破棄された画面の進行が遅れて公開しても、次の画面の公開を上書きしない。 */
   let disposed = false;
 
+  const screenInstanceId = container.resolve(CryptoIdGenerator).nextId();
+  const { advance } = handlers;
+  const stepped = advance && {
+    nextStep: computed(() => ({ screenInstanceId, ...advance.position.value })),
+    advance: () => advance.run()
+  };
+
   const off = agent.router.register(NAMESPACE, (command) => {
     switch (command.type) {
-      case "advance":
-        handlers.advance();
-        break;
       case "back":
         handlers.back?.();
         break;
@@ -83,7 +93,7 @@ export function useJackpotHost(handlers: JackpotHostHandlers, options: JackpotHo
       default:
         break;
     }
-  });
+  }, stepped);
 
   onScopeDispose(() => {
     disposed = true;

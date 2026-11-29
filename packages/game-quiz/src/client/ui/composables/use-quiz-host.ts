@@ -36,7 +36,7 @@ export function useQuizHost(handlers: QuizHostHandlers): QuizHost {
   const off = agent.router.register(NAMESPACE, (command) => {
     if (command.type === "advance") handlers.advance();
     else if (command.type === "closeAnswers") handlers.closeAnswers?.();
-  });
+  }, null);
   onScopeDispose(() => {
     off();
     gateway.clear();

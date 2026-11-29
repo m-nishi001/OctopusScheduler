@@ -8,3 +8,4 @@ export * from "./portal-event";
 export * from "./results";
 export * from "./jackpot-state";
 export * from "./hub-error";
+export * from "./next-step";

@@ -107,7 +107,7 @@ describe("setupHostAgent: session.navigate", () => {
   it("名前空間を問わず expectedPath が違う操作(advance など)は、ゲームの処理に届く前に破棄する", async () => {
     const { agent, router, admin } = await hostedScene();
     const received: string[] = [];
-    agent.router.register("jackpot", (c) => void received.push(c.type));
+    agent.router.register("jackpot", (c) => void received.push(c.type), null);
     await router.push("/jackpot-description");
     await admin.conn.issue("jackpot", "advance", { expectedPath: "/execute/jackpot-opening" });
     await admin.conn.issue("jackpot", "advance", { expectedPath: "/execute/jackpot-description" });

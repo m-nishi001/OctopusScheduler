@@ -54,9 +54,9 @@ async function setupHosted() {
   agent.router.register("quiz", (c) => {
     received.push(c.type);
     payloads.push(c.payload);
-  });
+  }, null);
   const nav: unknown[] = [];
-  agent.router.register("session", (c) => void nav.push(c.payload));
+  agent.router.register("session", (c) => void nav.push(c.payload), null);
   return { meta, agent, device, received, nav, payloads };
 }
 
@@ -102,7 +102,7 @@ describe("管理コンソールのクイズ操作", () => {
     const { agent, device } = registerHostAgent(env);
     await device.conn.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
     const nav: unknown[] = [];
-    agent.router.register("session", (c) => void nav.push(c.payload));
+    agent.router.register("session", (c) => void nav.push(c.payload), null);
     registerQuizList([{ id: "q1", title: "果物", question: "?" }]);
     const { wrapper } = await mountConsole(meta.id);
     await btn(wrapper, "出題").trigger("click");
@@ -134,7 +134,7 @@ describe("管理コンソールのクイズ操作", () => {
     const { meta, agent, nav } = await setupHosted();
     registerQuizList([{ id: "q1", title: "果物クイズ", question: "?" }]);
     const hostEvents: Array<{ type: string; payload: unknown }> = [];
-    agent.router.register(PORTAL_EVENT_NS, (c) => void hostEvents.push({ type: c.type, payload: c.payload }));
+    agent.router.register(PORTAL_EVENT_NS, (c) => void hostEvents.push({ type: c.type, payload: c.payload }), null);
     const { wrapper } = await mountConsole(meta.id);
     await wrapper.find('[data-testid="start-quiz"]').trigger("click");
     await settle(8000);

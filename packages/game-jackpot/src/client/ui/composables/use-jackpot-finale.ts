@@ -9,6 +9,6 @@ import { useJackpotHost } from "./use-jackpot-host";
  * 必ずコンポーネントの setup() の同期実行中に呼ぶ。
  */
 export function useJackpotFinale(): void {
-  const host = useJackpotHost({ advance: () => undefined, stopRoulette: () => undefined });
+  const host = useJackpotHost({ advance: null, stopRoulette: () => undefined });
   onMounted(() => host.publish(buildJackpotFinaleState()));
 }

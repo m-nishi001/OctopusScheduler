@@ -1,6 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { expectNoHorizontalOverflow, expectOverlayCenteredWithoutScroll } from "./helpers/responsive";
 import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, openEventTab, route, seedJackpot, test, type Device } from "./fixtures";
+import { advanceUntilStop } from "./helpers/jackpot-console";
 
 /**
  * ジャックポットの抽選の対象:
@@ -323,32 +324,10 @@ test.describe("エントリー → ジャックポット", () => {
 
     // 景品抽選では、止められる場面で当選者のスマホにだけ停止ボタンが出る → 当選者のスマホで止める
     // (当選者の「あたりました!」は、景品抽選に進めば自動で閉じるので、閉じる操作は要らない)
-    // 管理端末の主ボタンの表示は、ホストが演出に入ってから少し遅れて「演出中…」に変わる(通信の遅れ)。
-    // 「次へ」を押した直後の古い表示のまま押し直すと、景品の停止まで管理端末が進めてしまい、スマホに停止ボタンが出る場面が無くなる。
-    // そこで、押したら表示が「次へ」でなくなる(=ホストが受け付けた)のを待ってから、次の状態を見る。
-    const next = nextButton(admin.page);
-    const readState = async (): Promise<"phone" | "next" | "wait"> => {
-      if (await stopBtn.isVisible().catch(() => false)) return "phone";
-      const label = (await next.innerText({ timeout: 1000 }).catch(() => "")).trim();
-      return label.startsWith("次へ") && (await next.isEnabled().catch(() => false)) ? "next" : "wait";
-    };
-    let phoneStopped = false;
-    for (let round = 0; round < 10 && !phoneStopped; round++) {
-      let state: "phone" | "next" | "wait" = "wait";
-      await expect
-        .poll(async () => (state = await readState()), { timeout: 60_000, intervals: [100, 200, 300] })
-        .not.toBe("wait");
-      await expect(bystanderStop).toBeHidden();
-      if (state === "phone") {
-        await stopBtn.click();
-        phoneStopped = true;
-      } else {
-        await next.click();
-        // ホストが受け付けて「演出中…」(または「止める」)に変わるまで待つ
-        await expect(next).not.toHaveText(/^\s*次へ/, { timeout: 30_000 });
-      }
-    }
-    expect(phoneStopped).toBe(true);
+    await advanceUntilStop(admin.page, "景品");
+    await expect(stopBtn).toBeVisible({ timeout: 60_000 });
+    await expect(bystanderStop).toBeHidden();
+    await stopBtn.click();
 
     // 当選者と賞品の両方が画面に見えた後に、結果がサーバー(R2)へ保存される(参加者ポータルの「当選履歴」の元データ)。
     // 演出の途中では保存されない(ネタバレ防止)ので、賞品まで「次へ」で進める。
@@ -385,19 +364,7 @@ test.describe("エントリー → ジャックポット", () => {
     await expect(phone.page.getByTestId("winner")).toContainText(nameOf(ids[2]), { timeout: 60_000 });
 
     // 景品の停止の場面(管理端末の主ボタンが「止める」)になっても、当選者のスマホに停止ボタンは出ない
-    const next = nextButton(admin.page);
-    let atStop = false;
-    for (let round = 0; round < 10 && !atStop; round++) {
-      await expect.poll(async () => (await next.isEnabled().catch(() => false)), { timeout: 60_000, intervals: [100, 200, 300] }).toBe(true);
-      const label = (await next.innerText()).trim();
-      if (label.startsWith("止める")) {
-        atStop = true;
-      } else {
-        await next.click();
-        await expect(next).not.toHaveText(/^\s*次へ/, { timeout: 30_000 });
-      }
-    }
-    expect(atStop).toBe(true);
+    await advanceUntilStop(admin.page, "景品");
     await phone.page.waitForTimeout(2000); // 公開が届く時間を待ってから確かめる
     await expect(stopBtn).toBeHidden();
     await expect(admin.page.getByTestId("jackpot-state")).toContainText("賞品: —");
