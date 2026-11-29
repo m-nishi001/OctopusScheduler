@@ -19,6 +19,13 @@ const names = [LONG_NAME, "花子"];
 const keys = new Map<string, string>();
 const sessionIds: string[] = [];
 
+/**
+ * ホストが公開した状態が、参加者の画面に出るのを待つ。ポーリング(GAS)の参加者端末は、静かな時間が続くと取得の間隔を
+ * 最大 15 秒(±10% のばらつき。session-hub の POLL_POLICIES.client)まで延ばすので、待ちの上限はそれより長くする
+ * (画面の確認に時間がかかるこのテストでは、次の公開の時点で間隔が上限まで延びていることがある)。
+ */
+const delivered = expect.configure({ timeout: 40_000 });
+
 /** 端末の寸法ごとの確認は幅の掃引が担う。ここは実機の特性(devicePixelRatio・タッチ・UA)での確認。 */
 const DEVICE_PRESETS = ["iPhone SE", "iPhone 13 Mini", "iPhone 15 Pro Max", "Pixel 7", "Galaxy S9+", "iPad Mini", "iPad Pro 11", "iPhone SE landscape", "Pixel 7 landscape"] as const;
 
@@ -92,22 +99,22 @@ test("参加者ポータル: 幅の掃引と実機プリセットで、どの画
 
   // 1. イベントなし: ホーム・結果(クイズ/ジャックポット)・マイページ
   await check("待機", [
-    { path: "/p", ready: (p) => expect(p.getByTestId("home-status")).toBeVisible() },
-    { path: "/p/me", ready: (p) => expect(p.getByTestId("me-name")).toBeVisible() },
-    { path: "/p/results", ready: (p) => expect(p.getByTestId("results-round")).toBeVisible() },
+    { path: "/p", ready: (p) => delivered(p.getByTestId("home-status")).toBeVisible() },
+    { path: "/p/me", ready: (p) => delivered(p.getByTestId("me-name")).toBeVisible() },
+    { path: "/p/results", ready: (p) => delivered(p.getByTestId("results-round")).toBeVisible() },
   ]);
   for (const c of clients) {
     await go(c.page, "/p/results");
     await c.page.getByTestId("results-tab-jackpot").click();
     await expect(c.page.getByTestId("results-draw").first()).toBeVisible();
   }
-  await check("結果(ジャックポット)", [{ path: "/p/results", ready: (p) => expect(p.getByTestId("results-draw").first()).toBeVisible() }]);
+  await check("結果(ジャックポット)", [{ path: "/p/results", ready: (p) => delivered(p.getByTestId("results-draw").first()).toBeVisible() }]);
 
   // 2. イベント発生中・エントリー受付中(長いイベント名)
   await host.publish({ event: { id: "ev1", title: `長いイベント名${LONG}`, startedAtMs: Date.now(), entry: { key: "e1", open: true } } });
   await check("エントリー受付", [
-    { path: "/p/event", ready: (p) => expect(p.getByTestId("entry-button")).toBeVisible() },
-    { path: "/p", ready: (p) => expect(p.getByTestId("entry-button")).toBeVisible() },
+    { path: "/p/event", ready: (p) => delivered(p.getByTestId("entry-button")).toBeVisible() },
+    { path: "/p", ready: (p) => delivered(p.getByTestId("entry-button")).toBeVisible() },
   ]);
 
   // 3. クイズ出題中(長い問題文・英数字だけの選択肢)
@@ -123,33 +130,33 @@ test("参加者ポータル: 幅の掃引と実機プリセットで、どの画
       correctNo: null,
     },
   });
-  await check("クイズ出題", [{ path: "/p/event", ready: (p) => expect(p.getByTestId("quiz-panel")).toContainText("これは長い問題文") }]);
+  await check("クイズ出題", [{ path: "/p/event", ready: (p) => delivered(p.getByTestId("quiz-panel")).toContainText("これは長い問題文") }]);
 
   // 4. ジャックポット: 待機 → メンバー抽選中 → 他の人が当選 → 景品抽選中 → 景品が決まる(長い名前・長い景品名)
   const jackpot = { page: "main-draw", canStop: false, member: null, memberId: null, prize: null };
   // 対象が自動のイベント(エントリーしなくても対象)なので、待機画面が出る
   await host.publish({ event: { id: "ev1", title: `長いイベント名${LONG}`, startedAtMs: Date.now(), pool: "auto" }, quiz: null, jackpot: { ...jackpot, stage: "waiting" } });
-  await check("ジャックポット待機", [{ path: "/p/event", ready: (p) => expect(p.getByTestId("jackpot-waiting-title")).toContainText("まもなく抽選") }], true);
+  await check("ジャックポット待機", [{ path: "/p/event", ready: (p) => delivered(p.getByTestId("jackpot-waiting-title")).toContainText("まもなく抽選") }], true);
   await host.publish({ jackpot: { ...jackpot, stage: "member" } });
-  await check("メンバー抽選中", [{ path: "/p/event", ready: (p) => expect(p.getByTestId("jackpot-waiting-title")).toContainText("メンバー抽選中") }], true);
+  await check("メンバー抽選中", [{ path: "/p/event", ready: (p) => delivered(p.getByTestId("jackpot-waiting-title")).toContainText("メンバー抽選中") }], true);
   await host.publish({ jackpot: { ...jackpot, stage: "member-revealed", member: `${LONG}${LONG}`, memberId: "rp-other-0" } });
-  await check("他の人が当選", [{ path: "/p/event", ready: (p) => expect(p.getByTestId("winner-member")).toContainText(LONG) }], true);
+  await check("他の人が当選", [{ path: "/p/event", ready: (p) => delivered(p.getByTestId("winner-member")).toContainText(LONG) }], true);
   await host.publish({ jackpot: { ...jackpot, stage: "prize", member: `${LONG}${LONG}`, memberId: "rp-other-0" } });
-  await check("景品抽選中", [{ path: "/p/event", ready: (p) => expect(p.getByTestId("jackpot-waiting-title")).toContainText("景品抽選中") }], true);
+  await check("景品抽選中", [{ path: "/p/event", ready: (p) => delivered(p.getByTestId("jackpot-waiting-title")).toContainText("景品抽選中") }], true);
   await host.publish({ jackpot: { ...jackpot, stage: "prize-revealed", member: `${LONG}${LONG}`, memberId: "rp-other-0", prize: `特賞 ${LONG}${LONG}` } });
-  await check("景品が決まる", [{ path: "/p/event", ready: (p) => expect(p.getByTestId("winner-prize")).toContainText("特賞") }], true);
+  await check("景品が決まる", [{ path: "/p/event", ready: (p) => delivered(p.getByTestId("winner-prize")).toContainText("特賞") }], true);
   // 自分が当選: 全面の「あたりました!」が、どの端末でも画面に収まる(閉じるボタンは無く、景品抽選に進めば自動で消える)
   await host.publish({ jackpot: { ...jackpot, stage: "member-revealed", member: LONG_NAME, memberId: ids[0], prize: null } });
   for (const c of clients) {
     await go(c.page, "/p");
-    await expect(c.page.getByTestId("you-won")).toBeVisible();
+    await delivered(c.page.getByTestId("you-won")).toBeVisible();
     await expect(c.page.getByTestId("you-won-name")).toBeInViewport();
     await expect(c.page.getByTestId("you-won-close")).toHaveCount(0);
   }
-  await check("自分が当選", [{ path: "/p", ready: (p) => expect(p.getByTestId("you-won-name")).toContainText("さん") }], true);
+  await check("自分が当選", [{ path: "/p", ready: (p) => delivered(p.getByTestId("you-won-name")).toContainText("さん") }], true);
   await host.publish({ jackpot: { ...jackpot, stage: "prize", member: LONG_NAME, memberId: ids[0], prize: null } });
   for (const c of clients) {
-    await expect(c.page.getByTestId("you-won")).toBeHidden();
+    await delivered(c.page.getByTestId("you-won")).toBeHidden();
   }
 
   for (const c of clients) await c.context.close();

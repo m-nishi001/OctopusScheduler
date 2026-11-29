@@ -79,6 +79,9 @@ export async function createSession(page: Page, label: string, options: { demo?:
   await row.getByRole("button", { name: "操作する" }).click();
   await page.waitForURL(/#\/session\/console\/[^/]+$/);
   const id = new URL(page.url()).hash.split("/").pop()!;
+  // 操作画面は開いた直後に、クイズの一覧を読み込む(端末に無ければサーバーから同期する)。終わる前に端末へクイズを入れると、
+  // あとから届くサーバーの一覧(前のテストのもの)で上書きされるので、読み込みが終わるまで待ってから返す。
+  await expect(page.getByTestId("quiz-select").locator("option").first()).not.toHaveText("読み込み中…");
   return { id, name };
 }
 

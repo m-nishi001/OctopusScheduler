@@ -3,12 +3,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ActionQueue, type Step } from "./action-queue";
 import { DrawFlowController } from "./draw-flow-controller";
 import { toDrawProgress } from "@control/draw/dto/draw-progress";
-import { buildCycle, buildSkipCycle, normalPrizeSteps, remainingSteps, SETTLE_SEC } from "./draw-cycle";
+import { buildCycle, buildSkipCycle, normalPrizeSteps, remainingSteps } from "./draw-cycle";
+import { SETTLE_SEC } from "./settle-sec";
 import { DrawStateError } from "./draw-context";
+import { canStopAt, SHOW_PRIZE_RESULT } from "@model/jackpot-host-state";
 import { createTestContext } from "./draw-context.test-helper";
 import { playWinningBgm } from "./bgm";
 
-vi.mock("./bgm", () => ({ playWinningBgm: vi.fn().mockResolvedValue(undefined), preloadBgm: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("./bgm", () => ({ playBgm: vi.fn().mockResolvedValue(undefined), fadeOutWinningBgm: vi.fn(), playWinningBgm: vi.fn().mockResolvedValue(undefined), preloadBgm: vi.fn().mockResolvedValue(undefined) }));
 
 const labelsOf = (steps: Step[]) => steps.filter((s) => s.label).map((s) => s.label);
 /** 各ステップが「Enter待ちか」を 1 / 0 で並べる。進行の“形”を固定するための表現。 */
@@ -20,9 +22,10 @@ describe("buildCycle の形(進行の停止位置・ラベル)", () => {
     expect(labelsOf(steps)).toEqual(["stopMemberDraw", "stopPrizeDraw"]);
   });
 
-  it("確変: 停止ステップのラベルは member / dummy / final の3つ", () => {
-    const steps = buildCycle(createTestContext(), true);
-    expect(labelsOf(steps)).toEqual(["stopMemberDraw", "stopKakuhenDummyDraw", "stopKakuhenFinalDraw"]);
+  it("確変: 利用者が止めるのは member / dummy の2つ。本抽選は操作なしで止まるので、結果が見える印(止める操作ではない)", () => {
+    const labels = labelsOf(buildCycle(createTestContext(), true));
+    expect(labels).toEqual(["stopMemberDraw", "stopKakuhenDummyDraw", SHOW_PRIZE_RESULT]);
+    expect(labels.map((l) => canStopAt(l))).toEqual([true, true, false]);
   });
 
   it("通常: Enter待ちの位置が従来どおり(メンバー4回 + 景品2回 + 当選ダイアログ1回)", () => {
