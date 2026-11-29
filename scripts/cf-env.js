@@ -228,6 +228,23 @@ function urlFile(env) {
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Promise.all と違い、失敗があっても全部が終わるまで待ってから、最初に起きた失敗を投げる。
+ * 途中で投げると、呼び出し側が終了したあとも wrangler が動き続け、利用者の再実行と重なる。
+ */
+export async function allSettledOrThrow(promises) {
+  let failure = null;
+  const values = await Promise.all(
+    promises.map((promise) =>
+      Promise.resolve(promise).catch((error) => {
+        failure ??= { error };
+      })
+    )
+  );
+  if (failure) throw failure.error;
+  return values;
+}
+
 /** 各ステップの所要時間を測って表示する(`label` の処理を実行して結果を返す)。 */
 async function timed(label, timings, fn) {
   const start = Date.now();
@@ -305,7 +322,7 @@ async function up(env, { withResults, noSeed }) {
   }
 
   // この4つは互いに依存しない(デプロイはマイグレーション済みでなくても行える、シードは R2 バケットだけあればよい)ので並列に流す
-  const [, , deployOut, seedOut] = await Promise.all([
+  const [, , deployOut, seedOut] = await allSettledOrThrow([
     timed("lifecycle", timings, () => applyLifecyclePolicy(ctx.runAsync, env)),
     timed("migrations", timings, () => ctx.runAsync(["d1", "migrations", "apply", "DB", "--remote", "--config", env.tomlName])),
     timed("deploy", timings, () => ctx.runAsync(["deploy", "--config", env.tomlName])),
