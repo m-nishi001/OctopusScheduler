@@ -138,20 +138,22 @@ export class KakuhenSession {
     if (shelved) ctx.setSelectedPrize(shelved);
   }
 
+  /**
+   * 本抽選(2回目)を回し始める。止める操作は待たず、全速で `FINAL_SPIN_FULL_SPEED_MS` 回したら続けて `stopFinalDraw` に進む。
+   * 全速の時間が短いので、景品抽選BGMは前の待ちの間に用意しておき(`cue`)、回し始めと同時に流す。
+   */
   async startFinalDraw(): Promise<void> {
     const { ctx } = this;
+    ctx.prizeLotteryBgm.cue();
     await preloadBgm(this.final?.bgm2, ctx);
     await sleep(KAKUHEN_TIMINGS.FINAL_DRAW_PRE_SPIN_BUFFER_MS);
     try {
-      const anim = ctx.prizeAnim.value;
-      if (anim?.startSpin) {
-        await anim.startSpin();
-        await sleep(KAKUHEN_TIMINGS.FINAL_DRAW_POST_SPIN_START_BUFFER_MS);
-      }
+      await ctx.prizeAnim.value?.startSpin?.();
     } catch (e) {
       console.warn("[Kakuhen] failed to start the final spin", e);
     }
     ctx.prizeLotteryBgm.playRandom(); // 待たない(音の都合で進行を止めない)
+    await sleep(KAKUHEN_TIMINGS.FINAL_SPIN_FULL_SPEED_MS);
   }
 
   async stopFinalDraw(): Promise<void> {
