@@ -1,0 +1,4 @@
+# 起動スクリプトは、実行する OS が解釈できる改行に固定する
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.sh  text eol=lf

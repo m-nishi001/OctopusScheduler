@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertDistFresh, checkDistFresh, computeSourceFingerprint, readDistStamp, writeDistStamp } from "./lib/dist-stamp.js";
+import { assertDistFresh, assertDistReady, checkDistFresh, computeSourceFingerprint, NO_GIT_FINGERPRINT, readDistStamp, tryCurrentFingerprint, writeDistStamp } from "./lib/dist-stamp.js";
 
 const fakeRun = (sha, diff) => (args) => (args[0] === "rev-parse" ? `${sha}\n` : diff);
 const A = "a".repeat(40);
@@ -53,5 +53,36 @@ test("刻印の書き込み→読み込みの往復と、壊れた刻印は null
     assert.equal(readDistStamp(dir, { read: () => "{oops" }), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("tryCurrentFingerprint: git 管理外のディレクトリでは null", () => {
+  const dir = mkdtempSync(join(tmpdir(), "no-git-"));
+  try {
+    assert.equal(tryCurrentFingerprint(dir), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("assertDistReady: 指紋が取れて git ありのビルドなら鮮度を照合する", () => {
+  const args = { distDir: "/x", fingerprint: { sha: B, diffHash: "" }, exists: () => true };
+  assert.throws(() => assertDistReady({ ...args, readStamp: () => ({ sha: A, diffHash: "" }) }), /bbbbbbbb/);
+  assert.throws(() => assertDistReady({ ...args, readStamp: () => null }), /ビルド記録/);
+  assertDistReady({ ...args, readStamp: () => ({ sha: B, diffHash: "" }) });
+});
+
+test("assertDistReady: 指紋が取れない、または git なしのビルドなら鮮度は照合しない", () => {
+  const exists = () => true;
+  assertDistReady({ distDir: "/x", fingerprint: null, exists, readStamp: () => null });
+  assertDistReady({ distDir: "/x", fingerprint: { sha: A, diffHash: "" }, exists, readStamp: () => ({ ...NO_GIT_FINGERPRINT }) });
+});
+
+test("assertDistReady: 指紋が無くても、欠けたビルド成果物はエラーにする", () => {
+  for (const name of ["worker.js", "index.html"]) {
+    assert.throws(
+      () => assertDistReady({ distDir: "/x", fingerprint: null, exists: (path) => !path.endsWith(name) }),
+      (e) => e.message.includes(name) && e.message.includes("npm run build")
+    );
   }
 });

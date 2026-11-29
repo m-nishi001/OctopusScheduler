@@ -15,6 +15,7 @@
  * 生成する wrangler.<env>.toml(リソースIDを含む)と投入したパスワードはコミットしない(gitignore 済み)。
  * 事前に `npm run build` が必要。dist が現在のソース(HEAD と未コミット差分)のビルドでなければ up は拒否する
  * (git pull では gitignore 済みの dist は作り直されないため。刻印は dist/cloudflare/build-info.json、scripts/lib/dist-stamp.js)。
+ * git が使えないフォルダ(ZIP 展開)では鮮度は確かめず、ビルド成果物の有無だけを確かめる。
  *
  * 注意: R2 バケットが空でないと削除できない(wrangler に一覧・一括削除が無い)。そのため撤去時は、AWS CLI の
  * profile r2(S3 互換 API。docs/markdown/dev/dev-environment.md)でバケットを空にしてから削除する。profile が無いときの保険として、
@@ -30,7 +31,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { setup } from "./setup-cloudflare.js";
 import { planTargets, teardown } from "./teardown-cloudflare.js";
-import { assertDistFresh, currentFingerprint } from "./lib/dist-stamp.js";
+import { assertDistReady, tryCurrentFingerprint } from "./lib/dist-stamp.js";
 import { assertCommandAllowed, AUTOCLEAN_RULE, getEnvironment, isDownConfirmed, LEGACY_STAGING_RULE, lifecyclePolicy, requiresTypedConfirmation, resolveCustomDomain, toEnvTemplate } from "./lib/environments.js";
 import { qrLoginUrl } from "./lib/qr-login-url.js";
 import { emptyBucket } from "./lib/r2-s3.js";
@@ -253,7 +254,7 @@ async function up(env, { withResults, noSeed }) {
   const bootstrap = blankMode ? resolveBootstrapPassword(process.env, undefined, { required: !env.seed }) : null;
   const startedAt = Date.now();
   const timings = [];
-  assertDistFresh({ distDir: join(ROOT, "dist"), fingerprint: currentFingerprint(ROOT) });
+  assertDistReady({ distDir: join(ROOT, "dist"), fingerprint: tryCurrentFingerprint(ROOT) });
   const ctx = contextOf(env);
   const result = setup({
     run: ctx.run,
@@ -309,6 +310,20 @@ async function seedOnly(env, argUrl, { withResults }) {
   console.log(renderUpSummary({ env, url, seed, session, withResults }));
 }
 
+/** R2 バケットが空でなく削除できなかったときの、手作業での対処手順。 */
+export function renderBucketNotEmptyHelp(env) {
+  return [
+    "",
+    "R2 バケットが空でないため削除できませんでした。次の手順で対処してください。",
+    `  1. Cloudflare ダッシュボード → R2 → バケット ${env.bucket} を開く`,
+    "  2. 中のオブジェクトを削除して空にする(画面からバケット自体を削除してもかまいません)",
+    `  3. もう一度削除を実行する(npm run ${env.name}:down)。削除済みのものはスキップされ、残ったローカル設定ファイルも片付きます`,
+    "",
+    "AWS CLI の profile r2 を設定すると、次からは自動で空にします(docs/markdown/dev/dev-environment.md)。",
+    ...(env.autoclean ? ["このバケットはオブジェクトが1日で自動削除されるので、翌日以降に手順 3 だけを実行する方法もあります。"] : []),
+  ].join("\n");
+}
+
 /** 標準入力で Worker 名を入力させる(prod の削除)。 */
 async function askTypedConfirmation(env) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -343,11 +358,7 @@ async function down(env) {
     },
     log: console.log,
   });
-  if (result.bucketNotEmpty) {
-    console.log(
-      `\nR2 バケットが空でないため削除できませんでした。AWS CLI の profile r2 を設定すると自動で空にします(docs/markdown/dev/dev-environment.md)。それまでは、${env.autoclean ? "オブジェクトが1日で自動削除されるので翌日以降にもう一度 " : "ダッシュボードの R2 → " + env.bucket + " → Settings → Empty Bucket で空にしてから、もう一度 "}npm run ${env.name}:down を実行してください(削除済みのものはスキップされます)。`
-    );
-  }
+  if (result.bucketNotEmpty) console.log(renderBucketNotEmptyHelp(env));
   if (result.failed.length > 0) process.exitCode = 1;
 }
 
