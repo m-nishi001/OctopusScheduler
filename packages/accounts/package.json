@@ -12,6 +12,11 @@
       "import": "./src/client/index.ts",
       "default": "./src/client/index.ts"
     },
+    "./roster-table": {
+      "types": "./src/client/control/roster-csv/roster-table.ts",
+      "import": "./src/client/control/roster-csv/roster-table.ts",
+      "default": "./src/client/control/roster-csv/roster-table.ts"
+    },
     "./server": {
       "types": "./src/server/endpoints.ts",
       "import": "./src/server/endpoints.ts",

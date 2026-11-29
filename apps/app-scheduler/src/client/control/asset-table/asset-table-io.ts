@@ -6,8 +6,9 @@
  */
 import { saveFile } from "@octopus/client-common/blob/save-file";
 import type { FileToSave } from "@octopus/client-common/blob/save-file";
-import { hashBlob, mapPool } from "@octopus/sync-engine";
-import type { PoolOptions } from "@octopus/sync-engine";
+import { hashBlob } from "@octopus/sync-engine/hash-blob";
+import { mapPool } from "@octopus/sync-engine/pool/promise-pool";
+import type { PoolOptions } from "@octopus/sync-engine/pool/promise-pool";
 import { MAX_BLOB_BYTES } from "@octopus/infrastructures/interfaces";
 import { buildZip, exportTable, parseTable, planImport, explainOversized, flagOversizedRows, readImportFiles, referencedMedia } from "@octopus/table-io";
 import type { ImportMode } from "@octopus/table-io";

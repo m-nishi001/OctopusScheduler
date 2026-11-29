@@ -11,12 +11,12 @@ import {
   withHashedBlobs,
 } from "@octopus/sync-engine";
 import type { HashedBlobRemote, SyncTarget } from "@octopus/sync-engine";
-import { deriveMedia, mimeOfName } from "@octopus/table-io";
+import { mimeOfName } from "@octopus/table-io";
 import { IApiClientToken } from "@octopus/infrastructures/interfaces";
 import type { IApiClient } from "@octopus/infrastructures/interfaces";
 import { IJackpotGameApiToken, JACKPOT_BLOB_ROUTE, jackpotMediaRefs, jackpotRecordHashes, prizeMediaNames } from "../../server/jackpot-api-contract";
-import { JACKPOT_SCHEMA_VERSION, migrateJackpotRecord } from "./schema-migration";
-import { normalizePrizeKakuhen } from "./prize/prize-kakuhen";
+import { asJackpotRecord, asMigratedRecord, changeJackpotRecord, mergeScreenSettings, withPrizeDefaults } from "./jackpot-record";
+import type { JackpotContents } from "./jackpot-record";
 import type { JackpotGameApi, JackpotRecord, MediaInfo, Prize, ScreenSettingRecord } from "../../server/jackpot-api-contract";
 
 const RECORD_SYNC_KIND = "jackpot";
@@ -27,24 +27,6 @@ export interface ImportedFile {
   blob: Blob;
   hash: string;
 }
-
-/** レコードの景品と画面設定(素材の索引を除く)。 */
-type Contents = Pick<JackpotRecord, "prizes" | "screens">;
-
-const emptyRecord = (): JackpotRecord => ({ schemaVersion: JACKPOT_SCHEMA_VERSION, prizes: [], screens: [], media: {} });
-
-/**
- * 端末やサーバーに残っているレコードの形が違っても(以前の形式など)、空のレコードとして扱う。
- * 古い版のレコードは、現在の版に移行して返す(景品ランクを既定値に戻す)。
- */
-const asMigratedRecord = (data: Partial<JackpotRecord> | null | undefined): { record: JackpotRecord; changed: boolean } =>
-  data && Array.isArray(data.prizes) && Array.isArray(data.screens)
-    ? migrateJackpotRecord({ schemaVersion: data.schemaVersion, prizes: data.prizes, screens: data.screens, media: data.media ?? {} })
-    : { record: emptyRecord(), changed: false };
-
-const asRecord = (data: Partial<JackpotRecord> | null | undefined): JackpotRecord => asMigratedRecord(data).record;
-
-const settingKey = (s: Pick<ScreenSettingRecord, "screenName" | "settingName">) => `${s.screenName}_${s.settingName}`;
 
 /**
  * ジャックポットの景品と画面設定の保存先。正となるのは、この端末(IndexedDB)の「レコード1件」(`{ data, updatedAt }`)だけ。
@@ -72,10 +54,10 @@ export class JackpotRepository {
   async readRecord(): Promise<JackpotRecord> {
     const { record, changed } = asMigratedRecord((await this.list.read())?.data);
     if (changed) {
-      await this.list.update((current) => asRecord(current));
+      await this.list.update((current) => asJackpotRecord(current));
       eventBus.emit("syncDirty");
     }
-    return { ...record, prizes: record.prizes.map(normalizePrizeKakuhen) };
+    return withPrizeDefaults(record);
   }
 
   /** 素材の名前の中身。登録されていない・まだ手元に無い(同期の途中)なら null。 */
@@ -106,13 +88,8 @@ export class JackpotRepository {
    * レコードを書く唯一の場所。景品と画面設定を `change` で変え、素材の索引を作り直す。
    * 参照先の素材が索引にも `added` にも無ければ、書かずに例外。
    */
-  private async commit(change: (current: Contents) => Contents, added: ReadonlyMap<string, MediaInfo> = new Map()): Promise<void> {
-    await this.list.update((current) => {
-      const record = asRecord(current);
-      const next = change(record);
-      const known = new Map([...Object.entries(record.media), ...added]);
-      return { ...next, media: deriveMedia(jackpotMediaRefs(next), (names) => names, known) };
-    });
+  private async commit(change: (current: JackpotContents) => JackpotContents, added: ReadonlyMap<string, MediaInfo> = new Map()): Promise<void> {
+    await this.list.update((current) => changeJackpotRecord(asJackpotRecord(current), change, added));
     eventBus.emit("syncDirty");
   }
 
@@ -146,11 +123,7 @@ export class JackpotRepository {
     const used = new Set<string>();
     for (const s of settings) for (const name of jackpotMediaRefs({ prizes: [], screens: [s] }).flat()) used.add(name);
     const staged = await this.stage(files, used);
-    await this.commit((c) => {
-      const byKey = new Map(c.screens.map((s) => [settingKey(s), s] as const));
-      for (const s of settings) byKey.set(settingKey(s), s);
-      return { ...c, screens: [...byKey.values()] };
-    }, staged);
+    await this.commit((c) => ({ ...c, screens: mergeScreenSettings(c.screens, settings) }), staged);
   }
 
   /**

@@ -7,6 +7,7 @@ import type { Member as DirectoryMember } from "@octopus/accounts";
 import type { Member } from "./member";
 import type { JackpotMemberExtra } from "./jackpot-member-extra";
 import { DEFAULT_ELIGIBLE } from "./eligibility";
+import { mergeMemberExtras } from "./member-extras";
 import { MEMBER_EXTRA_SCHEMA_VERSION, migrateMemberExtraData } from "../schema-migration";
 import type { MemberExtraData } from "../schema-migration";
 import { IJackpotGameApiToken } from "../../../server/jackpot-api-contract";
@@ -131,16 +132,7 @@ export class MemberRepository {
       updated++;
     }
     if (updated > 0) {
-      await this.saveExtras((all) => {
-        for (const row of changes) {
-          const current = all.get(row.id);
-          all.set(row.id, {
-            memberId: row.id,
-            weight: row.weight ?? current?.weight,
-            eligible: row.eligible ?? current?.eligible ?? DEFAULT_ELIGIBLE,
-          });
-        }
-      });
+      await this.saveExtras((all) => mergeMemberExtras(all, changes));
     }
     return { updated, unknown };
   }

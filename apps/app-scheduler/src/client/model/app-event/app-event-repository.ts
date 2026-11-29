@@ -1,39 +1,17 @@
 import { LocalStorageService } from "@octopus/client-common/storage/local-storage-service";
-import { toDateOrNow, toDateOrNull } from "@octopus/client-common/date-utils/date-utils";
 import { inject, injectable } from "tsyringe";
 import { IOctopusSchedulerApiToken } from "../../../server/scheduler-api-contract";
-import type { OctopusSchedulerApi, ScheduleEventJson, ScheduleEventRecord } from "../../../server/scheduler-api-contract";
+import type { OctopusSchedulerApi, ScheduleEventRecord } from "../../../server/scheduler-api-contract";
 import type { AppEventData } from "./app-event-data";
 import type { ExecutionStatus } from "./execution-status";
+import { eventFromJson, eventToJson } from "./app-event-json";
 
 /** サーバーのレコードを最後に取得した内容を置く、この端末の読み取り用キャッシュ(ストアも、キーも1つだけ)。 */
 const CACHE_DB = "octopus-scheduler";
 const CACHE_STORE = "ScheduleEventsRecord";
 const CACHE_KEY = "record";
 
-/** サーバーの1件(日時は ISO 文字列)を、保存形の `AppEventData`(日時は Date)にする。種類・中身の検証は `reviveAppEvent`。 */
-export function eventFromJson(json: ScheduleEventJson): AppEventData {
-  return {
-    ...json,
-    startTime: toDateOrNow(json.startTime),
-    endTime: toDateOrNow(json.endTime),
-    processedAt: toDateOrNull(json.processedAt),
-    registeredAt: toDateOrNow(json.registeredAt),
-    updatedAt: toDateOrNow(json.updatedAt),
-  } as unknown as AppEventData;
-}
-
-/** `AppEventData` を、サーバーに送る形(日時は ISO 文字列)にする。 */
-export function eventToJson(event: AppEventData): ScheduleEventJson {
-  return {
-    ...event,
-    startTime: event.startTime.toISOString(),
-    endTime: event.endTime.toISOString(),
-    processedAt: event.processedAt ? event.processedAt.toISOString() : null,
-    registeredAt: event.registeredAt.toISOString(),
-    updatedAt: event.updatedAt.toISOString(),
-  };
-}
+export { eventFromJson, eventToJson };
 
 /**
  * 予定イベントと、その実行状態(未実行・実行中・完了)。正となるのはサーバーのレコード1件で、全端末で共有する。

@@ -11,12 +11,13 @@ import {
   withHashedBlobs,
 } from "@octopus/sync-engine";
 import type { HashedBlobRemote, SyncTarget } from "@octopus/sync-engine";
-import { deriveMedia, extensionOfMime } from "@octopus/table-io";
+import { extensionOfMime } from "@octopus/table-io";
 import { IApiClientToken } from "@octopus/infrastructures/interfaces";
 import type { IApiClient } from "@octopus/infrastructures/interfaces";
 import { IQuizGameApiToken, QUIZ_BLOB_ROUTE, quizMediaNames, quizRecordHashes } from "../../server/quiz-api-contract";
 import type { QuizGameApi, QuizMediaInfo, QuizRecord, QuizRecordEntry } from "../../server/quiz-api-contract";
 import { Quiz } from "./quiz";
+import { asQuizRecord, changeQuizRecord } from "./quiz-record";
 
 const RECORD_SYNC_KIND = "quizzes";
 
@@ -25,12 +26,6 @@ export interface ImportedFile {
   blob: Blob;
   hash: string;
 }
-
-const emptyRecord = (): QuizRecord => ({ quizzes: [], media: {} });
-
-/** 端末やサーバーに残っている一覧の形が違っても(以前の形式など)、空の一覧として扱う。 */
-const asRecord = (data: Partial<QuizRecord> | null | undefined): QuizRecord =>
-  data && Array.isArray(data.quizzes) ? { quizzes: data.quizzes, media: data.media ?? {} } : emptyRecord();
 
 /**
  * クイズの保存先。正となるのは、この端末(IndexedDB)の「クイズの一覧1件」(`{ data, updatedAt }`)だけ。
@@ -60,7 +55,7 @@ export class QuizRepository {
   /** いまの一覧(クイズと素材の索引)。 */
   async readRecord(): Promise<QuizRecord> {
     await this.clearLegacy();
-    return asRecord((await this.list.read())?.data);
+    return asQuizRecord((await this.list.read())?.data);
   }
 
   /** 素材の中身(ハッシュで引く)。まだ手元に無ければ null。 */
@@ -83,12 +78,7 @@ export class QuizRepository {
     added: ReadonlyMap<string, QuizMediaInfo> = new Map()
   ): Promise<void> {
     await this.clearLegacy();
-    await this.list.update((current) => {
-      const record = asRecord(current);
-      const quizzes = change(record.quizzes);
-      const known = new Map([...Object.entries(record.media), ...added]);
-      return { quizzes, media: deriveMedia(quizzes, quizMediaNames, known) };
-    });
+    await this.list.update((current) => changeQuizRecord(asQuizRecord(current), change, added));
     eventBus.emit("syncDirty");
   }
 

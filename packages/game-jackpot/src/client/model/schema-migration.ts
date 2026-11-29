@@ -1,6 +1,6 @@
 import type { JackpotRecord, Prize, ScreenSettingRecord } from "../../server/jackpot-api-contract";
 import type { JackpotMemberExtra } from "./member/jackpot-member-extra";
-import { DEFAULT_WEIGHT } from "./draw/weighted-selector";
+import { DEFAULT_WEIGHT } from "./draw/weight-range";
 import { DEFAULT_PRIZE_RANK } from "./prize/prize-rank";
 
 /**
