@@ -184,38 +184,63 @@ const openResetModal = () => {
     showResetModal.value = true;
 };
 
-const fromState = (state: JackpotState) => {
-    draws.value = state.draws.map(d => ({ ...d, revealed: d.revealedAtMs !== null }));
-    reservedPrizeIds.value = state.plan?.reservedPrizeIds ?? [];
-    excludedMemberIds.value = state.excludedMemberIds;
-};
+/** 選んだ保存先の抽選状態(画面に反映する分)。 */
+interface Loaded {
+    draws: Row[];
+    reservedPrizeIds: string[];
+    excludedMemberIds: string[];
+}
 
-/** 選んだ保存先(セッションの結果ファイル / リハーサル)の抽選状態を読む。 */
-const loadJackpot = async () => {
-    if (selected.value === REHEARSAL) {
+const fromState = (state: JackpotState): Loaded => ({
+    draws: state.draws.map(d => ({ ...d, revealed: d.revealedAtMs !== null })),
+    reservedPrizeIds: state.plan?.reservedPrizeIds ?? [],
+    excludedMemberIds: state.excludedMemberIds,
+});
+
+/** 保存先(セッションの結果ファイル / リハーサル)の抽選状態を読む。 */
+const loadJackpot = async (source: string): Promise<Loaded> => {
+    if (source === REHEARSAL) {
         const store = drawStores.rehearsal();
-        draws.value = (await store.results()).map(r => ({
-            drawId: r.drawId, memberId: r.wonMember?.id ?? '', memberName: r.wonMember?.name ?? '不明',
-            prizeId: r.wonPrize?.id ?? '', prizeName: r.wonPrize?.name ?? '不明', isKakuhen: r.isKakuhen, atMs: r.createdAt, revealed: true,
-        }));
-        reservedPrizeIds.value = (await store.plan())?.reservedPrizeIds ?? [];
-        excludedMemberIds.value = await store.excludedMemberIds();
-        return;
+        return {
+            draws: (await store.results()).map(r => ({
+                drawId: r.drawId, memberId: r.wonMember?.id ?? '', memberName: r.wonMember?.name ?? '不明',
+                prizeId: r.wonPrize?.id ?? '', prizeName: r.wonPrize?.name ?? '不明', isKakuhen: r.isKakuhen, atMs: r.createdAt, revealed: true,
+            })),
+            reservedPrizeIds: (await store.plan())?.reservedPrizeIds ?? [],
+            excludedMemberIds: await store.excludedMemberIds(),
+        };
     }
     const api = hubApi();
     if (!api) throw new Error('セッションに接続できません');
-    fromState(await api.getJackpotState({ sessionId: selected.value }));
+    return fromState(await api.getJackpotState({ sessionId: source }));
 };
 
+const loadImages = () => Promise.all([
+    photoCache.ensure(members.value.map(m => m.photo)).then(() => photoTick.value++),
+    mediaUrls.load(prizes.value.map(p => p.image)),
+]);
+
+/** 読み込みの通し番号。保存先を切り替えると読み込みが重なるので、最後に始めた分だけを画面に反映する。 */
+let latestFetch = 0;
+
 const fetchData = async () => {
+    const fetchId = ++latestFetch;
     errorMessage.value = null;
     try {
-        await loadJackpot();
-        prizes.value = await prizeRepo.getPrizes();
-        members.value = await memberRepo.getMembers();
+        const loaded = await loadJackpot(selected.value);
+        const loadedPrizes = await prizeRepo.getPrizes();
+        const loadedMembers = await memberRepo.getMembers();
+        if (fetchId !== latestFetch) return;
+        draws.value = loaded.draws;
+        reservedPrizeIds.value = loaded.reservedPrizeIds;
+        excludedMemberIds.value = loaded.excludedMemberIds;
+        prizes.value = loadedPrizes;
+        members.value = loadedMembers;
+        // 画像は待たずに読む(読めたものから表示に反映される)
+        void loadImages().catch(error => console.warn('Failed to load images:', error));
     } catch (error) {
         console.error('Failed to fetch data:', error);
-        errorMessage.value = `結果を読み込めませんでした: ${(error as Error)?.message ?? error}`;
+        if (fetchId === latestFetch) errorMessage.value = `結果を読み込めませんでした: ${(error as Error)?.message ?? error}`;
     }
 };
 
@@ -249,10 +274,6 @@ onMounted(async () => {
     const hosted = agent?.active ? agent.connection.state.session?.id : undefined;
     selected.value = hosted ?? sessions.value.find(s => s.status !== 'closed')?.id ?? REHEARSAL;
     await fetchData();
-    await Promise.all([
-        photoCache.ensure(members.value.map(m => m.photo)).then(() => photoTick.value++),
-        mediaUrls.load(prizes.value.map(p => p.image)),
-    ]);
 });
 
 </script>
