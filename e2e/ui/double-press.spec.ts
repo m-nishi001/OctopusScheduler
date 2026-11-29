@@ -1,5 +1,5 @@
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
-import { adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, publishPortal, route, sampleQuiz, seedJackpot, seedQuizzes, test, type Device } from "./fixtures";
+import { adminRpc, createSession, expect, issueLoginKey, loginByQr, newDevice, nextButton, openAdvanced, publishPortal, route, sampleQuiz, seedJackpot, seedQuizzes, test, type Device } from "./fixtures";
 import { ackOf, pressMain, pressStop } from "./helpers/jackpot-console";
 import { expectQuizConsole, expectQuizStep, expectRankingFinished, type QuizScreen } from "./helpers/quiz-console";
 
@@ -15,7 +15,7 @@ let memberKey = "";
 
 test.beforeAll(async ({ request }) => {
   await adminRpc(request, "accounts_addMember", MEMBER);
-  memberKey = (await adminRpc<{ key: string }>(request, "accounts_issueLoginKey", { id: MEMBER.id })).key;
+  memberKey = await issueLoginKey(request, MEMBER.id);
 });
 test.afterAll(async ({ request }) => {
   for (const sessionId of sessionIds) await adminRpc(request, "sessionHub_closeSession", { sessionId }).catch(() => undefined);
