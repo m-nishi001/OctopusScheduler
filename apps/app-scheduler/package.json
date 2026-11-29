@@ -23,6 +23,7 @@
     "@octopus/sync-engine": "*",
     "@octopus/table-io": "*",
     "@octopus/ui-kit": "*",
+    "fflate": "^0.8.3",
     "localforage": "^1.10.0",
     "mitt": "^3.0.1",
     "qrcode-generator": "^2.0.4",

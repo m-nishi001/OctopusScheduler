@@ -23,7 +23,10 @@ export interface AccountsUseCaseDeps {
 const MEMBERS_KEY = "member-directory-members";
 const CREDENTIAL_KEY_PREFIX = "accounts-credential/";
 const SESSION_KEY_PREFIX = "accounts-session/";
-/** 受付QR用のログインキー(ハッシュのみ保存)。 */
+/**
+ * 受付QR用のログインキー(`{ key }`)。出力し直しても同じQRになるよう、キーをそのまま保存する。
+ * セッショントークンも同じ保存先に平文であるので、ハッシュにしても守れる範囲は増えない。
+ */
 const LOGIN_KEY_PREFIX = "accounts-login-key/";
 /** セッションの有効期間(固定)。 */
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -62,6 +65,8 @@ const AUTH_LOCK_KEY = "accounts-auth";
 const ROSTER_LOCK_KEY = "accounts-roster";
 /** 1人のメンバーのセッション一覧の更新。 */
 const sessionsLockKey = (memberId: string): string => `accounts-sessions-${memberId}`;
+/** 1人のメンバーの受付QRのキーの発行。 */
+const loginKeyLockKey = (memberId: string): string => `accounts-login-key-${memberId}`;
 
 /** 認証系ユースケースが追加で必要とする依存。 */
 export interface AccountsAuthDeps extends AccountsUseCaseDeps {
@@ -159,6 +164,8 @@ export async function updateMember(deps: AccountsUseCaseDeps, input: MemberInput
     return change;
   });
   await discardPhotos(deps, orphanPhotos);
+  // 管理者は受付QRの対象外(applyRoster と同じく、昇格したらキーを消す)。
+  if (member.isAdmin) await deps.storage.deleteScalar(LOGIN_KEY_PREFIX + member.id);
   return member;
 }
 
@@ -174,6 +181,13 @@ export async function deleteMember(deps: AccountsUseCaseDeps, id: string): Promi
 }
 
 const PURGE_CONCURRENCY = 10;
+/** 受付QRのキーの発行・失効で、同時に処理するメンバー数。 */
+const LOGIN_KEY_CONCURRENCY = 10;
+
+/** 同時に走らせる数を絞って、全員分を処理する(保存先への同時リクエストが膨らまないように)。 */
+async function forEachInBatches(ids: string[], size: number, fn: (id: string) => Promise<unknown>): Promise<void> {
+  for (let i = 0; i < ids.length; i += size) await Promise.all(ids.slice(i, i + size).map(fn));
+}
 
 /** 名簿から外れたメンバーの、セッション・パスワード・受付QRのキーを消す。名簿のロックの外で行う。 */
 async function purgeMemberData(deps: AccountsUseCaseDeps, id: string): Promise<void> {
@@ -204,10 +218,7 @@ export async function applyRoster(
   await discardPhotos(deps, orphanPhotos);
   if (grantedAdminIds.length > 0) await deps.storage.deleteScalars(grantedAdminIds.map((id) => LOGIN_KEY_PREFIX + id));
   for (const id of revokedAdminIds) await revokeMemberSessions(deps, id);
-  // 同時に走らせる数を絞る(保存先への同時リクエストが膨らまないように)。
-  for (let i = 0; i < removed.length; i += PURGE_CONCURRENCY) {
-    await Promise.all(removed.slice(i, i + PURGE_CONCURRENCY).map((id) => purgeMemberData(deps, id)));
-  }
+  await forEachInBatches(removed, PURGE_CONCURRENCY, (id) => purgeMemberData(deps, id));
   return { upserted: input.upserts.length, deleted: removed.length };
 }
 
@@ -373,35 +384,61 @@ export async function login(
   return { token, member };
 }
 
-async function readLoginKey(storage: IKeyValueStorage, id: string): Promise<StoredCredential | null> {
+/** 保存されている受付QRのキー。無い・形が違う(以前のハッシュ保存を含む)ときは、未発行として null。 */
+async function readLoginKey(storage: IKeyValueStorage, id: string): Promise<string | null> {
   const raw = await storage.get(LOGIN_KEY_PREFIX + id);
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as StoredCredential;
+    const key = (JSON.parse(raw) as { key?: unknown } | null)?.key;
+    return typeof key === "string" && key ? key : null;
   } catch {
     return null;
   }
 }
 
-/**
- * 参加者(管理者以外)の受付QR用ログインキーを発行する。平文は戻り値でしか見られず、保存はハッシュのみ。
- * 再発行すると古いキーは無効になる。キーはUUID2つ分(約244ビット)のランダム値で、総当たりは成立しない。
- * 管理者は対象外(印刷物のQRが管理者権限の入口になるのを避ける)。
- */
-export async function issueLoginKey(deps: AccountsAuthDeps, args: { id: string }): Promise<{ key: string }> {
-  const member = await findMemberById(deps, args.id);
-  if (!member) throw new Error(`Member with id "${args.id}" not found`);
-  if (member.isAdmin) throw new Error("Login keys can only be issued to non-admin members");
-  const key = (deps.generateId() + deps.generateId()).replace(/-/g, "");
-  const salt = deps.generateId();
-  const stored: StoredCredential = { salt, hash: await deps.hasher.hash(key, salt) };
-  await deps.storage.set(LOGIN_KEY_PREFIX + args.id, JSON.stringify(stored));
-  return { key };
+/** キーがあればそれを返し、無ければ作って保存する。同時に呼ばれても1本になるよう、メンバー単位のロックの中で行う。 */
+async function ensureLoginKey(deps: AccountsUseCaseDeps, id: string): Promise<string> {
+  return withLock(deps, loginKeyLockKey(id), async () => {
+    const stored = await readLoginKey(deps.storage, id);
+    if (stored) return stored;
+    // UUID 2つ分(約244ビット)のランダム値で、総当たりは成立しない。
+    const key = (deps.generateId() + deps.generateId()).replace(/-/g, "");
+    await deps.storage.set(LOGIN_KEY_PREFIX + id, JSON.stringify({ key }));
+    return key;
+  });
 }
 
-/** メンバーの受付QRのログインキーを無効にする。 */
-export async function revokeLoginKey(deps: AccountsUseCaseDeps, args: { id: string }): Promise<void> {
-  await deps.storage.deleteScalar(LOGIN_KEY_PREFIX + args.id);
+/**
+ * 参加者(管理者以外)の受付QR用ログインキーを返す。発行済みなら同じキー(=同じQR)で、未発行の人だけ新しく作る。
+ * 無効化するまでキーは変わらない。いない人・管理者が1人でも含まれていれば、何も書かずに全体を拒否する
+ * (管理者を対象外にするのは、印刷物のQRが管理者権限の入口になるのを避けるため)。
+ */
+export async function issueLoginKeys(
+  deps: AccountsUseCaseDeps,
+  args: { ids: string[] }
+): Promise<{ keys: Record<string, string> }> {
+  const ids = [...new Set(args.ids)];
+  const members = new Map((await readMembers(deps.storage)).map((m) => [m.id, m]));
+  for (const id of ids) {
+    const member = members.get(id);
+    if (!member) throw new Error(`Member with id "${id}" not found`);
+    if (member.isAdmin) throw new Error("Login keys can only be issued to non-admin members");
+  }
+  const entries: [string, string][] = [];
+  await forEachInBatches(ids, LOGIN_KEY_CONCURRENCY, async (id) => {
+    entries.push([id, await ensureLoginKey(deps, id)]);
+  });
+  return { keys: Object.fromEntries(entries) };
+}
+
+/** 受付QRのキーを無効にする(次の発行からは新しいQRになる)。`revokeSessions` なら、ログイン中のセッションも終了する。 */
+export async function revokeLoginKeys(
+  deps: AccountsUseCaseDeps,
+  args: { ids: string[]; revokeSessions?: boolean }
+): Promise<void> {
+  const ids = [...new Set(args.ids)];
+  await deps.storage.deleteScalars(ids.map((id) => LOGIN_KEY_PREFIX + id));
+  if (args.revokeSessions) await forEachInBatches(ids, LOGIN_KEY_CONCURRENCY, (id) => revokeMemberSessions(deps, id));
 }
 
 /**
@@ -415,8 +452,7 @@ export async function loginWithKey(deps: AccountsAuthDeps, args: { id: string; k
   await assertNotLocked(deps, target.key);
 
   const stored = member && !member.isAdmin ? await readLoginKey(deps.storage, args.id) : null;
-  const hash = stored ? await deps.hasher.hash(args.key, stored.salt) : null;
-  if (!member || !stored || hash === null || !constantTimeEquals(hash, stored.hash)) {
+  if (!member || stored === null || !constantTimeEquals(stored, args.key)) {
     await recordFailure(deps, target);
     throw new InvalidCredentialsError();
   }

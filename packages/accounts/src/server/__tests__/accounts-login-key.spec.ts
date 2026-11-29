@@ -1,18 +1,19 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { InMemoryKeyValueStorage } from "@octopus/infrastructures/testing";
 import {
   addMember,
   deleteMember,
   getSession,
   InvalidCredentialsError,
-  issueLoginKey,
+  issueLoginKeys,
   listAccounts,
   LoginLockedError,
   login,
   loginWithKey,
   MAX_LOGIN_FAILURES,
-  revokeLoginKey,
+  revokeLoginKeys,
   setPassword,
+  updateMember,
 } from "../accounts-use-cases";
 import type { AccountsAuthDeps } from "../accounts-use-cases";
 
@@ -38,12 +39,19 @@ async function setup() {
   return deps;
 }
 
+/** 1人分を発行して、キーを返す。 */
+async function issueKey(deps: AccountsAuthDeps, id: string): Promise<{ key: string }> {
+  return { key: (await issueLoginKeys(deps, { ids: [id] })).keys[id] };
+}
+
+const stored = (deps: AccountsAuthDeps, id: string) => deps.storage.get(`accounts-login-key/${id}`);
+
 const message = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => e.message);
 
 describe("login key", () => {
   it("logs a participant in with the issued key and resolves the session", async () => {
     const deps = await setup();
-    const { key } = await issueLoginKey(deps, { id: "alice" });
+    const { key } = await issueKey(deps, "alice");
     const { token, member } = await loginWithKey(deps, { id: "alice", key });
     expect(member).toEqual({ id: "alice", name: "Alice" });
     expect(await getSession(deps, token)).toEqual(member);
@@ -51,24 +59,25 @@ describe("login key", () => {
 
   it("issues long, distinct, URL-safe keys per member when ids are real UUIDs", async () => {
     const deps = { ...(await setup()), generateId: () => crypto.randomUUID() };
-    const a = await issueLoginKey(deps, { id: "alice" });
-    const b = await issueLoginKey(deps, { id: "bob" });
+    const a = await issueKey(deps, "alice");
+    const b = await issueKey(deps, "bob");
     expect(a.key).not.toBe(b.key);
     // UUID 2つ分(ハイフン除去で hex 64 文字 = 約244ビットのランダム値)
     expect(a.key).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("stores only a hash, never the plaintext key", async () => {
+  it("stores the key itself, so the same QR can be output again, without using the password hasher", async () => {
     const deps = await setup();
-    const { key } = await issueLoginKey(deps, { id: "alice" });
-    const stored = (await deps.storage.get("accounts-login-key/alice")) ?? "";
-    expect(stored).not.toBe("");
-    expect(stored).not.toContain(key);
+    const hash = vi.spyOn(deps.hasher, "hash");
+    const { key } = await issueKey(deps, "alice");
+    expect(JSON.parse((await stored(deps, "alice"))!)).toEqual({ key });
+    await loginWithKey(deps, { id: "alice", key });
+    expect(hash).not.toHaveBeenCalled();
   });
 
   it("rejects wrong keys, unknown ids and members without a key identically", async () => {
     const deps = await setup();
-    const { key } = await issueLoginKey(deps, { id: "alice" });
+    const { key } = await issueKey(deps, "alice");
     const messages = await Promise.all([
       message(loginWithKey(deps, { id: "alice", key: "wrong" })),
       message(loginWithKey(deps, { id: "ghost", key })),
@@ -80,44 +89,128 @@ describe("login key", () => {
 
   it("does not accept another member's key", async () => {
     const deps = await setup();
-    await issueLoginKey(deps, { id: "alice" });
-    const bob = await issueLoginKey(deps, { id: "bob" });
+    await issueKey(deps, "alice");
+    const bob = await issueKey(deps, "bob");
     await expect(loginWithKey(deps, { id: "alice", key: bob.key })).rejects.toBeInstanceOf(InvalidCredentialsError);
   });
 
-  it("reissuing invalidates the previous key", async () => {
+  it("bulk issue is idempotent: the same keys come back and old ones keep working", async () => {
     const deps = await setup();
-    const first = await issueLoginKey(deps, { id: "alice" });
-    const second = await issueLoginKey(deps, { id: "alice" });
-    await expect(loginWithKey(deps, { id: "alice", key: first.key })).rejects.toBeInstanceOf(InvalidCredentialsError);
-    await expect(loginWithKey(deps, { id: "alice", key: second.key })).resolves.toMatchObject({ member: { id: "alice" } });
+    const first = await issueLoginKeys(deps, { ids: ["alice", "bob", "alice"] });
+    expect(Object.keys(first.keys).sort()).toEqual(["alice", "bob"]);
+    expect(first.keys.alice).not.toBe(first.keys.bob);
+    const second = await issueLoginKeys(deps, { ids: ["alice", "bob"] });
+    expect(second.keys).toEqual(first.keys);
+    await expect(loginWithKey(deps, { id: "alice", key: first.keys.alice })).resolves.toMatchObject({ member: { id: "alice" } });
   });
 
-  it("revoking invalidates the key", async () => {
+  it("keeps existing keys and creates only the missing ones", async () => {
     const deps = await setup();
-    const { key } = await issueLoginKey(deps, { id: "alice" });
-    await revokeLoginKey(deps, { id: "alice" });
-    await expect(loginWithKey(deps, { id: "alice", key })).rejects.toBeInstanceOf(InvalidCredentialsError);
+    const { key } = await issueKey(deps, "alice");
+    const { keys } = await issueLoginKeys(deps, { ids: ["alice", "bob"] });
+    expect(keys.alice).toBe(key);
+    await expect(loginWithKey(deps, { id: "bob", key: keys.bob })).resolves.toBeTruthy();
   });
 
-  it("refuses to issue keys to admins or unknown members", async () => {
-    const deps = await setup();
-    await expect(issueLoginKey(deps, { id: "admin" })).rejects.toThrow(/non-admin/);
-    await expect(issueLoginKey(deps, { id: "ghost" })).rejects.toThrow(/not found/);
+  it("handles more members than the concurrency limit, each under its own lock", async () => {
+    const deps = { ...(await setup()), generateId: () => crypto.randomUUID() };
+    const ids = Array.from({ length: 25 }, (_, i) => `m${i}`);
+    for (const id of ids) await addMember(deps, { id, name: id });
+    const lockKeys: string[] = [];
+    deps.lock = {
+      withLock: async (key, _timeout, fn) => {
+        lockKeys.push(key);
+        return fn();
+      },
+    };
+    const { keys } = await issueLoginKeys(deps, { ids });
+    expect(Object.keys(keys).sort()).toEqual([...ids].sort());
+    expect(new Set(Object.values(keys)).size).toBe(ids.length);
+    expect(lockKeys.sort()).toEqual(ids.map((id) => `accounts-login-key-${id}`).sort());
   });
 
-  it("does not let a key log in a member who later became an admin", async () => {
+  it("concurrent issues for the same member settle on a single key", async () => {
+    const deps = { ...(await setup()), generateId: () => crypto.randomUUID() };
+    let tail: Promise<unknown> = Promise.resolve();
+    deps.lock = {
+      withLock: <T>(_key: string, _timeout: number, fn: () => Promise<T> | T) => {
+        const run = tail.then(() => fn());
+        tail = run.catch(() => undefined);
+        return run;
+      },
+    };
+    const results = await Promise.all(Array.from({ length: 5 }, () => issueKey(deps, "alice")));
+    expect(new Set(results.map((r) => r.key)).size).toBe(1);
+    await expect(loginWithKey(deps, { id: "alice", key: results[0].key })).resolves.toBeTruthy();
+  });
+
+  it("revoking invalidates the keys, and the next issue creates a different one", async () => {
     const deps = await setup();
-    const { key } = await issueLoginKey(deps, { id: "alice" });
-    const { updateMember } = await import("../accounts-use-cases");
+    const { keys } = await issueLoginKeys(deps, { ids: ["alice", "bob"] });
+    await revokeLoginKeys(deps, { ids: ["alice"] });
+    expect(await stored(deps, "alice")).toBeNull();
+    await expect(loginWithKey(deps, { id: "alice", key: keys.alice })).rejects.toBeInstanceOf(InvalidCredentialsError);
+    await expect(loginWithKey(deps, { id: "bob", key: keys.bob })).resolves.toBeTruthy();
+    const { key } = await issueKey(deps, "alice");
+    expect(key).not.toBe(keys.alice);
+    await expect(loginWithKey(deps, { id: "alice", key })).resolves.toBeTruthy();
+  });
+
+  it.each([
+    [undefined, true],
+    [false, true],
+    [true, false],
+  ])("revokeSessions=%s: existing sessions survive=%s", async (revokeSessions, survives) => {
+    const deps = await setup();
+    const { keys } = await issueLoginKeys(deps, { ids: ["alice", "bob"] });
+    const alice = await loginWithKey(deps, { id: "alice", key: keys.alice });
+    const bob = await loginWithKey(deps, { id: "bob", key: keys.bob });
+    await revokeLoginKeys(deps, { ids: ["alice", "bob"], revokeSessions });
+    for (const { token } of [alice, bob]) expect((await getSession(deps, token)) !== null).toBe(survives);
+  });
+
+  it.each([
+    ["admin", /non-admin/],
+    ["ghost", /not found/],
+  ])("rejects the whole batch and writes nothing when it contains %s", async (bad, error) => {
+    const deps = await setup();
+    await expect(issueLoginKeys(deps, { ids: ["alice", bad, "bob"] })).rejects.toThrow(error);
+    for (const id of ["alice", "bob", bad]) expect(await stored(deps, id)).toBeNull();
+  });
+
+  it("removes the key when a member is promoted to admin, so demoting does not revive the old QR", async () => {
+    const deps = await setup();
+    const { key } = await issueKey(deps, "alice");
     await updateMember(deps, { id: "alice", name: "Alice", isAdmin: true });
+    expect(await stored(deps, "alice")).toBeNull();
+    await expect(loginWithKey(deps, { id: "alice", key })).rejects.toBeInstanceOf(InvalidCredentialsError);
+    await updateMember(deps, { id: "alice", name: "Alice", isAdmin: false });
     await expect(loginWithKey(deps, { id: "alice", key })).rejects.toBeInstanceOf(InvalidCredentialsError);
   });
+
+  it("keeps the key when a non-admin member is edited", async () => {
+    const deps = await setup();
+    const { key } = await issueKey(deps, "alice");
+    await updateMember(deps, { id: "alice", name: "Alice2" });
+    await expect(loginWithKey(deps, { id: "alice", key })).resolves.toBeTruthy();
+  });
+
+  it.each([JSON.stringify({ salt: "s", hash: "h" }), "{broken", "null", JSON.stringify({ key: "" })])(
+    "treats a stored value other than { key } as not issued: %s",
+    async (raw) => {
+      const deps = await setup();
+      await deps.storage.set("accounts-login-key/alice", raw);
+      expect((await listAccounts(deps)).find((m) => m.id === "alice")?.hasLoginKey).toBeUndefined();
+      await expect(loginWithKey(deps, { id: "alice", key: "h" })).rejects.toBeInstanceOf(InvalidCredentialsError);
+      const { key } = await issueKey(deps, "alice");
+      await expect(loginWithKey(deps, { id: "alice", key })).resolves.toBeTruthy();
+    },
+  );
 
   it("locks after repeated failures even for the right key, sharing the counter with password login", async () => {
     const deps = await setup();
     await setPassword(deps, { id: "alice", password: "correct-horse" });
-    const { key } = await issueLoginKey(deps, { id: "alice" });
+    const { key } = await issueKey(deps, "alice");
     for (let i = 0; i < MAX_LOGIN_FAILURES - 1; i++) {
       await expect(loginWithKey(deps, { id: "alice", key: "wrong" })).rejects.toBeInstanceOf(InvalidCredentialsError);
     }
@@ -128,7 +221,7 @@ describe("login key", () => {
 
   it("a successful key login clears earlier failures", async () => {
     const deps = await setup();
-    const { key } = await issueLoginKey(deps, { id: "alice" });
+    const { key } = await issueKey(deps, "alice");
     for (let i = 0; i < MAX_LOGIN_FAILURES - 1; i++) {
       await expect(loginWithKey(deps, { id: "alice", key: "wrong" })).rejects.toBeInstanceOf(InvalidCredentialsError);
     }
@@ -138,14 +231,14 @@ describe("login key", () => {
 
   it("deleting a member removes the key", async () => {
     const deps = await setup();
-    await issueLoginKey(deps, { id: "alice" });
+    await issueKey(deps, "alice");
     await deleteMember(deps, "alice");
     expect(await deps.storage.get("accounts-login-key/alice")).toBeNull();
   });
 
   it("listAccounts flags members that have a key, without exposing it", async () => {
     const deps = await setup();
-    const { key } = await issueLoginKey(deps, { id: "alice" });
+    const { key } = await issueKey(deps, "alice");
     const list = await listAccounts(deps);
     expect(list.find((m) => m.id === "alice")?.hasLoginKey).toBe(true);
     expect(list.find((m) => m.id === "bob")?.hasLoginKey).toBeUndefined();

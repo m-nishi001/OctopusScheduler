@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
+import { unzipSync } from "fflate";
+import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
 import { container } from "tsyringe";
 import { ref } from "vue";
 import { AccountsRepository, MemberPhotoCache } from "@octopus/accounts";
@@ -31,16 +32,17 @@ vi.mock("@octopus/accounts", async (importOriginal) => {
     uploadMemberPhotos: (repo: unknown, photos: unknown[]) => uploadMemberPhotos(repo, photos),
   };
 });
-// QR画像の生成は呼び出し内容(何を埋め込んだか)だけ確認する。
-const qrDataUrl = vi.fn((text: string) => `data:image/gif;fake,${encodeURIComponent(text)}`);
-vi.mock("./login-qr", () => ({ qrDataUrl: (text: string) => qrDataUrl(text) }));
+const saveFile = vi.fn((_file: { filename: string; mime: string; bytes: Uint8Array }) => undefined);
+vi.mock("@octopus/client-common/blob/save-file", () => ({
+  saveFile: (file: { filename: string; mime: string; bytes: Uint8Array }) => saveFile(file),
+}));
 
 import MembersEditor from "./members-editor.vue";
+import { qrPngBytes } from "./login-qr";
 
 const BASE = "https://app.example/exec";
 
 function makeRepo(accounts: Member[], usage: unknown = { members: 4, usedBytes: 100, maxBytes: null }) {
-  let counter = 0;
   const repo = {
     listAccounts: vi.fn(async () => accounts.map((a) => ({ ...a }))),
     // 名簿の画面は listMembers を読まない(読むのは書き出しのときだけ)
@@ -63,11 +65,18 @@ function makeRepo(accounts: Member[], usage: unknown = { members: 4, usedBytes: 
       return { upserted: 0, deleted: args.deleteIds.length };
     }),
     setPassword: vi.fn(async (_id: string, _pw: string) => undefined),
-    issueLoginKey: vi.fn(async (id: string) => {
-      const key = `key-${id}-${++counter}`;
-      const m = accounts.find((a) => a.id === id)!;
-      m.hasLoginKey = true;
-      return key;
+    // サーバーと同じく、無効化するまでは同じキーを返す。
+    issueLoginKeys: vi.fn(async (ids: string[]) => {
+      const keys: Record<string, string> = {};
+      for (const id of ids) {
+        const m = accounts.find((a) => a.id === id)!;
+        m.hasLoginKey = true;
+        keys[id] = `key-${id}`;
+      }
+      return keys;
+    }),
+    revokeLoginKeys: vi.fn(async (ids: string[], _options?: { revokeSessions?: boolean }) => {
+      for (const id of ids) accounts.find((a) => a.id === id)!.hasLoginKey = undefined;
     }),
   };
   return repo;
@@ -108,7 +117,7 @@ beforeEach(() => {
   confirmDeleteMock.mockReset();
   confirmDeleteMock.mockResolvedValue(true);
   toastError.mockClear();
-  qrDataUrl.mockClear();
+  saveFile.mockClear();
   preparePhoto.mockClear();
   uploadMemberPhotos.mockClear();
 });
@@ -377,89 +386,287 @@ describe("members-editor の削除", () => {
   });
 });
 
-describe("members-editor の受付QR", () => {
-  it("管理者の行には発行ボタンが無く、参加者の行には状態に応じた操作が出る", async () => {
+const loginUrl = (id: string) => `${BASE}#/login?id=${id}&key=key-${id}`;
+const savedFile = () => saveFile.mock.calls.at(-1)![0];
+const byId = (wrapper: Wrapper, testId: string) => wrapper.find(`[data-testid="${testId}"]`);
+const isDisabled = (wrapper: Wrapper, testId: string) => byId(wrapper, testId).attributes("disabled") !== undefined;
+const check = (wrapper: Wrapper, text: string) => rowOf(wrapper, text).find('input[type="checkbox"]');
+const isChecked = (wrapper: Wrapper, testId: string) => (byId(wrapper, testId).element as HTMLInputElement).checked;
+
+async function openBulk(wrapper: Wrapper) {
+  await byId(wrapper, "member-qr-bulk").trigger("click");
+  await flushPromises();
+}
+
+async function click(wrapper: Wrapper, testId: string) {
+  await byId(wrapper, testId).trigger("click");
+  await flushPromises();
+}
+
+/** 参加者 n 人(奇数番だけ発行済み)と管理者。 */
+const crowd = (n: number): Member[] => [
+  { id: "admin", name: "管理者", isAdmin: true, hasPassword: true },
+  ...Array.from({ length: n }, (_, i) => ({ id: `p${i + 1}`, name: `参加者${i + 1}`, hasLoginKey: i % 2 === 0 || undefined })),
+];
+
+describe("members-editor の受付QRの列とボタン", () => {
+  it("列は 発行済み / 未発行 / —(管理者)で、行の操作は編集と削除だけ", async () => {
     const { wrapper } = await mountEditor(people());
-    expect(wrapper.text()).toContain("受付QR");
-    expect(buttonByLabel(wrapper, "管理者 の受付QRを発行")).toBeUndefined();
-    expect(buttonByLabel(wrapper, "管理者 の受付QRを再発行")).toBeUndefined();
-    expect(buttonByLabel(wrapper, "Alice の受付QRを発行")).toBeDefined();
-    expect(buttonByLabel(wrapper, "Bob の受付QRを再発行")).toBeDefined();
+    const cell = (name: string) => rowOf(wrapper, name).findAll("td").map((td) => td.text());
+    expect(cell("Bob")).toContain("発行済み");
+    expect(cell("Alice")).toContain("未発行");
+    expect(cell("管理者")).toContain("—");
+    for (const row of wrapper.findAll("tbody tr")) {
+      expect(row.findAll("button").map((b) => b.attributes("aria-label"))).toEqual(["編集", "削除"]);
+    }
   });
 
-  it("発行したキーを、ログイン用URL(キーはフラグメント内)としてQRに埋め込む", async () => {
-    const { wrapper, repo } = await mountEditor(people());
-    await buttonByLabel(wrapper, "Alice の受付QRを発行")!.trigger("click");
-    await flushPromises();
-
-    expect(repo.issueLoginKey).toHaveBeenCalledWith("alice");
-    expect(qrDataUrl).toHaveBeenCalledTimes(1);
-    expect(qrDataUrl).toHaveBeenCalledWith(`${BASE}#/login?id=alice&key=key-alice-1`);
-    expect(wrapper.find('[data-testid="login-qr-sheet"]').text()).toContain("Alice");
-  });
-
-  it("再発行は確認を取り、キャンセルなら発行しない", async () => {
-    const { wrapper, repo } = await mountEditor(people());
-    confirmMock.mockResolvedValueOnce(false);
-    await buttonByLabel(wrapper, "Bob の受付QRを再発行")!.trigger("click");
-    await flushPromises();
-    expect(confirmMock).toHaveBeenCalledTimes(1);
-    expect(repo.issueLoginKey).not.toHaveBeenCalled();
-
-    await buttonByLabel(wrapper, "Bob の受付QRを再発行")!.trigger("click");
-    await flushPromises();
-    expect(repo.issueLoginKey).toHaveBeenCalledWith("bob");
-  });
-
-  it("初回の発行では確認を出さない", async () => {
+  it("ツールバーのボタンは、選択中の一般メンバーの人数を出す(管理者は数えない)", async () => {
     const { wrapper } = await mountEditor(people());
-    await buttonByLabel(wrapper, "Alice の受付QRを発行")!.trigger("click");
-    await flushPromises();
-    expect(confirmMock).not.toHaveBeenCalled();
+    const label = () => byId(wrapper, "member-qr-bulk").text();
+    expect(label()).toBe("受付QR");
+    await check(wrapper, "管理者").setValue(true);
+    expect(label()).toBe("受付QR");
+    await check(wrapper, "Alice").setValue(true);
+    await check(wrapper, "Bob").setValue(true);
+    expect(label()).toBe("受付QR(選択2人)");
+    expect(byId(wrapper, "member-qr-dialog").exists()).toBe(false);
+  });
+});
+
+describe("受付QRの一括ダイアログ", () => {
+  it("選択が無ければ全員が初期の対象で、対象を切り替えると人数と内訳が変わる", async () => {
+    const { wrapper } = await mountEditor(people());
+    await openBulk(wrapper);
+    const note = () => byId(wrapper, "member-qr-note").text();
+    expect(isChecked(wrapper, "member-qr-target-all")).toBe(true);
+    expect(isDisabled(wrapper, "member-qr-target-selected")).toBe(true);
+    expect(note()).toContain("発行済みの人は前回と同じQR、未発行の人は新しいQRになります(発行済み1人/新規2人)");
+    expect(byId(wrapper, "member-qr-revoke").text()).toContain("発行済み1人");
+    expect(isChecked(wrapper, "member-qr-revoke-sessions")).toBe(false);
+    await byId(wrapper, "member-qr-target-missing").setValue(true);
+    expect(note()).toContain("(発行済み0人/新規2人)");
+    expect(isDisabled(wrapper, "member-qr-revoke")).toBe(true);
+    const info = wrapper.find(".member-qr__info");
+    expect(info.element.tagName).toBe("DETAILS");
+    expect(info.text()).toContain("受付QRの仕組み");
+    expect(info.text()).toContain("QRを差し替えるには: 無効化 → 出力");
   });
 
-  it("まとめて発行は、未発行の参加者だけを1人ずつ順番に発行する", async () => {
+  it("選択中の一般メンバーがいれば、それが初期の対象になる", async () => {
     const { wrapper, repo } = await mountEditor(people());
-    const bulk = buttonByText(wrapper, "未発行の参加者に受付QRを発行")!;
-    expect(bulk.text()).toContain("2人");
-    await bulk.trigger("click");
-    await flushPromises();
+    await check(wrapper, "Carol").setValue(true);
+    await check(wrapper, "管理者").setValue(true);
+    await openBulk(wrapper);
+    expect(isChecked(wrapper, "member-qr-target-selected")).toBe(true);
+    await click(wrapper, "member-qr-download");
+    expect(repo.issueLoginKeys.mock.calls).toEqual([[["carol"]]]);
+  });
 
-    expect(repo.issueLoginKey.mock.calls.map((c) => c[0])).toEqual(["alice", "carol"]);
-    expect(qrDataUrl).toHaveBeenCalledTimes(2);
-    // 発行後は一覧が読み直され、まとめて発行は押せなくなる
+  it("対象が0人なら、出力も無効化もできない", async () => {
+    const { wrapper } = await mountEditor([{ id: "admin", name: "管理者", isAdmin: true }]);
+    await openBulk(wrapper);
+    expect(isDisabled(wrapper, "member-qr-download")).toBe(true);
+    expect(isDisabled(wrapper, "member-qr-revoke")).toBe(true);
+  });
+
+  it("出力: PNG(ログインURLのQR)をまとめた ZIP を保存し、一覧を読み直す", async () => {
+    const { wrapper, repo } = await mountEditor(people());
+    await openBulk(wrapper);
+    await click(wrapper, "member-qr-download");
+
+    expect(repo.issueLoginKeys.mock.calls).toEqual([[["alice", "bob", "carol"]]]);
+    expect(saveFile).toHaveBeenCalledTimes(1);
+    expect(savedFile().filename).toMatch(/^member-qr-\d{8}-\d{6}\.zip$/);
+    expect(savedFile().mime).toBe("application/zip");
+    const files = unzipSync(savedFile().bytes);
+    expect(Object.keys(files)).toEqual(["alice_Alice.png", "bob_Bob.png", "carol_Carol.png"]);
+    expect([...files["bob_Bob.png"]]).toEqual([...qrPngBytes(loginUrl("bob"))]);
+    expect(repo.listAccounts).toHaveBeenCalledTimes(2);
     expect(rowOf(wrapper, "Alice").text()).toContain("発行済み");
-    expect(buttonByText(wrapper, "未発行の参加者に受付QRを発行")!.attributes("disabled")).toBeDefined();
+    expect(byId(wrapper, "member-qr-note").text()).toContain("(発行済み3人/新規0人)");
   });
 
-  it("シートには印刷ボタンがあり、押すと印刷を始める。閉じると中身を捨てる", async () => {
-    const { wrapper } = await mountEditor(people());
-    const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
-    await buttonByLabel(wrapper, "Alice の受付QRを発行")!.trigger("click");
+  it("出力は10人ずつ頼み、進捗を出す。実行中は操作も閉じることもできない", async () => {
+    const { wrapper, repo } = await mountEditor(crowd(25));
+    const original = repo.issueLoginKeys.getMockImplementation()!;
+    const releases: (() => void)[] = [];
+    repo.issueLoginKeys.mockImplementation(async (ids: string[]) => {
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return original(ids);
+    });
+    await openBulk(wrapper);
+    await click(wrapper, "member-qr-download");
+
+    const progress = () => byId(wrapper, "member-qr-progress").text();
+    expect(progress()).toBe("発行中… 0 / 25人");
+    expect(isDisabled(wrapper, "member-qr-download")).toBe(true);
+    expect(isDisabled(wrapper, "member-qr-revoke")).toBe(true);
+    expect(buttonByText(wrapper, "閉じる")!.attributes("disabled")).toBeDefined();
+    expect(buttonByLabel(wrapper, "閉じる")).toBeUndefined();
+    releases[0]();
     await flushPromises();
-    await buttonByText(wrapper, "印刷")!.trigger("click");
-    expect(print).toHaveBeenCalledTimes(1);
-    await buttonByText(wrapper, "閉じる")!.trigger("click");
+    expect(progress()).toBe("発行中… 10 / 25人");
+    releases[1]();
     await flushPromises();
-    expect(wrapper.find('[data-testid="login-qr-sheet"]').exists()).toBe(false);
-    print.mockRestore();
+    expect(progress()).toBe("発行中… 20 / 25人");
+    expect(saveFile).not.toHaveBeenCalled();
+    releases[2]();
+    await flushPromises();
+
+    expect(repo.issueLoginKeys.mock.calls.map((c) => c[0].length)).toEqual([10, 10, 5]);
+    expect(Object.keys(unzipSync(savedFile().bytes))).toHaveLength(25);
+    expect(byId(wrapper, "member-qr-progress").exists()).toBe(false);
   });
 
-  it("途中で失敗しても、そこまでに発行できた分はシートに出す", async () => {
+  it("途中で失敗したら中断してエラーを出し、ZIP は保存せず、一覧は読み直す。もう一度押せば出力できる", async () => {
+    const { wrapper, repo } = await mountEditor(crowd(25));
+    const original = repo.issueLoginKeys.getMockImplementation()!;
+    repo.issueLoginKeys.mockImplementationOnce(original).mockRejectedValueOnce(new Error("boom"));
+    await openBulk(wrapper);
+    await click(wrapper, "member-qr-download");
+
+    expect(repo.issueLoginKeys).toHaveBeenCalledTimes(2);
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(byId(wrapper, "member-qr-dialog").text()).toContain("boom");
+    expect(repo.listAccounts).toHaveBeenCalledTimes(2);
+
+    await click(wrapper, "member-qr-download");
+    expect(saveFile).toHaveBeenCalledTimes(1);
+    expect(byId(wrapper, "member-qr-dialog").text()).not.toContain("boom");
+  });
+
+  it.each([false, true])("無効化: 確認してから、発行済みの人だけを10人ずつ無効化する(セッション終了=%s)", async (sessions) => {
+    const { wrapper, repo } = await mountEditor(crowd(25));
+    await openBulk(wrapper);
+    await byId(wrapper, "member-qr-revoke-sessions").setValue(sessions);
+    await click(wrapper, "member-qr-revoke");
+
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    const options = confirmMock.mock.calls[0][0] as { message: string; danger: boolean };
+    expect(options.danger).toBe(true);
+    expect(options.message).toContain("13人の受付QRを無効化します");
+    expect(options.message).toContain(sessions ? "ログイン中のセッションも終了します" : "ログイン中のセッションは終了しません");
+    const calls = repo.revokeLoginKeys.mock.calls;
+    expect(calls.map((c) => c[0].length)).toEqual([10, 3]);
+    expect(calls.flatMap((c) => c[0])).toEqual(Array.from({ length: 13 }, (_, i) => `p${i * 2 + 1}`));
+    expect(calls.map((c) => c[1])).toEqual([{ revokeSessions: sessions }, { revokeSessions: sessions }]);
+    expect(isDisabled(wrapper, "member-qr-revoke")).toBe(true);
+    expect(byId(wrapper, "member-qr-note").text()).toContain("(発行済み0人/新規25人)");
+  });
+
+  it("無効化は、確認でキャンセルしたら何もしない。失敗したらエラーを出す", async () => {
     const { wrapper, repo } = await mountEditor(people());
-    repo.issueLoginKey.mockImplementationOnce(async () => "key-alice-ok").mockRejectedValueOnce(new Error("boom"));
-    await buttonByText(wrapper, "未発行の参加者に受付QRを発行")!.trigger("click");
-    await flushPromises();
+    await openBulk(wrapper);
+    confirmMock.mockResolvedValueOnce(false);
+    await click(wrapper, "member-qr-revoke");
+    expect(repo.revokeLoginKeys).not.toHaveBeenCalled();
 
-    expect(qrDataUrl).toHaveBeenCalledTimes(1);
-    expect(qrDataUrl).toHaveBeenCalledWith(`${BASE}#/login?id=alice&key=key-alice-ok`);
-    expect(wrapper.find('[data-testid="login-qr-sheet"]').text()).toContain("Alice");
-    expect(wrapper.find('[data-testid="login-qr-sheet"]').text()).not.toContain("Carol");
-    expect(toastError).toHaveBeenCalledWith(expect.stringContaining("boom"));
+    repo.revokeLoginKeys.mockRejectedValueOnce(new Error("busy"));
+    await click(wrapper, "member-qr-revoke");
+    expect(byId(wrapper, "member-qr-dialog").text()).toContain("busy");
   });
 
-  it("未発行の参加者がいなければ、まとめて発行は押せない", async () => {
-    const { wrapper } = await mountEditor([{ id: "admin", name: "管理者", isAdmin: true }, { id: "bob", name: "Bob", hasLoginKey: true }]);
-    expect(buttonByText(wrapper, "未発行の参加者に受付QRを発行")!.attributes("disabled")).toBeDefined();
+  it("閉じて開き直すと、対象とセッション終了のチェックは初期状態に戻る", async () => {
+    const { wrapper } = await mountEditor(people());
+    await openBulk(wrapper);
+    await byId(wrapper, "member-qr-target-missing").setValue(true);
+    await byId(wrapper, "member-qr-revoke-sessions").setValue(true);
+    await buttonByText(wrapper, "閉じる")!.trigger("click");
+    await openBulk(wrapper);
+    expect(isChecked(wrapper, "member-qr-target-all")).toBe(true);
+    expect(isChecked(wrapper, "member-qr-revoke-sessions")).toBe(false);
+  });
+});
+
+describe("編集ダイアログの受付QR", () => {
+  const openEditOf = async (wrapper: Wrapper, name: string) => {
+    await rowOf(wrapper, name).find('button[aria-label="編集"]').trigger("click");
+  };
+  const status = (wrapper: Wrapper) => byId(wrapper, "member-qr-field").text();
+
+  it("追加と、管理者の編集では出さない", async () => {
+    const { wrapper } = await mountEditor(people());
+    await click(wrapper, "member-add");
+    expect(byId(wrapper, "member-qr-field").exists()).toBe(false);
+    await openEditOf(wrapper, "管理者");
+    expect(byId(wrapper, "member-qr-field").exists()).toBe(false);
+    await wrapper.find('[data-testid="member-is-admin"]').setValue(false);
+    expect(byId(wrapper, "member-qr-field").exists()).toBe(false);
+  });
+
+  it("未発行なら発行してダウンロードでき、発行後は再ダウンロード(同じQR)になる", async () => {
+    const { wrapper, repo } = await mountEditor(people());
+    await openEditOf(wrapper, "Alice");
+    expect(status(wrapper)).toContain("受付QR: 未発行");
+    expect(byId(wrapper, "member-qr-png").text()).toBe("QRを発行してダウンロード");
+    expect(isDisabled(wrapper, "member-qr-invalidate")).toBe(true);
+
+    await click(wrapper, "member-qr-png");
+    expect(repo.issueLoginKeys.mock.calls).toEqual([[["alice"]]]);
+    expect(savedFile()).toMatchObject({ filename: "alice_Alice.png", mime: "image/png" });
+    expect([...savedFile().bytes]).toEqual([...qrPngBytes(loginUrl("alice"))]);
+    expect(status(wrapper)).toContain("受付QR: 発行済み");
+    expect(byId(wrapper, "member-qr-png").text()).toBe("QRを再ダウンロード(同じQR)");
+
+    await click(wrapper, "member-qr-png");
+    expect(saveFile.mock.calls[1][0].bytes).toEqual(saveFile.mock.calls[0][0].bytes);
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(repo.updateMember).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("無効化: 確認してから無効化し、次の操作を案内する(セッション終了=%s)", async (sessions) => {
+    // teleport のスタブは親の再描画で中身を作り直すので、欄の中の表示が残ることは本物の Teleport で確かめる。
+    const repo = makeRepo(people());
+    register(repo);
+    const mounted = mount(MembersEditor, { attachTo: document.body });
+    await flushPromises();
+    await openEditOf(mounted as unknown as Wrapper, "Bob");
+    await flushPromises();
+    const wrapper = new DOMWrapper(document.body) as unknown as Wrapper;
+    await byId(wrapper, "member-qr-field-sessions").setValue(sessions);
+    await click(wrapper, "member-qr-invalidate");
+
+    const { message } = confirmMock.mock.calls[0][0] as { message: string };
+    expect(message).toContain(
+      "Bobさんの受付QRを無効化します。配布済みのQRは使えなくなります。差し替える場合は、続けて[QRを発行してダウンロード]を押してください。",
+    );
+    expect(message.includes("ログイン中のセッションも終了します")).toBe(sessions);
+    expect(repo.revokeLoginKeys).toHaveBeenCalledWith(["bob"], { revokeSessions: sessions });
+    expect(status(wrapper)).toContain("受付QR: 未発行");
+    expect(status(wrapper)).toContain("無効化しました。新しいQRは[QRを発行してダウンロード]から発行できます");
+    expect(byId(wrapper, "member-qr-png").text()).toBe("QRを発行してダウンロード");
+    // 続けて発行すると、案内は消える
+    await click(wrapper, "member-qr-png");
+    expect(status(wrapper)).not.toContain("無効化しました");
+    mounted.unmount();
+  });
+
+  it("無効化は、確認でキャンセルしたら何もしない", async () => {
+    const { wrapper, repo } = await mountEditor(people());
+    await openEditOf(wrapper, "Bob");
+    confirmMock.mockResolvedValueOnce(false);
+    await click(wrapper, "member-qr-invalidate");
+    expect(repo.revokeLoginKeys).not.toHaveBeenCalled();
+  });
+
+  it("管理者にチェックしている間は操作できず、案内を出す", async () => {
+    const { wrapper } = await mountEditor(people());
+    await openEditOf(wrapper, "Bob");
+    await wrapper.find('[data-testid="member-is-admin"]').setValue(true);
+    expect(isDisabled(wrapper, "member-qr-png")).toBe(true);
+    expect(isDisabled(wrapper, "member-qr-invalidate")).toBe(true);
+    expect(status(wrapper)).toContain("管理者は受付QRの対象外です");
+  });
+
+  it("失敗したら理由を出す。別の人の編集を開くと、前の表示は残らない", async () => {
+    const { wrapper, repo } = await mountEditor(people());
+    repo.issueLoginKeys.mockRejectedValueOnce(new Error("boom"));
+    await openEditOf(wrapper, "Alice");
+    await click(wrapper, "member-qr-png");
+    expect(status(wrapper)).toContain("boom");
+    expect(saveFile).not.toHaveBeenCalled();
+    await openEditOf(wrapper, "Carol");
+    expect(status(wrapper)).not.toContain("boom");
   });
 });

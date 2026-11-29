@@ -77,8 +77,8 @@ export function buildTestDataEntries({ count = DEFAULT_COUNT, admin, participant
   for (const m of participants) {
     const salt = deterministicSalt(m.id);
     entries.push([`${SCALAR_PREFIX}accounts-credential/${m.id}`, JSON.stringify({ salt, hash: hashPassword(participantPassword, salt) })]);
-    // 受付QR用のログインキー(accounts-use-cases.ts の issueLoginKey と同じ保存形式)
-    entries.push([`${SCALAR_PREFIX}accounts-login-key/${m.id}`, JSON.stringify({ salt, hash: hashPassword(keyOf(m.id), salt) })]);
+    // 受付QR用のログインキー(accounts-use-cases.ts の issueLoginKeys と同じ保存形式)
+    entries.push([`${SCALAR_PREFIX}accounts-login-key/${m.id}`, JSON.stringify({ key: keyOf(m.id) })]);
   }
   return entries;
 }

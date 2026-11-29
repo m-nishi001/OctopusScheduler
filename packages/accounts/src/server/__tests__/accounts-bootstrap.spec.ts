@@ -11,7 +11,7 @@ import {
   login,
   LOGIN_LOCK_MS,
   LoginLockedError,
-  issueLoginKey,
+  issueLoginKeys,
   loginWithKey,
   logout,
   MAX_SESSIONS_PER_MEMBER,
@@ -41,6 +41,11 @@ function createDeps(secrets: Record<string, string> = {}): AccountsAuthDeps & { 
 
 async function expectInvalid(promise: Promise<unknown>) {
   await expect(promise).rejects.toBeInstanceOf(InvalidCredentialsError);
+}
+
+/** 1人分の受付QRのキーを発行して返す。 */
+async function issueKey(deps: Parameters<typeof issueLoginKeys>[0], id: string): Promise<{ key: string }> {
+  return { key: (await issueLoginKeys(deps, { ids: [id] })).keys[id] };
 }
 
 describe("bootstrap admin", () => {
@@ -265,7 +270,7 @@ describe("session cleanup", () => {
     for (let i = 0; i < 300; i++) {
       const id = `member-${i}`;
       await addMember(deps, { id, name: id });
-      const { key } = await issueLoginKey(deps, { id });
+      const { key } = await issueKey(deps, id);
       await loginWithKey(deps, { id, key });
       deps.advance(1);
     }
@@ -279,7 +284,7 @@ describe("session cleanup", () => {
     for (const id of ["a", "b"]) await addMember(deps, { id, name: id });
     keys.clear();
     for (const id of ["a", "b"]) {
-      const { key } = await issueLoginKey(deps, { id });
+      const { key } = await issueKey(deps, id);
       await loginWithKey(deps, { id, key });
     }
     const sessionLocks = [...keys].filter((k) => k.startsWith("accounts-sessions-"));
@@ -303,7 +308,7 @@ describe("session cleanup", () => {
   it("メンバーを削除すると、そのメンバーのセッションも実削除される", async () => {
     const deps = await setupAdmin();
     await addMember(deps, { id: "taro", name: "太郎" });
-    const { key } = await issueLoginKey(deps, { id: "taro" });
+    const { key } = await issueKey(deps, "taro");
     const { token } = await loginWithKey(deps, { id: "taro", key });
     await deleteMember(deps, "taro");
     expect(await deps.storage.get(`accounts-session/${token}`)).toBeNull();
