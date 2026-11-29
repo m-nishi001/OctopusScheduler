@@ -1,5 +1,9 @@
 node_modules
 dist
+# 配布 ZIP の出力先
+deploy-bundle/
+# 実行時に取得するツール(Node.js など)。どの階層でも対象
+.tools/
 # カバレッジのレポート(`npm run test:coverage` が各パッケージに作る)
 coverage
 
