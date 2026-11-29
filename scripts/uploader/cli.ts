@@ -14,8 +14,8 @@ import type { ImportContext } from "./categories";
 import { CATEGORIES, discoverFiles } from "./file-discovery";
 import type { Category, DirEntry, Discovery } from "./file-discovery";
 import { createRemotePorts } from "./ports";
-import { createPrompter } from "./prompt";
-import type { Prompter } from "./prompt";
+import { createPrompter } from "../lib/prompt.js";
+import type { Prompter } from "../lib/prompt.js";
 import { AuthError, createRemoteClient, InvalidCredentialsError, LoginLockedError } from "./remote-client";
 import type { LoginMember, RemoteClient, RemoteClientOptions } from "./remote-client";
 

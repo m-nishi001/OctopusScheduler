@@ -1,22 +1,29 @@
 /**
  * wrangler の呼び出し口(スクリプト共通)。
  *
- * `npx -y wrangler@4` は呼ぶたびにパッケージ解決から始まり遅い。ルートの devDependency に wrangler 4 系が
+ * `npx -y wrangler@<版>` は呼ぶたびにパッケージ解決から始まり遅い。ルートの devDependency に wrangler が
  * 入っているので、そのバイナリを node で直接起動する。解決できないとき(単体で配布された場合など)だけ npx に戻す。
  */
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { npmToolCommand } from "./npm-cli.js";
 
 const require = createRequire(import.meta.url);
 const execFileAsync = promisify(execFile);
 
-/** [実行ファイル, 先頭引数] を返す。wrangler が見つかれば `node <wrangler.js>`、無ければ `npx -y wrangler@4`。 */
-export function wranglerCommand(resolve = (id) => require.resolve(id)) {
+/** 依存が無いときに npx で取得する版。package-lock.json の wrangler と同じにする(テストで確認する)。 */
+export const WRANGLER_VERSION = "4.149.0";
+
+/** [実行ファイル, 先頭引数] を返す。wrangler が見つかれば `node <wrangler.js>`、無ければ `npx -y wrangler@<版>`。 */
+export function wranglerCommand(resolve = (id) => require.resolve(id), npm = npmToolCommand) {
   try {
-    return [process.execPath, [resolve("wrangler/bin/wrangler.js")]];
+    // bin/wrangler.js は package.json の exports に無く直接は解決できないので、公開されている package.json の位置からたどる
+    return [process.execPath, [join(dirname(resolve("wrangler/package.json")), "bin", "wrangler.js")]];
   } catch {
-    return ["npx", ["-y", "wrangler@4"]];
+    const [file, prefix] = npm("npx");
+    return [file, [...prefix, "-y", `wrangler@${WRANGLER_VERSION}`]];
   }
 }
 
