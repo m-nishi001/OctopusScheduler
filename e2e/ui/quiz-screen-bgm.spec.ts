@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { makeWav, TUNES } from "../../scripts/seed-content.js";
 import { installSoundTrace, soundTrace } from "./helpers/sound-trace";
 import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, route, test } from "./fixtures";
+import { expectQuizConsole, expectQuizStep, expectRankingFinished } from "./helpers/quiz-console";
 
 /**
  * クイズの開始BGM(イントロ画面)とランキングBGM(ランキング画面)。どちらも1回だけ流し(ループしない)、画面を離れたら止める。
@@ -108,8 +109,10 @@ test("@motion クイズの開始BGM・ランキングBGMは、その画面で1�
   await next.click(); // 受付を締め切る
   await expect(host.page.getByText("受付を終了しました")).toBeVisible({ timeout: 30_000 });
   await expect(next).not.toContainText("締め切る");
+  await expectQuizStep(admin.page, "closed");
   await next.click(); // → 正解
   await expect.poll(() => route(host.page)).toBe(`/execute/quiz/${QUIZ_ID}/answer`);
+  await expectQuizConsole(admin.page, "answer");
   await next.click(); // → ランキング
   await expect.poll(() => route(host.page)).toBe(`/execute/quiz/${QUIZ_ID}/result`);
   await expect
@@ -121,6 +124,7 @@ test("@motion クイズの開始BGM・ランキングBGMは、その画面で1�
 
   // ランキングを離れる(ロビーへ)と止まる
   await expect(host.page.getByText("全員不正解").first()).toBeVisible({ timeout: 30_000 });
+  await expectQuizConsole(admin.page, "result");
   await next.click();
   await expect.poll(() => route(host.page)).toBe(`/session/host/${sessionId}`);
   await expect.poll(async () => (await audioLog(host.page)).some((x) => x.e === "pause" && x.id === ranking.id), { message: "ランキングを離れたら止まる" }).toBe(true);
@@ -191,8 +195,10 @@ test("@motion 当選者がいると、景品のダイアログが開いた時点
   const next = nextButton(admin.page);
   await next.click(); // 受付を締め切る
   await expect(next).not.toContainText("締め切る");
+  await expectQuizStep(admin.page, "closed");
   await next.click(); // → 正解
   await expect.poll(() => route(host.page)).toBe(`/execute/quiz/${prizeQuizId}/answer`);
+  await expectQuizConsole(admin.page, "answer");
   await next.click(); // → ランキング
   await expect.poll(() => route(host.page)).toBe(`/execute/quiz/${prizeQuizId}/result`);
   await expect
@@ -200,11 +206,11 @@ test("@motion 当選者がいると、景品のダイアログが開いた時点
     .toBe(1);
   const ranking = (await audioLog(host.page)).find((x) => x.e === "play")!;
 
-  // 発表が終わったら「次へ」で景品のダイアログへ(演出の途中の「次へ」は何も起きないので、出るまで押し直す)
-  await expect(async () => {
-    await next.click();
-    await expect(host.page.getByText("おめでとうございます")).toBeVisible({ timeout: 1500 });
-  }).toPass({ timeout: 60_000 });
+  // 発表が終わったら「次へ」で景品のダイアログへ
+  await expectRankingFinished(host.page);
+  await expectQuizConsole(admin.page, "result");
+  await next.click();
+  await expect(host.page.getByText("おめでとうございます")).toBeVisible();
 
   // 景品のダイアログが出た時点で、ランキングBGMは止まり、景品BGMが流れている
   await expect

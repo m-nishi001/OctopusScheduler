@@ -49,10 +49,14 @@ async function setupHosted() {
   const nav: unknown[] = [];
   const payloads: unknown[] = [];
   const events: string[] = [];
-  agent.router.register("jackpot", (c) => {
-    calls.push(c.type);
-    payloads.push(c.payload);
-  }, null);
+  agent.router.register(
+    "jackpot",
+    (c) => {
+      calls.push(c.type);
+      payloads.push(c.payload);
+    },
+    { nextStep: ref({ screenInstanceId: "jackpot-screen" }), advance: () => void calls.push("advance") }
+  );
   agent.router.register("session", (c) => void nav.push(c.payload), null);
   agent.router.register(PORTAL_EVENT_NS, (c) => void events.push(c.type), null);
   return { meta, agent, calls, nav, events, payloads };

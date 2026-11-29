@@ -1,13 +1,20 @@
-import { onScopeDispose } from "vue";
+import { computed, onScopeDispose, shallowRef, type Ref } from "vue";
 import { container } from "tsyringe";
 import { HostAgent } from "@octopus/session-hub";
 import { QuizRoundGateway } from "../../model/quiz-round-gateway";
 import { QUIZ_NAMESPACE } from "../../model/quiz-host-state";
 import type { QuizHostState } from "../../model/quiz-host-state";
 
-export interface QuizHostHandlers {
+export interface QuizAdvance<P extends object> {
+  position: Readonly<Ref<P>>;
+  run(position: P): void;
+}
+
+export const WHOLE_SCREEN: Readonly<Ref<object>> = shallowRef({});
+
+export interface QuizHostHandlers<P extends object> {
   /** 管理端末の「次へ」。画面の Enter キーと同じ進行を、その画面が明示的に渡す。 */
-  advance(): void;
+  advance: QuizAdvance<P>;
   /** 回答受付を今すぐ締め切る(出題画面のみ)。 */
   closeAnswers?(): void;
 }
@@ -28,15 +35,24 @@ const NAMESPACE = QUIZ_NAMESPACE;
  * 管理端末からの quiz.* コマンドを受け付け、画面の状態を公開する。
  * 必ずコンポーネントの setup() の同期実行中に呼ぶ(破棄時の後片付けを登録するため)。
  */
-export function useQuizHost(handlers: QuizHostHandlers): QuizHost {
+export function useQuizHost<P extends object>(handlers: QuizHostHandlers<P>): QuizHost {
   if (!container.isRegistered(HostAgent)) return { publish: () => undefined, lobbyPath: () => null, returnPath: () => null };
   const agent = container.resolve(HostAgent);
   const gateway = container.resolve(QuizRoundGateway);
 
-  const off = agent.router.register(NAMESPACE, (command) => {
-    if (command.type === "advance") handlers.advance();
-    else if (command.type === "closeAnswers") handlers.closeAnswers?.();
-  }, null);
+  const screenInstanceId = crypto.randomUUID();
+  const { advance } = handlers;
+
+  const off = agent.router.register(
+    NAMESPACE,
+    (command) => {
+      if (command.type === "closeAnswers") handlers.closeAnswers?.();
+    },
+    {
+      nextStep: computed(() => ({ ...advance.position.value, screenInstanceId })),
+      advance: (step) => advance.run(step),
+    }
+  );
   onScopeDispose(() => {
     off();
     gateway.clear();

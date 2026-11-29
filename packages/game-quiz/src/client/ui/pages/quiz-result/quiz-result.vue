@@ -1,9 +1,9 @@
 <template>
-    <div>
+    <div :data-ranking-finished="rankingFinished">
         <ResultStage :loading="isLoadingResults" :celebrating="showFullScreenParticles" :winner-name="winnerName" :no-winner="noWinner">
             <RankingBoard :rows="displayedResults" :slots="RANK_LIMIT" />
         </ResultStage>
-        <PrizeDialog :visible="isPrizeDialogVisible" :prize-name="prizeName" :prize-image-url="prizeImageUrl"
+        <PrizeDialog :visible="prizeStep.kind === 'prizeOpen'" :prize-name="prizeName" :prize-image-url="prizeImageUrl"
             :winner-name="winnerName"
             @close="hidePrizeDialog" />
     </div>
@@ -17,7 +17,7 @@ import { StartQuizUseCase } from '../../../control/use-cases/start-quiz-use-case
 import { QuizRoundGateway } from '../../../model/quiz-round-gateway';
 import { useQuizHost } from '../../composables/use-quiz-host';
 import { buildQuizHostState } from '../../../model/quiz-host-state';
-import type { QuizRevealPhase } from '../../../model/quiz-host-state';
+import type { QuizRevealPhase, QuizResultStep } from '../../../model/quiz-host-state';
 import { runResultRevealSequence } from '../../../model/result-reveal-sequence';
 import { buildQuizRoundResult, computeRanking } from '../../../model/ranking';
 import type { RankedResult } from '../../../model/ranking';
@@ -33,8 +33,6 @@ import { useQuizSound } from '../../composables/use-quiz-sound';
 const router = useRouter();
 const route = useRoute();
 const session = useQuizSession();
-// セッションのホストなら、管理端末の「次へ」(順位発表→賞品→ホーム)でも進める。Enter キーと同じ進行。
-const host = useQuizHost({ advance: () => advance() });
 // ランキングの画面にいる間、ランキングBGMを1回だけ流す
 const quizSound = useQuizSound();
 
@@ -77,12 +75,20 @@ const noWinner = computed(
 
 // 終わったらホストは開始前の画面(無ければロビー)へ戻る。管理画面(/quiz-home)へ出してはいけない。
 // ホストでない場合(管理者のプレビュー)だけ、従来どおりクイズ管理へ戻る。
-const goHome = () => router.push({ path: host.returnPath() ?? '/quiz-home' });
+let leaving = false;
+const goHome = (): void => {
+    if (leaving) return;
+    leaving = true;
+    void router.push({ path: host.returnPath() ?? '/quiz-home' });
+};
 
-const { isPrizeDialogVisible, showPrizeDialog, hidePrizeDialog, confirm: confirmPrize } = usePrizeOrchestrator({
+const { step: prizeStep, showPrizeDialog, hidePrizeDialog, confirm: confirmPrize } = usePrizeOrchestrator({
     getSettings: () => currentQuiz.value?.settings,
     onNavigateHome: goHome,
 });
+
+// セッションのホストなら、管理端末の「次へ」(順位発表→賞品→ホーム)でも進める。Enter キーと同じ進行。
+const host = useQuizHost({ advance: { position: prizeStep, run: (step) => advance(step) } });
 
 const prizeName = computed(() => currentQuiz.value?.settings?.prizeName || null);
 const prizeImageUrl = ref<string | null>(null);
@@ -209,21 +215,30 @@ onUnmounted(() => {
  * 「次へ」の進行。賞品のダイアログが出ていれば閉じてホームへ、順位発表が終わっていれば、
  * 当選者がいる時だけ景品を出す(いなければ景品は出さずに戻る)。発表の途中は何もしない。
  */
-function advance(): void {
-    if (isPrizeDialogVisible.value) confirmPrize();
-    else if (rankingFinished.value) {
-        if (noWinner.value) goHome();
-        else {
-            // ランキングBGMは景品のダイアログに進む前に止める(景品BGMは景品側で流れる)
-            void quizSound.stop();
-            showPrizeDialog();
-        }
+function advance(step: QuizResultStep): void {
+    switch (step.kind) {
+        case 'ranking':
+            if (!rankingFinished.value) break;
+            if (noWinner.value) goHome();
+            else {
+                // ランキングBGMは景品のダイアログに進む前に止める(景品BGMは景品側で流れる)
+                void quizSound.stop();
+                void showPrizeDialog();
+            }
+            break;
+        case 'prizeOpening':
+            break;
+        case 'prizeOpen':
+            confirmPrize();
+            break;
+        default:
+            step satisfies never;
     }
 }
 
 function handleKeydown(event: KeyboardEvent) {
     // 賞品のダイアログが出ている間の Enter は、ダイアログ側(use-prize-orchestrator)が処理する
-    if (event.key === 'Enter' && !isPrizeDialogVisible.value) advance();
+    if (event.key === 'Enter' && prizeStep.value.kind !== 'prizeOpen') advance(prizeStep.value);
 }
 
 </script>

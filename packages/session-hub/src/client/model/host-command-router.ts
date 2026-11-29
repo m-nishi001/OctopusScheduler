@@ -63,10 +63,11 @@ export class HostCommandRouter {
     const registration = this.registrations.get(command.game);
     if (!registration) return;
     const { handler, stepped } = registration;
-    if (!stepped || command.type !== ADVANCE_COMMAND) {
+    if (command.type !== ADVANCE_COMMAND) {
       await handler(command);
       return;
     }
+    if (!stepped) return;
     const current = stepped.nextStep.value;
     if (isSameStep(readAdvanceStep(command.payload), current)) await stepped.advance(current);
   }

@@ -5,6 +5,7 @@ import { AUDIO_BASELINE, baselineRow } from "./helpers/audio-baseline";
 import { seedServerAsset, silentWav, uid } from "./helpers/media";
 import { activeSounds, allStarts, installSoundTrace, soundTrace, type SoundEvent } from "./helpers/sound-trace";
 import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, publishPortal, route, seedJackpot, test } from "./fixtures";
+import { expectQuizConsole, expectQuizStep } from "./helpers/quiz-console";
 
 /**
  * 音の再生を1つにまとめる(work/audio-unify)前の、main の「正解の動き」。
@@ -363,6 +364,7 @@ test(`${baselineRow("Q2").id} 出題中のBGMを1回だけ流し、回答画面�
   await expect.poll(async () => (await activeSounds(host.page)).some((s) => s.id === play.id), { message: "締め切ると出題中のBGMは止まる" }).toBe(false);
 
   // Q3: 正解 → 正解BGM が1回だけ(ループしない)流れ、離れると止まる
+  await expectQuizStep(admin.page, "closed");
   await next.click();
   await expect.poll(() => route(host.page), { timeout: 60_000 }).toBe(`/execute/quiz/${QUIZ_ID}/answer`);
   // 遅い環境(GAS)では、鳴っている間に確かめ損ねないよう、再生の履歴で確かめる
@@ -370,6 +372,7 @@ test(`${baselineRow("Q2").id} 出題中のBGMを1回だけ流し、回答画面�
     .poll(async () => allStarts(await soundTrace(host.page)).filter((x) => !x.loop && x.id !== play.id).map((x) => x.id).length, { message: "正解BGMが、ループなしで流れる", timeout: 60_000 })
     .toBe(1);
   const correct = allStarts(await soundTrace(host.page)).filter((x) => !x.loop && x.id !== play.id)[0];
+  await expectQuizConsole(admin.page, "answer");
   await next.click(); // → ランキング
   await expect.poll(() => route(host.page), { timeout: 60_000 }).toBe(`/execute/quiz/${QUIZ_ID}/result`);
   await expect.poll(async () => (await activeSounds(host.page)).some((s) => s.id === correct.id), { message: "正解を離れたら正解BGMは止まる" }).toBe(false);

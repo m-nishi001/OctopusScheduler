@@ -25,7 +25,7 @@ describe('useAnswerWindow', () => {
     vi.useFakeTimers();
     const deps = createDeps(3000);
     const onOpened = vi.fn();
-    const { timeLeft, showModal, start } = useAnswerWindow(deps);
+    const { timeLeft, phase, start } = useAnswerWindow(deps);
 
     await start({ quizId: 'q1', timeLimit: 10, options: OPTIONS, scope: 'live', onOpened });
 
@@ -36,7 +36,7 @@ describe('useAnswerWindow', () => {
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(timeLeft.value).toBe(2);
-    expect(showModal.value).toBe(false);
+    expect(phase.value).toBe('answering');
   });
 
   it('a host reload mid-question resumes with the remaining time, not the full time limit', async () => {
@@ -51,7 +51,7 @@ describe('useAnswerWindow', () => {
     vi.useFakeTimers();
     const deps = createDeps(1000);
     const onFinish = vi.fn();
-    const { timeLeft, showModal, canProceed, start } = useAnswerWindow(deps);
+    const { timeLeft, phase, start } = useAnswerWindow(deps);
 
     await start({ quizId: 'q1', timeLimit: 1, options: OPTIONS, scope: 'live', onFinish });
     await vi.advanceTimersByTimeAsync(1000);
@@ -60,8 +60,7 @@ describe('useAnswerWindow', () => {
     expect(timeLeft.value).toBe(0);
     expect(onFinish).toHaveBeenCalledTimes(1);
     expect(deps.gateway.close).toHaveBeenCalledWith('q1', 'live');
-    expect(showModal.value).toBe(true);
-    expect(canProceed.value).toBe(true);
+    expect(phase.value).toBe('closed');
   });
 
   it('opens and closes the round on the given session scope (demo runs the real flow)', async () => {
@@ -91,13 +90,13 @@ describe('useAnswerWindow', () => {
     vi.useFakeTimers();
     const deps = createDeps(10_000);
     const onFinish = vi.fn();
-    const { timeLeft, showModal, emergencyStop, start } = useAnswerWindow(deps);
+    const { timeLeft, phase, emergencyStop, start } = useAnswerWindow(deps);
 
     await start({ quizId: 'q1', timeLimit: 10, options: OPTIONS, scope: 'live', onFinish });
     emergencyStop();
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(showModal.value).toBe(true);
+    expect(phase.value).toBe('closed');
     expect(onFinish).toHaveBeenCalledTimes(1);
     expect(deps.gateway.close).toHaveBeenCalledTimes(1);
 
@@ -135,13 +134,29 @@ describe('useAnswerWindow', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const deps = createDeps(1000);
     deps.gateway.close.mockRejectedValue(new Error('network error'));
-    const { canProceed, errorMessage, isLoading, start } = useAnswerWindow(deps);
+    const { phase, errorMessage, start } = useAnswerWindow(deps);
     await start({ quizId: 'q1', timeLimit: 1, options: OPTIONS, scope: 'live' });
     await vi.advanceTimersByTimeAsync(1000);
     await vi.advanceTimersByTimeAsync(0);
-    expect(isLoading.value).toBe(false);
-    expect(canProceed.value).toBe(true);
+    expect(phase.value).toBe('closed');
     expect(errorMessage.value).toContain('自動で終了');
+  });
+
+  it('締切の通知を待つ間は closing で、onFinish が呼ばれる時点ですでに受付中ではない(同じ公開で段階が進む)', async () => {
+    vi.useFakeTimers();
+    let release!: () => void;
+    const deps = createDeps(10_000);
+    deps.gateway.close.mockImplementation(() => new Promise<void>((resolve) => (release = resolve)));
+    const { phase, emergencyStop, start } = useAnswerWindow(deps);
+    const atFinish: string[] = [];
+    await start({ quizId: 'q1', timeLimit: 10, options: OPTIONS, scope: 'live', onFinish: () => atFinish.push(phase.value) });
+
+    emergencyStop();
+    expect(atFinish).toEqual(['closing']);
+    expect(phase.value).toBe('closing');
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(phase.value).toBe('closed');
   });
 
   describe('画面を離れたとき', () => {

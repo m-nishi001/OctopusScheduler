@@ -19,7 +19,7 @@ import { StartQuizUseCase } from '../../../control/use-cases/start-quiz-use-case
 import { useQuizSound } from '../../composables/use-quiz-sound';
 import { dataUrlToBlob } from '../../../model/blob-utils';
 import { useQuizSession } from '../../composables/use-quiz-session';
-import { useQuizHost } from '../../composables/use-quiz-host';
+import { WHOLE_SCREEN, useQuizHost } from '../../composables/use-quiz-host';
 import { QuizRoundGateway } from '../../../model/quiz-round-gateway';
 import { buildQuizHostState } from '../../../model/quiz-host-state';
 
@@ -31,7 +31,7 @@ const quiz = ref<QuizDto | null>(null);
 const quizSound = useQuizSound();
 // セッションのホストなら、管理端末の「次へ」でも進める。正解はこの画面になって初めて参加者へ公開する。
 const goResult = () => void router.push({ name: session.routeName('quiz-result'), params: { id: quizId } });
-const host = useQuizHost({ advance: goResult });
+const host = useQuizHost({ advance: { position: WHOLE_SCREEN, run: goResult } });
 
 const correctNo = computed(() => {
   if (!quiz.value) return 1;
