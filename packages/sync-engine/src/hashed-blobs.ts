@@ -12,27 +12,13 @@ import { LocalStorageService } from "@octopus/client-common/storage/local-storag
 import { isPermanentBlobError } from "@octopus/infrastructures/interfaces";
 import type { SyncSnapshot, SyncTarget } from "./sync-target";
 import { mapPool } from "./pool/promise-pool";
+import { hashBlob } from "./hash-blob";
 import type { PoolOptions } from "./pool/promise-pool";
 
 /** ハッシュの形(SHA-256 の先頭32桁・16進の小文字)。サーバーも同じ形だけを受け付ける。 */
 export const BLOB_HASH_PATTERN = /^[0-9a-f]{32}$/;
 
-/** Blob の中身(`arrayBuffer` が無い環境では FileReader で読む)。 */
-function readBytes(blob: Blob): Promise<ArrayBuffer> {
-  if (typeof blob.arrayBuffer === "function") return blob.arrayBuffer();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error ?? new Error("failed to read blob"));
-    reader.readAsArrayBuffer(blob);
-  });
-}
-
-/** Blob の内容のハッシュ(SHA-256 の先頭32桁)。同じ内容なら、いつでも同じ値。 */
-export async function hashBlob(blob: Blob): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", await readBytes(blob));
-  return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
-}
+export { hashBlob };
 
 /** サーバー側のファイル置き場。 */
 export interface HashedBlobRemote {

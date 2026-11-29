@@ -1,4 +1,4 @@
-import { MAX_COMMAND_PAYLOAD_BYTES } from "@octopus/session-hub";
+import { MAX_COMMAND_PAYLOAD_BYTES } from "@octopus/session-hub/shared";
 import { parseScreenSpec, type ScreenSpec } from "./screen-spec";
 
 /** 管理端末がホストに送る、音楽とスクリーンの指示の名前空間。 */

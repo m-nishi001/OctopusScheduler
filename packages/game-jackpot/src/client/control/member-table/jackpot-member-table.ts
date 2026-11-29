@@ -9,11 +9,11 @@
  * - 名簿にいない ID: 名前があれば名簿に追加する(当選しやすさもそのとき設定する)。名前が無ければエラー(行を直すまで取り込めない)。
  *   名簿にいる人は、名前を空にしておけば名前を変えず、当選しやすさだけを変えられる。
  */
-import { rosterAdapter } from "@octopus/accounts";
-import type { RosterAdapterOptions, RosterMember, RosterTable } from "@octopus/accounts";
+import { rosterAdapter } from "@octopus/accounts/roster-table";
+import type { RosterAdapterOptions, RosterMember, RosterTable } from "@octopus/accounts/roster-table";
 import type { Header, Row, TableAdapter } from "@octopus/table-io";
 import { DEFAULT_ELIGIBLE } from "../../model/member/eligibility";
-import { MAX_WEIGHT, MIN_WEIGHT } from "../../model/draw/weighted-selector";
+import { MAX_WEIGHT, MIN_WEIGHT } from "../../model/draw/weight-range";
 
 export const JACKPOT_MEMBER_CSV_NAME = "jackpot-members.csv";
 

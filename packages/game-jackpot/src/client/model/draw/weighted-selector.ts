@@ -1,10 +1,8 @@
 import { injectable, inject } from "tsyringe";
 import { MathRandomProvider } from "../common/math-random-provider";
+import { DEFAULT_WEIGHT, MAX_WEIGHT, MIN_WEIGHT } from "./weight-range";
 
-/** メンバー抽選の当選しやすさ（重み）が未設定のときの既定値と範囲（1〜10、標準5）。 */
-export const DEFAULT_WEIGHT = 5;
-export const MIN_WEIGHT = 1;
-export const MAX_WEIGHT = 10;
+export { DEFAULT_WEIGHT, MIN_WEIGHT, MAX_WEIGHT };
 
 /**
  * 重み（メンバーの当選しやすさ。景品はランクから求めた重み）を 1〜10 の整数に正規化する。範囲外・不正値はクランプ/既定値で補う。

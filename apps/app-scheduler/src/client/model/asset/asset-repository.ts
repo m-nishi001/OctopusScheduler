@@ -18,14 +18,10 @@ import { ASSET_BLOB_ROUTE, IOctopusSchedulerApiToken, assetRecordHashes } from "
 import type { AssetRecordEntry, OctopusSchedulerApi } from "../../../server/scheduler-api-contract";
 import type { DriveMetadata } from "@octopus/infrastructures/compositions";
 import type { Asset } from "./asset";
+import { applyAssetImport } from "./asset-list";
+import type { ImportedAsset } from "./asset-list";
 
-/** 取込で入れる素材。`id` が一覧にあれば中身の差し替え、無ければ `name` の新しい素材。`hash` は中身のハッシュ。 */
-export interface ImportedAsset {
-  id: string;
-  name: string;
-  blob: Blob;
-  hash: string;
-}
+export type { ImportedAsset };
 
 const RECORD_SYNC_KIND = "asset";
 
@@ -130,28 +126,7 @@ export class AssetRepository {
     await this.clearLegacy();
     await mapPool(files, (f) => this.blobs.put(f.hash, f.blob), pool);
     const now = new Date().toISOString();
-    const incoming = new Map(files.map((f) => [f.id, f] as const));
-    await this.list.update((current) => {
-      const known = new Set((current ?? []).map((e) => e.id));
-      const place = (e: AssetRecordEntry): AssetRecordEntry => {
-        if (!directories.has(e.id)) return e;
-        const directoryId = directories.get(e.id);
-        if (directoryId === (e.directoryId || undefined)) return e;
-        const moved: AssetRecordEntry = { ...e, directoryId, lastUpdated: now };
-        if (!directoryId) delete moved.directoryId;
-        return moved;
-      };
-      const replaced = (current ?? []).map((e): AssetRecordEntry => {
-        const f = incoming.get(e.id);
-        return place(f ? { ...e, mime: f.blob.type || "application/octet-stream", hash: f.hash, size: f.blob.size, lastUpdated: now } : e);
-      });
-      const added = files
-        .filter((f) => !known.has(f.id))
-        .map((f): AssetRecordEntry =>
-          place({ id: f.id, name: f.name, mime: f.blob.type || "application/octet-stream", hash: f.hash, size: f.blob.size, uploadedAt: now, lastUpdated: now })
-        );
-      return [...replaced, ...added];
-    });
+    await this.list.update((current) => applyAssetImport(current ?? [], files, directories, now));
   }
 
   async getAssets(): Promise<Asset[]> {
