@@ -1,11 +1,10 @@
 import type { PrizeDto } from "@control/prize/dto/prize-dto";
-import { delay, pause, step, type Step } from "./action-queue";
-import { playWinningBgm, preloadBgm } from "./bgm";
+import { delay, step, type Step } from "./action-queue";
 import { DrawStateError, type DrawContext } from "./draw-context";
 import { KAKUHEN_TIMINGS } from "./kakuhen-timings";
+import { autoStoppedSpinSteps, operatorStoppedSpinSteps, type PrizeSpin } from "./prize-spin";
 import type { RouletteItem } from "./roulette/roulette-image-loader";
 import type { RoulettePrizeDto } from "./roulette/roulette-prize-preparer";
-import { shouldHoldLotteryBgm } from "./use-lottery-bgm";
 import { waitForWindowEvent } from "./wait-for-window-event";
 
 const sleep = (ms: number) => delay(ms / 1000);
@@ -18,8 +17,8 @@ export function kakuhenFinalPrize(winner: PrizeDto): PrizeDto {
 /**
  * 確変(kakuhen)の景品抽選の2段階演出(1サイクルにつき1つ作る)。
  *
- * 通常の抽選が2回。1回目はダミー当選景品(dummyWinnerPrizeId。無ければ本物の景品の画像1の複製)で止まり、
- * メッセージを挟んで、2回目は本物の景品(画像2の複製)のセクターに止まる。
+ * 回転が2回。1回目は利用者が止め、ダミー当選景品(dummyWinnerPrizeId。無ければ本物の景品の画像1の複製)で止まる。
+ * メッセージを挟んで、2回目は操作なしで本物の景品(画像2の複製)のセクターに止まる。
  * 段階をまたいで持つ状態はこのインスタンスだけが持つ(サイクルが途中で中断しても次に残らない)。
  */
 export class KakuhenSession {
@@ -34,7 +33,25 @@ export class KakuhenSession {
 
   constructor(private readonly ctx: DrawContext) {}
 
-  async startDummyDraw(): Promise<void> {
+  /** 1回目(ダミー)の回転。ダミー当選景品のセクターに止める。 */
+  readonly dummySpin: PrizeSpin = {
+    prepare: () => this.prepareDummyRoulette(),
+    winningBgm: () => this.dummy?.bgm1,
+    stopSec: () => KAKUHEN_TIMINGS.DUMMY_SPIN_DOWN_DURATION_MS / 1000,
+    target: () => this.dummy?.id || null,
+  };
+
+  /** 2回目(本抽選)の回転。本物の景品の複製のセクターに止め、止まったら元の景品一覧へ戻す。 */
+  readonly finalSpin: PrizeSpin = {
+    prepare: () => sleep(KAKUHEN_TIMINGS.FINAL_DRAW_PRE_SPIN_BUFFER_MS),
+    winningBgm: () => this.requireFinal().bgm2,
+    stopSec: () => KAKUHEN_TIMINGS.FINAL_SPIN_DOWN_DURATION_MS / 1000,
+    target: () => this.finalTarget(),
+    settled: () => this.restoreOriginalPrizes(this.requireFinal()),
+  };
+
+  /** 当選景品(本物)の複製と、ダミー用の景品だけをルーレットに流す。 */
+  private async prepareDummyRoulette(): Promise<void> {
     const { ctx } = this;
     const prizes = ctx.prizes.value;
     const prizeRes = ctx.prizeRes.value;
@@ -82,24 +99,22 @@ export class KakuhenSession {
     }
     // アニメーション側が内部アイテムを作り終えるのを待つ(止めるときに複製セクターを見つけられるように)
     await sleep(KAKUHEN_TIMINGS.ANIMATION_ITEM_SYNC_WAIT_MS);
-    try {
-      anim?.startSpin?.();
-    } catch (e) {
-      console.warn("[Kakuhen] failed to start the dummy spin", e);
-    }
-    await preloadBgm(this.dummy?.bgm1, ctx);
-    ctx.prizeLotteryBgm.playRandom(); // 待たない(音の都合で進行を止めない)
   }
 
-  async stopDummyDraw(): Promise<void> {
-    const anim = this.ctx.prizeAnim.value;
-    if (!anim?.stopSpin) return;
-    const sec = KAKUHEN_TIMINGS.DUMMY_SPIN_DOWN_DURATION_MS / 1000;
-    const hold = shouldHoldLotteryBgm(this.dummy?.bgm1);
-    if (!hold) void this.ctx.prizeLotteryBgm.stop();
-    await playWinningBgm(this.dummy?.bgm1, sec, this.ctx);
-    await anim.stopSpin(sec, this.dummy?.id || null, 1);
-    if (hold) void this.ctx.prizeLotteryBgm.fadeOut();
+  private requireFinal(): RoulettePrizeDto {
+    if (!this.final) throw new DrawStateError("確変の本抽選の景品がありません(ダミー抽選が完了していません)");
+    return this.final;
+  }
+
+  /** 本物の複製のセクター。見つからないときは、最後のセクター。 */
+  private async finalTarget(): Promise<string | null> {
+    const final = this.requireFinal();
+    const items = this.ctx.prizeAnim.value?.stopSpin ? await this.syncAnimationItems() : [];
+    if (items.length > 0 && !items.some((it) => it.id === final.id)) {
+      console.warn("[Kakuhen] final prize not found in animation items; stopping on the last item");
+      return items[items.length - 1].id;
+    }
+    return final.id ?? null;
   }
 
   async showMessage(): Promise<void> {
@@ -136,47 +151,6 @@ export class KakuhenSession {
     this.shelvedPrize = null;
     if (ctx.result.value) ctx.result.value.wonPrize = shelved;
     if (shelved) ctx.setSelectedPrize(shelved);
-  }
-
-  async startFinalDraw(): Promise<void> {
-    const { ctx } = this;
-    await preloadBgm(this.final?.bgm2, ctx);
-    await sleep(KAKUHEN_TIMINGS.FINAL_DRAW_PRE_SPIN_BUFFER_MS);
-    try {
-      const anim = ctx.prizeAnim.value;
-      if (anim?.startSpin) {
-        await anim.startSpin();
-        await sleep(KAKUHEN_TIMINGS.FINAL_DRAW_POST_SPIN_START_BUFFER_MS);
-      }
-    } catch (e) {
-      console.warn("[Kakuhen] failed to start the final spin", e);
-    }
-    ctx.prizeLotteryBgm.playRandom(); // 待たない(音の都合で進行を止めない)
-  }
-
-  async stopFinalDraw(): Promise<void> {
-    const { ctx } = this;
-    const final = this.final;
-    if (!final) throw new DrawStateError("確変の本抽選の景品がありません(ダミー抽選が完了していません)");
-    const anim = ctx.prizeAnim.value;
-
-    const durationSec = KAKUHEN_TIMINGS.FINAL_SPIN_DOWN_DURATION_MS / 1000;
-    const items = anim?.stopSpin ? await this.syncAnimationItems() : [];
-    const hold = shouldHoldLotteryBgm(final.bgm2);
-    if (!hold) void ctx.prizeLotteryBgm.stop();
-    await playWinningBgm(final.bgm2, durationSec, ctx);
-    if (anim?.stopSpin) {
-      if (items.length > 0 && !items.some((it) => it.id === final.id)) {
-        // 本物のセクターが見つからないときは、最後のセクターに止める
-        console.warn("[Kakuhen] final prize not found in animation items; stopping on the last item");
-        await anim.stopSpin(durationSec, items[items.length - 1].id, 1);
-      } else {
-        await anim.stopSpin(durationSec, final.id, 1);
-      }
-    }
-    if (hold) void ctx.prizeLotteryBgm.fadeOut();
-
-    await this.restoreOriginalPrizes(final);
   }
 
   /** アニメーションの内部アイテムを確変用に合わせ、現在のアイテムを返す(失敗しても進行は止めない)。 */
@@ -220,18 +194,15 @@ export class KakuhenSession {
   }
 }
 
-/** 確変の景品抽選のステップ(ダミー抽選 → メッセージ → 本抽選)。 */
+/** 確変の景品抽選のステップ(利用者が止めるダミー抽選 → メッセージ → 操作なしで止まる本抽選)。 */
 export function kakuhenPrizeSteps(ctx: DrawContext): Step[] {
   const k = new KakuhenSession(ctx);
   return [
-    step(() => k.startDummyDraw()),
-    pause(),
-    step(() => k.stopDummyDraw(), "stopKakuhenDummyDraw"),
+    ...operatorStoppedSpinSteps(ctx, "stopKakuhenDummyDraw", k.dummySpin),
     step(() => k.showDummyPrizeDialog()),
     step(() => k.showMessage()),
     step(() => k.hideMessage()),
     step(() => k.closeDummyPrizeDialog()),
-    step(() => k.startFinalDraw()),
-    step(() => k.stopFinalDraw(), "stopKakuhenFinalDraw"),
+    ...autoStoppedSpinSteps(ctx, KAKUHEN_TIMINGS.FINAL_SPIN_FULL_SPEED_MS, k.finalSpin),
   ];
 }

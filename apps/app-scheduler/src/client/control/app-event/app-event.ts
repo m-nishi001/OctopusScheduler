@@ -1,11 +1,10 @@
 import { container } from "tsyringe";
 import { eventBus } from "@octopus/client-common/events/event-bus";
-import { toDateOrNow, toDateOrNull } from "@octopus/client-common/date-utils/date-utils";
 import type { AppEventData } from "@model/app-event/app-event-data";
 import type { AppEventDto } from "./dto/app-event-dto";
 import { AudioControl } from "../media/audio";
 import { ScreenControl } from "../media/screen";
-import { parseScreenSpec } from "@model/media/screen-spec";
+import { reviveAppEvent } from "@model/app-event/app-event-json";
 
 /**
  * 予定イベント。保存形(`AppEventData`)がそのまま実行時の型でもある。
@@ -63,27 +62,7 @@ export function createEmptyAppEvent<T extends AppEventType>(type: T): EventOf<T>
   } as unknown as EventOf<T>;
 }
 
-/**
- * 保存先から読んだデータの日時を `Date` にそろえる。
- * 今の種類でないもの(以前の版の種類)や、中身が正しくないスクリーンの指定は、例外にする(読み込み側が捨てる)。
- */
-export function reviveAppEvent(raw: AppEventData): AppEvent {
-  if (!(raw.type in EMPTY_FIELDS)) throw new Error(`未知の予定イベントの種類です: ${String((raw as { type?: unknown }).type)}`);
-  const ev: AppEvent = {
-    ...raw,
-    startTime: toDateOrNow(raw.startTime),
-    endTime: toDateOrNow(raw.endTime),
-    processedAt: toDateOrNull(raw.processedAt),
-    registeredAt: toDateOrNow(raw.registeredAt),
-    updatedAt: toDateOrNow(raw.updatedAt),
-  };
-  if (ev.type === "ScreenEvent") {
-    const spec = parseScreenSpec(ev.spec);
-    if (!spec) throw new Error("スクリーンの指定が正しくありません");
-    ev.spec = spec;
-  }
-  return ev;
-}
+export { reviveAppEvent };
 
 /**
  * フォームの DTO から、保存・実行できるイベントを作る。

@@ -18,8 +18,8 @@ export const KAKUHEN_TIMINGS = {
   DUMMY_PRIZE_DIALOG_DISPLAY_MS: 3000,
   /** 本抽選スピン開始前のバッファ。 */
   FINAL_DRAW_PRE_SPIN_BUFFER_MS: 1500,
-  /** 本抽選スピン開始直後のバッファ。 */
-  FINAL_DRAW_POST_SPIN_START_BUFFER_MS: 1000,
+  /** 本抽選(2回目)を全速で回す時間。止める操作は待たず、過ぎたら自動で減速を始める。 */
+  FINAL_SPIN_FULL_SPEED_MS: 1000,
   /** 本抽選のスピンダウン所要時間。 */
   FINAL_SPIN_DOWN_DURATION_MS: 5000,
 } as const;

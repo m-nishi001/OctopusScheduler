@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyLifecyclePolicy, ensureLifecycle, ensureLifecycleAsync, isTransientAuthError, lifecycleArgs, lifecycleRemoveArgs, parseDeployUrl, parseSeedArgs, removeLegacyLifecycleAsync, renderTimings, renderUpSummary, resolveBootstrapPassword, runWithRetry, runWithRetryAsync } from "./cf-env.js";
+import { applyLifecyclePolicy, ensureLifecycle, ensureLifecycleAsync, isTransientAuthError, lifecycleArgs, lifecycleRemoveArgs, parseDeployUrl, parseSeedArgs, removeLegacyLifecycleAsync, renderBucketNotEmptyHelp, renderTimings, renderUpSummary, resolveBootstrapPassword, runWithRetry, runWithRetryAsync } from "./cf-env.js";
 import { ENVIRONMENTS } from "./lib/environments.js";
 
 const { dev, staging, prod } = ENVIRONMENTS;
@@ -204,4 +204,16 @@ test("applyLifecyclePolicy: dev は追加、staging は旧ルール削除、prod
   assert.deepEqual(await run(dev), { policy: "add", calls: [lifecycleArgs(dev.bucket)] });
   assert.deepEqual(await run(staging), { policy: "remove", calls: [lifecycleRemoveArgs(staging.bucket)] });
   assert.deepEqual(await run(prod), { policy: "none", calls: [] });
+});
+
+test("renderBucketNotEmptyHelp: バケット名と3つの手順を示し、自動削除の案内は対象の環境だけに出す", () => {
+  for (const env of Object.values(ENVIRONMENTS)) {
+    const out = renderBucketNotEmptyHelp(env);
+    assert.ok(out.includes(env.bucket));
+    for (const step of ["1. ", "2. ", "3. "]) assert.ok(out.includes(step));
+    assert.ok(out.includes(`npm run ${env.name}:down`));
+    // npm を使わない人向けに、セットアップの削除メニューも案内する(dev はメニューに無い)
+    assert.equal(out.includes("メニュー「3. 環境を削除する」"), env.name !== "dev");
+    assert.equal(out.includes("1日で自動削除"), Boolean(env.autoclean));
+  }
 });

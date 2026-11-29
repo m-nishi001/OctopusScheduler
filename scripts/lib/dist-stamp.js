@@ -6,6 +6,7 @@
 //
 // 指紋 = HEAD の sha + `git diff HEAD`(追跡ファイルの未コミット変更)の sha256。
 // 注意: 未追跡ファイルは指紋に含めない(新規ファイルだけの追加は検知できない。git add すれば検知される)。
+// git が使えない場所(ZIP を展開したフォルダなど)では指紋を取れないので、鮮度は確かめず、ビルド成果物の有無だけを確かめる。
 // git・fs は引数で注入できるので、実リポジトリなしでテストできる。
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -15,9 +16,16 @@ import { join } from "node:path";
 /** 刻印の置き場所。Worker の公開アセット(assets/)に混ざらないよう worker.js の隣に置く。 */
 export const STAMP_RELATIVE_PATH = "cloudflare/build-info.json";
 
+/** git 情報なしでビルドしたときに刻む指紋。 */
+export const NO_GIT_FINGERPRINT = Object.freeze({ sha: "no-git", diffHash: "no-git" });
+
+/** デプロイ/起動に欠かせないビルド成果物(dist からの相対パス)。 */
+const REQUIRED_ARTIFACTS = ["cloudflare/worker.js", "cloudflare/assets/index.html"];
+
 /** 実際の git を呼ぶ既定の run。 */
 export function gitRun(args, cwd) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  // 標準エラーは例外に含まれるので画面には流さない(.git が無いフォルダで "fatal: ..." を見せないため)
+  return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** @param {{ run: (args: string[]) => string }} deps */
@@ -75,4 +83,27 @@ export function assertDistFresh({ distDir, fingerprint, readStamp = readDistStam
 /** 実 git で現在のソースの指紋を取る。 */
 export function currentFingerprint(root) {
   return computeSourceFingerprint({ run: (args) => gitRun(args, root) });
+}
+
+/** git コマンドと .git が使えるときだけ指紋を返す。使えない(ZIP を展開したフォルダなど)ときは null。 */
+export function tryCurrentFingerprint(root) {
+  try {
+    return currentFingerprint(root);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * デプロイ/起動の前に dist が使えることを確かめ、使えなければ throw する。
+ * 鮮度は、現在の指紋が取れて、かつ dist が git ありでビルドされたときだけ照合する。成果物の有無は常に確かめる。
+ */
+export function assertDistReady({ distDir, fingerprint, readStamp = readDistStamp, exists = existsSync }) {
+  if (fingerprint !== null && readStamp(distDir)?.sha !== NO_GIT_FINGERPRINT.sha) {
+    assertDistFresh({ distDir, fingerprint, readStamp });
+  }
+  const missing = REQUIRED_ARTIFACTS.filter((path) => !exists(join(distDir, path)));
+  if (missing.length > 0) {
+    throw new Error(`ビルド成果物がありません(${missing.map((path) => `dist/${path}`).join(", ")})。${HOW_TO_FIX}`);
+  }
 }

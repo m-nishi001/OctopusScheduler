@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { freePort, renderLocalToml, waitForReady } from "./e2e-local.js";
 import { runWrangler, wranglerCommand } from "./lib/wrangler.js";
-import { assertDistFresh, currentFingerprint } from "./lib/dist-stamp.js";
+import { assertDistReady, tryCurrentFingerprint } from "./lib/dist-stamp.js";
 import { qrLoginUrl } from "./lib/qr-login-url.js";
 import { stackPaths } from "./lib/stack-paths.js";
 import { ensurePortalSession, seedDemoResults } from "./seed-session.js";
@@ -69,7 +69,7 @@ export function renderBanner({ base, seed, urlsFile, session, withResults = fals
 
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
-  assertDistFresh({ distDir: join(ROOT, "dist"), fingerprint: currentFingerprint(ROOT) });
+  assertDistReady({ distDir: join(ROOT, "dist"), fingerprint: tryCurrentFingerprint(ROOT) });
   const paths = stackPaths(ROOT);
   if (args.reset) rmSync(paths.dir, { recursive: true, force: true });
   mkdirSync(paths.dir, { recursive: true });

@@ -3,7 +3,7 @@ import { RevealTracker, buildJackpotDemoDrawState, buildJackpotDescriptionState,
 import { JACKPOT_STAGES, readJackpotState } from "@octopus/session-hub";
 
 describe("canStopAt", () => {
-  it.each(["stopMemberDraw", "stopPrizeDraw", "stopKakuhenDummyDraw", "stopKakuhenFinalDraw"])("%s は止められる", (l) => {
+  it.each(["stopMemberDraw", "stopPrizeDraw", "stopKakuhenDummyDraw"])("%s は止められる", (l) => {
     expect(canStopAt(l)).toBe(true);
   });
   it.each([undefined, "", "startMemberDraw", "showMemberWinnerDialog", "stop"])("%j は止められない", (l) => {
@@ -19,7 +19,7 @@ describe("RevealTracker", () => {
     expect([t.memberRevealed, t.prizeRevealed]).toEqual([true, false]);
     t.onAction("stopKakuhenDummyDraw");
     expect(t.prizeRevealed).toBe(false);
-    t.onAction("stopKakuhenFinalDraw");
+    t.onAction(SHOW_PRIZE_RESULT);
     expect(t.prizeRevealed).toBe(true);
   });
 
@@ -157,7 +157,7 @@ describe("revealableDrawId", () => {
     t.onAction("stopMemberDraw");
     t.onAction("stopKakuhenDummyDraw");
     expect(revealableDrawId(result, t)).toBeNull();
-    t.onAction("stopKakuhenFinalDraw");
+    t.onAction(SHOW_PRIZE_RESULT);
     expect(revealableDrawId(result, t)).not.toBeNull();
     t.reset();
     expect(revealableDrawId(result, t)).toBeNull();
@@ -189,7 +189,7 @@ describe("buildJackpotDemoDrawState", () => {
   });
 });
 
-describe("当選者を飛ばしたあとの、景品の結果の印(SHOW_PRIZE_RESULT)", () => {
+describe("操作なしで景品の結果が見える印(SHOW_PRIZE_RESULT: 確変の本抽選の自動の停止・当選者を飛ばしたあと)", () => {
   it("景品が画面に見えた印にはなるが、止める操作ではない(参加者のスマホに停止ボタンを出さない)", () => {
     const tracker = new RevealTracker();
     tracker.onAction("stopMemberDraw");

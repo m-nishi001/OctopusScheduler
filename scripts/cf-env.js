@@ -9,12 +9,14 @@
  *   npm run dev:down | staging:down           Worker / D1 / R2 を削除し、wrangler.<env>.toml も消す
  *   npm run prod:up                本番の作成と更新を兼ねる。常に空の状態(管理者だけ)。初期管理者のパスワードは
  *                                  環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD で必ず渡す。リソースがあれば作り直さずマイグレーションとデプロイだけ
+ *                                  (空の状態の up は、パスワードの Worker Secret が未登録のときだけ登録する。登録済みの値は上書きしない)
  *   npm run prod:down              標準入力で Worker 名を入力しないと止まる
  *
  * 認証は wrangler の通常の方法(`wrangler login` または CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID)。
  * 生成する wrangler.<env>.toml(リソースIDを含む)と投入したパスワードはコミットしない(gitignore 済み)。
  * 事前に `npm run build` が必要。dist が現在のソース(HEAD と未コミット差分)のビルドでなければ up は拒否する
  * (git pull では gitignore 済みの dist は作り直されないため。刻印は dist/cloudflare/build-info.json、scripts/lib/dist-stamp.js)。
+ * git が使えないフォルダ(ZIP 展開)では鮮度は確かめず、ビルド成果物の有無だけを確かめる。
  *
  * 注意: R2 バケットが空でないと削除できない(wrangler に一覧・一括削除が無い)。そのため撤去時は、AWS CLI の
  * profile r2(S3 互換 API。docs/markdown/dev/dev-environment.md)でバケットを空にしてから削除する。profile が無いときの保険として、
@@ -30,7 +32,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { setup } from "./setup-cloudflare.js";
 import { planTargets, teardown } from "./teardown-cloudflare.js";
-import { assertDistFresh, currentFingerprint } from "./lib/dist-stamp.js";
+import { assertDistReady, tryCurrentFingerprint } from "./lib/dist-stamp.js";
 import { assertCommandAllowed, AUTOCLEAN_RULE, getEnvironment, isDownConfirmed, LEGACY_STAGING_RULE, lifecyclePolicy, requiresTypedConfirmation, resolveCustomDomain, toEnvTemplate } from "./lib/environments.js";
 import { qrLoginUrl } from "./lib/qr-login-url.js";
 import { emptyBucket } from "./lib/r2-s3.js";
@@ -114,10 +116,14 @@ export function renderUpSummary({ env, url, seed, session, withResults = false, 
       "",
       `=== ${env.name} 起動完了(テストデータなし) ===`,
       `  URL        : ${urlText}`,
-      `  管理者     : ID ${blank.adminId}(初回ログイン時にブートストラップ用 Secret から作られます)`,
-      blank.generatedPassword
-        ? `  パスワード : ${blank.generatedPassword}(今回ランダムに生成。再表示されないので控えてください)`
-        : "  パスワード : 環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD に指定した値",
+      ...(blank.unchanged
+        ? ["  管理者     : Secret が登録済みのため、ID もパスワードも変更していません(これまでのものを使ってください)"]
+        : [
+            `  管理者     : ID ${blank.adminId}(初回ログイン時にブートストラップ用 Secret から作られます)`,
+            blank.generatedPassword
+              ? `  パスワード : ${blank.generatedPassword}(今回ランダムに生成。再表示されないので控えてください)`
+              : "  パスワード : 環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD に指定した値",
+          ]),
       ...(down ? ["", `  ${down}`] : []),
       "",
     ].join("\n");
@@ -222,6 +228,23 @@ function urlFile(env) {
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Promise.all と違い、失敗があっても全部が終わるまで待ってから、最初に起きた失敗を投げる。
+ * 途中で投げると、呼び出し側が終了したあとも wrangler が動き続け、利用者の再実行と重なる。
+ */
+export async function allSettledOrThrow(promises) {
+  let failure = null;
+  const values = await Promise.all(
+    promises.map((promise) =>
+      Promise.resolve(promise).catch((error) => {
+        failure ??= { error };
+      })
+    )
+  );
+  if (failure) throw failure.error;
+  return values;
+}
+
 /** 各ステップの所要時間を測って表示する(`label` の処理を実行して結果を返す)。 */
 async function timed(label, timings, fn) {
   const start = Date.now();
@@ -235,6 +258,37 @@ async function timed(label, timings, fn) {
 export function renderTimings(timings, totalMs) {
   const lines = timings.map(([label, ms]) => `  ${label.padEnd(12)}: ${(ms / 1000).toFixed(1)}s`);
   return ["", "所要時間(並列実行のため合計は一致しません):", ...lines, `  ${"全体".padEnd(10)}: ${(totalMs / 1000).toFixed(1)}s`].join("\n");
+}
+
+/** `wrangler secret list --format json` の出力([{ name, type }])から名前を取り出す。形が違えば例外。 */
+export function parseSecretNames(output) {
+  const list = JSON.parse(output);
+  if (!Array.isArray(list) || !list.every((secret) => typeof secret?.name === "string")) throw new Error(`secret list の出力の形式が想定と違います: ${output.trim()}`);
+  return list.map((secret) => secret.name);
+}
+
+/**
+ * ブートストラップ管理者の Secret が未登録なら登録し、登録したかを返す。登録済みなら何も変えない。
+ * D1/R2 の有無からは推測しない(作成のあと、登録の前に失敗した環境があり得る)。
+ * 有無を確認できないときは、上書きしないように例外で止める。
+ * パスワードの登録を「完了」の印にするので、ID を先に登録する。
+ */
+export function ensureBootstrapSecrets({ list, put }, { adminId, password }) {
+  let names;
+  try {
+    names = parseSecretNames(list());
+  } catch (error) {
+    const message = [
+      "管理者パスワードの Worker Secret が登録済みか確認できなかったため、登録していません(登録済みの値は変えていません)。",
+      "デプロイは終わっています。インターネット接続と Cloudflare のログインを確認して、もう一度実行してください。",
+      errorText(error).trim(),
+    ].join("\n");
+    throw new Error(message, { cause: error });
+  }
+  if (names.includes("OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD")) return false;
+  if (adminId !== "admin") put("OCTOPUS_BOOTSTRAP_ADMIN_ID", adminId);
+  put("OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD", password);
+  return true;
 }
 
 /** Worker Secret を登録する(値は標準入力で渡すので履歴・ファイルに残らない)。 */
@@ -253,7 +307,7 @@ async function up(env, { withResults, noSeed }) {
   const bootstrap = blankMode ? resolveBootstrapPassword(process.env, undefined, { required: !env.seed }) : null;
   const startedAt = Date.now();
   const timings = [];
-  assertDistFresh({ distDir: join(ROOT, "dist"), fingerprint: currentFingerprint(ROOT) });
+  assertDistReady({ distDir: join(ROOT, "dist"), fingerprint: tryCurrentFingerprint(ROOT) });
   const ctx = contextOf(env);
   const result = setup({
     run: ctx.run,
@@ -268,7 +322,7 @@ async function up(env, { withResults, noSeed }) {
   }
 
   // この4つは互いに依存しない(デプロイはマイグレーション済みでなくても行える、シードは R2 バケットだけあればよい)ので並列に流す
-  const [, , deployOut, seedOut] = await Promise.all([
+  const [, , deployOut, seedOut] = await allSettledOrThrow([
     timed("lifecycle", timings, () => applyLifecyclePolicy(ctx.runAsync, env)),
     timed("migrations", timings, () => ctx.runAsync(["d1", "migrations", "apply", "DB", "--remote", "--config", env.tomlName])),
     timed("deploy", timings, () => ctx.runAsync(["deploy", "--config", env.tomlName])),
@@ -277,17 +331,16 @@ async function up(env, { withResults, noSeed }) {
   const url = parseDeployUrl(deployOut);
   if (url) writeFileSync(urlFile(env), url);
   if (blankMode) {
-    // 最初のログインより前に管理者のパスワードを反映しておく。prod は既存の環境(管理者作成済み)を上書きしない。
+    // 最初のログインより前に管理者のパスワードを反映しておく。Secret が登録済みなら上書きしない。
     const adminId = process.env.OCTOPUS_BOOTSTRAP_ADMIN_ID?.trim() || "admin";
-    if (env.seed || result.created.length > 0) {
-      await timed("secret", timings, async () => {
-        putSecret(env, "OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD", bootstrap.password);
-        if (adminId !== "admin") putSecret(env, "OCTOPUS_BOOTSTRAP_ADMIN_ID", adminId);
-      });
-    } else {
-      console.log("既存の環境を更新しました(管理者のパスワードは変更していません)。");
-    }
-    console.log(renderUpSummary({ env, url, blank: { adminId, generatedPassword: bootstrap.generated ? bootstrap.password : null } }));
+    const registered = await timed("secret", timings, async () =>
+      ensureBootstrapSecrets(
+        { list: () => ctx.run(["secret", "list", "--config", env.tomlName, "--format", "json"]), put: (name, value) => putSecret(env, name, value) },
+        { adminId, password: bootstrap.password }
+      )
+    );
+    const generatedPassword = bootstrap.generated ? bootstrap.password : null;
+    console.log(renderUpSummary({ env, url, blank: registered ? { adminId, generatedPassword } : { unchanged: true } }));
     console.log(renderTimings(timings, Date.now() - startedAt));
     return;
   }
@@ -307,6 +360,22 @@ async function seedOnly(env, argUrl, { withResults }) {
   const session = await ensurePortalSession({ baseUrl: url, token: seed.admin.sessionToken });
   if (withResults) await seedDemoResults({ baseUrl: url, token: seed.admin.sessionToken, sessionId: session.id, participantIds: seed.participants.ids });
   console.log(renderUpSummary({ env, url, seed, session, withResults }));
+}
+
+/** R2 バケットが空でなく削除できなかったときの、手作業での対処手順。 */
+export function renderBucketNotEmptyHelp(env) {
+  return [
+    "",
+    "R2 バケットが空でないため削除できませんでした。次の手順で対処してください。",
+    `  1. Cloudflare ダッシュボード → R2 → バケット ${env.bucket} を開く`,
+    "  2. 中のオブジェクトを削除して空にする(画面からバケット自体を削除してもかまいません)",
+    "  3. もう一度削除を実行する。削除済みのものはスキップされ、残ったローカル設定ファイルも片付きます",
+    ...(env.name === "dev" ? [] : ["     ・セットアップ(deploy/setup-cloudflare)を起動して、メニュー「3. 環境を削除する」を選ぶ"]),
+    `     ・npm を使っている場合は npm run ${env.name}:down`,
+    "",
+    "AWS CLI の profile r2 を設定すると、次からは自動で空にします(docs/markdown/dev/dev-environment.md)。",
+    ...(env.autoclean ? ["このバケットはオブジェクトが1日で自動削除されるので、翌日以降に手順 3 だけを実行する方法もあります。"] : []),
+  ].join("\n");
 }
 
 /** 標準入力で Worker 名を入力させる(prod の削除)。 */
@@ -343,11 +412,7 @@ async function down(env) {
     },
     log: console.log,
   });
-  if (result.bucketNotEmpty) {
-    console.log(
-      `\nR2 バケットが空でないため削除できませんでした。AWS CLI の profile r2 を設定すると自動で空にします(docs/markdown/dev/dev-environment.md)。それまでは、${env.autoclean ? "オブジェクトが1日で自動削除されるので翌日以降にもう一度 " : "ダッシュボードの R2 → " + env.bucket + " → Settings → Empty Bucket で空にしてから、もう一度 "}npm run ${env.name}:down を実行してください(削除済みのものはスキップされます)。`
-    );
-  }
+  if (result.bucketNotEmpty) console.log(renderBucketNotEmptyHelp(env));
   if (result.failed.length > 0) process.exitCode = 1;
 }
 

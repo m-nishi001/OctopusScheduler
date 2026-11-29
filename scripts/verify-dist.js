@@ -14,6 +14,7 @@ import { readdirSync, existsSync, readFileSync, statSync } from "fs";
 import { join, dirname, relative } from "path";
 import { fileURLToPath } from "url";
 import { loadGasContract } from "./gas-contract.js";
+import { TOOL_FILES } from "./lib/deploy-files.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -135,6 +136,16 @@ for (const bundle of bundles) {
           "      Apps Script(V8)には無く、実行時に ReferenceError になります。JSON の往復など、あるものだけで書き直してください。"
       );
     }
+  }
+}
+
+// 7. 公開アセットの /tools/ で配るファイル(upload-data.mjs の混入と大きさの検査は、作るときの buildUploader() が行う)
+for (const name of TOOL_FILES) {
+  const tool = join(DIST, "cloudflare", "assets", "tools", name);
+  if (!existsSync(tool) || statSync(tool).size === 0) {
+    errors.push(`[7] /tools/ で配るファイルがありません(または空です): ${rel(tool)}\n      npm run build を実行してください。`);
+  } else {
+    info.push(`${rel(tool)}: ${statSync(tool).size} bytes`);
   }
 }
 
