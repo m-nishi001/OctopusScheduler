@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { container } from "tsyringe";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { HostAgent } from "@octopus/session-hub";
-import { makeDevice, makeHub } from "@octopus/session-hub/testing";
+import { HostAgent, readPublishedNextStep } from "@octopus/session-hub";
+import { makeDevice, makeHub, pressNext } from "@octopus/session-hub/testing";
 import { sessionService as svc } from "@octopus/session-hub/engine";
 import { ScreenSettingsService } from "@control/screen-config/screen-settings-service";
 import { FakeSoundBackend } from "@octopus/client-common/audio/fake-sound-backend";
@@ -52,12 +52,18 @@ async function scene(pageCount: number, demo: { enabled?: boolean } = {}) {
   await flushPromises();
   await tick(4000);
   const published = () => admin.conn.state.roomState?.data?.jackpot;
-  const issue = async (type: "advance" | "back") => {
-    await admin.conn.issue("jackpot", type);
+  const publishedStep = () => readPublishedNextStep(admin.conn.state.roomState?.data, "jackpot");
+  const press = async (step: unknown) => {
+    await admin.conn.issue("jackpot", "advance", { step });
     await tick(4000);
     await flushPromises();
   };
-  return { wrapper, router, published, issue };
+  const issue = async (type: "advance" | "back") => {
+    await (type === "advance" ? pressNext(admin.conn, "jackpot") : admin.conn.issue("jackpot", type));
+    await tick(4000);
+    await flushPromises();
+  };
+  return { wrapper, router, published, publishedStep, press, issue };
 }
 
 describe("説明画面: 1ページずつ。Enter と管理端末の「次へ/前へ」で進む", () => {
@@ -117,6 +123,25 @@ describe("説明画面: 1ページずつ。Enter と管理端末の「次へ/前
     expect(published()).toEqual(buildJackpotDescriptionState(0, 0));
     await issue("advance");
     expect(router.currentRoute.value.path).toBe("/jackpot-demo-draw");
+    wrapper.unmount();
+  });
+
+  it("ページを受け付けると公開する段階が変わり、公開した段階を添えた「次へ」は受け付ける", async () => {
+    const { publishedStep, press, published, wrapper } = await scene(3);
+    const first = publishedStep();
+    expect(first).toEqual({ screenInstanceId: expect.any(String), pageIndex: 0 });
+    await press(first);
+    expect(published()).toMatchObject({ index: 1 });
+    expect(publishedStep()).toEqual({ ...(first as object), pageIndex: 1 });
+    wrapper.unmount();
+  });
+
+  it("同じページを見て2回押した「次へ」は、1ページしか進まない", async () => {
+    const { publishedStep, press, published, wrapper } = await scene(3);
+    const seen = publishedStep();
+    await press(seen);
+    await press(seen);
+    expect(published()).toMatchObject({ index: 1 });
     wrapper.unmount();
   });
 

@@ -1,3 +1,5 @@
+import { shallowRef } from "vue";
+
 /**
  * 抽選の進行ステップ。Enterキー(または遠隔の「次へ」)で、pause のステップまで連続して実行される。
  *
@@ -35,31 +37,38 @@ export const pause = (seconds = 1, wait: (seconds: number) => Promise<void> = de
 
 /** 抽選の進行ステップの待ち行列。Enter(または遠隔の「次へ」)のたびに、`pause` のステップまで連続して実行する。 */
 export class ActionQueue {
-  private steps: Step[] = [];
+  private readonly entries = shallowRef<ReadonlyArray<{ id: number; step: Step }>>([]);
+  private issuedIds = 0;
   /** ステップを取り出して実行する直前に呼ばれる(ラベルが無ければ undefined)。 */
   onDequeue: ((label: string | undefined) => void) | null = null;
 
+  get nextStepId(): number | null {
+    return this.entries.value[0]?.id ?? null;
+  }
+
   addCycle(steps: Step[]) {
-    this.steps.push(...steps);
+    this.entries.value = [...this.entries.value, ...steps.map((step) => ({ id: ++this.issuedIds, step }))];
   }
 
   /** 積んであるステップをすべて捨てる(当選者を飛ばして、いまのサイクルを組み直すとき)。 */
   clear(): void {
-    this.steps = [];
+    this.entries.value = [];
   }
 
   dequeue(): Step | undefined {
-    const next = this.steps.shift();
-    if (next) this.onDequeue?.(next.label);
-    return next;
+    const [head, ...rest] = this.entries.value;
+    if (!head) return undefined;
+    this.entries.value = rest;
+    this.onDequeue?.(head.step.label);
+    return head.step;
   }
 
   /** 次に実行されるステップのラベル(取り出さない)。 */
   peekLabel(): string | undefined {
-    return this.steps[0]?.label;
+    return this.entries.value[0]?.step.label;
   }
 
   isEmpty(): boolean {
-    return this.steps.length === 0;
+    return this.entries.value.length === 0;
   }
 }

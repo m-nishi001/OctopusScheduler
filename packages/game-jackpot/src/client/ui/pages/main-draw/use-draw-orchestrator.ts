@@ -1,4 +1,4 @@
-import { ref, onMounted, onUnmounted, shallowRef, markRaw } from "vue";
+import { computed, ref, onMounted, onUnmounted, shallowRef, markRaw } from "vue";
 import type { Component } from "vue";
 import { container } from "tsyringe";
 import { useRouter } from "vue-router";
@@ -393,7 +393,8 @@ export function useDrawOrchestrator() {
   let participantStop = DEFAULT_PARTICIPANT_STOP;
   let flow: DrawFlowController;
   const advance = () => void flow.advance();
-  const host = useJackpotHost({ advance, stopRoulette: advance, skipWinner }, { participantStop: () => participantStop });
+  const position = computed(() => ({ queuedStepId: queue.nextStepId }));
+  const host = useJackpotHost({ advance: { position, run: advance }, stopRoulette: advance, skipWinner }, { participantStop: () => participantStop });
   const publishHostState = createHostPublisher({
     host,
     tracker: revealTracker,

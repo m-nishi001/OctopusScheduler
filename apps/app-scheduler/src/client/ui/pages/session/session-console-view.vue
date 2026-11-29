@@ -214,6 +214,7 @@ import { container } from 'tsyringe';
 import { GetAllQuizzesUseCase, QuizSyncService } from '@octopus/game-quiz';
 import { PageShell, UiButton, toast, useConfirm } from '@octopus/ui-kit';
 import {
+    ADVANCE_COMMAND,
     MAX_EVENT_TITLE_LENGTH,
     PORTAL_EVENT_CLOSE_ENTRY,
     PORTAL_EVENT_END,
@@ -228,10 +229,11 @@ import {
     parseHubErrorCode, stripHubErrorCode,
     readJackpotState,
     readPortalEvent,
+    readPublishedNextStep,
     useRoundAnswers,
     useSessionConnection,
 } from '@octopus/session-hub';
-import type { DrawPool, JackpotStage } from '@octopus/session-hub';
+import type { AdvancePayload, DrawPool, JackpotStage } from '@octopus/session-hub';
 import type { SessionConnection } from '@octopus/session-hub';
 import { useAuthSession } from '../../../control/auth/auth-session';
 import ConnectionBanner from './components/connection-banner.vue';
@@ -427,10 +429,12 @@ async function runMain() {
     // ジャックポットは、押した時点で見ていたホストの画面を添える。ホストがもう進んでいたら破棄される(次の画面の操作と取り違えて画面を飛ばさない)。
     // クイズはこの確認の対象にしない(挙動を変えない)。
     const guard = guidance.value.game === 'jackpot' ? { expectedPath: hostPath.value } : {};
+    const game = guidance.value.game === 'quiz' ? 'quiz' : 'jackpot';
+    const step = readPublishedNextStep(state.value.roomState?.data, game);
     await runMainOrBack('main', async () => {
         if (main.action.kind === 'navigate') await connection.issue('session', 'navigate', { path: main.action.path, ...guard });
         else if (main.action.kind === 'closeAnswers') await connection.issue('quiz', 'closeAnswers');
-        else await connection.issue(guidance.value.game === 'quiz' ? 'quiz' : 'jackpot', 'advance', guidance.value.game === 'quiz' ? undefined : guard);
+        else await connection.issue(game, ADVANCE_COMMAND, step === undefined ? undefined : ({ step } satisfies AdvancePayload));
     });
 }
 

@@ -2,6 +2,7 @@ import { RESULTS_NAMESPACE } from "../../shared/results";
 import type { JackpotDrawInput, JackpotSkipInput, JackpotPlan, JackpotPlanInput, JackpotState, QuizRoundResult } from "../../shared/results";
 import { lobbyPath } from "../../shared/host-navigation";
 import { PORTAL_EVENT_NS, readPortalEvent } from "../../shared/portal-event";
+import { NEXT_STEPS_KEY } from "../../shared/next-step";
 import { HostCommandRouter } from "./host-command-router";
 import type { ClientInput } from "../../shared/session-types";
 import type { ListParticipantsResult } from "../../shared/protocol";
@@ -18,7 +19,7 @@ import type { SessionConnection } from "./session-connection";
  * が自分のスライスだけを更新し、エージェントがまとめて1つの RoomState として公開する。
  */
 export class HostAgent {
-  readonly router = new HostCommandRouter();
+  readonly router = new HostCommandRouter(() => void this.flush());
 
   private readonly slices: Record<string, unknown> = {};
   private readonly clientInputs = new Map<string, ClientInput[]>();
@@ -163,6 +164,8 @@ export class HostAgent {
   private flush(): Promise<void> {
     if (!this.active) return Promise.resolve();
     const clientInput = [...this.clientInputs.values()].flat();
-    return this.connection.publish({ ...this.slices }, clientInput).catch(() => undefined);
+    const nextSteps = this.router.nextSteps();
+    const data = Object.keys(nextSteps).length > 0 ? { ...this.slices, [NEXT_STEPS_KEY]: nextSteps } : { ...this.slices };
+    return this.connection.publish(data, clientInput).catch(() => undefined);
   }
 }
