@@ -18,6 +18,8 @@ export const TRANSIENT_DELAYS_MS: readonly number[] = [1000, 2000];
 export const MAX_PARALLEL_BLOB_PUTS = 4;
 
 const TIMEOUT_MS = 180_000;
+/** ログアウトを待つ時間の上限。終了を長引かせない。 */
+const LOGOUT_TIMEOUT_MS = 10_000;
 
 export const RATE_LIMIT_EXHAUSTED_MESSAGE = "回数の上限が続いています。数分おいて、管理画面を閉じてからもう一度実行してください";
 export const UNREACHABLE_MESSAGE = "アプリ URL に接続できません。先にアプリ側の環境構築・デプロイを実行してください";
@@ -191,6 +193,28 @@ export function createRemoteClient(options: RemoteClientOptions) {
       const result = await call<{ token: string; member: LoginMember }>("accounts_login", { id, password }, true);
       token = result.token;
       return result.member;
+    },
+
+    /**
+     * ログインしていれば、セッションを終える(残すと、実行のたびに同じ管理者の古いセッションが押し出される)。
+     * 後始末なので、失敗しても例外にせず、やり直しも 429 の待ちもしない。
+     */
+    async logout(): Promise<void> {
+      if (!token) return;
+      const ended = token;
+      token = null;
+      try {
+        const res = await fetchImpl(`${options.baseUrl}/rpc`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "accounts_logout", args: { token: ended } }),
+          redirect: "manual",
+          signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS),
+        });
+        await res.arrayBuffer();
+      } catch {
+        // 残ったセッションは期限で失効する
+      }
     },
 
     /** ログイン済みの RPC。 */

@@ -150,6 +150,19 @@ test("疎通の確認: リダイレクトは追わず、接続できないこと
   assert.deepEqual(requests, ["GET /"]);
 });
 
+test("ログアウト: ログインしていなければ送らない。送るのは1回で、通信が切れても例外にしない", async (t) => {
+  const script = [ok({ token: "t", member: { id: "a" } }), "drop"];
+  const { client, requests, sleeps } = await setup(t, (_req, n) => script[n - 1] ?? ok(null));
+  await client.logout();
+  assert.equal(requests.length, 0);
+  await client.login("a", "b");
+  await client.logout();
+  await client.logout();
+  assert.equal(requests.length, 2);
+  assert.deepEqual(sleeps, []);
+  assert.equal(client.authFailed, false);
+});
+
 test("アプリの URL は https と、ローカルの http だけ", () => {
   const { normalizeAppUrl } = lib;
   assert.equal(normalizeAppUrl(" https://app.example.com/ "), "https://app.example.com");

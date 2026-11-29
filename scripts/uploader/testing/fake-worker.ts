@@ -20,7 +20,7 @@ import { QUIZ_RECORD_FILE, quizRecordHashes } from "../../../packages/game-quiz/
 
 export const ADMIN_ID = "admin";
 export const ADMIN_PASSWORD = "test-password-1234";
-const TOKEN = "fake-session-token";
+export const TOKEN = "fake-session-token";
 
 /** 受け取った要求の記録。`name` は RPC の名前か、`PUT /blobs/...` のようなパス。 */
 export interface Call {
@@ -109,6 +109,8 @@ export async function startFakeWorker() {
       state.loginFailures = 0;
       return JSON.stringify({ status: "success", data: { token: TOKEN, member } });
     }
+    // 本物と同じく、誰でも呼べて、無効なトークンでも成功する
+    if (name === "accounts_logout") return respond(() => undefined);
     if (token !== TOKEN) return failure("Unauthorized");
     const handler = handlers[name];
     if (!handler) return failure(`Unknown endpoint: ${name}`);

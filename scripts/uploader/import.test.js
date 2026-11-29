@@ -288,3 +288,76 @@ test("config.json の appUrl と mode を読み、引数が優先する。http �
   assert.equal(result.code, 0, result.out);
   assert.match(result.out, /モード: upsert/);
 });
+
+/** ログアウトは1回だけ、ログインで受け取ったトークンを渡して、最後に呼ぶ。 */
+function assertLoggedOut(worker) {
+  const logouts = worker.callsOf("accounts_logout");
+  assert.equal(logouts.length, 1);
+  assert.deepEqual(logouts[0].args, { token: lib.TOKEN });
+  assert.equal(worker.calls.at(-1), logouts[0]);
+}
+
+test("ログインできた実行は、成功でも失敗でも、最後にログアウトする", async (t) => {
+  const { worker, dir } = await setup(t);
+  assert.equal((await runCli(worker, dir)).code, 0);
+  assertLoggedOut(worker);
+
+  worker.calls.length = 0;
+  writeFileSync(join(dir, "events.zip"), "壊れたファイル");
+  assert.equal((await runCli(worker, dir)).code, 1);
+  assertLoggedOut(worker);
+});
+
+test("確認でのキャンセル・管理者でない・途中の例外・認証エラーの中止でも、ログアウトする", async (t) => {
+  const { worker, dir } = await setup(t);
+  const cancelled = await runCli(worker, dir, { args: [], answers: ["n"] });
+  assert.match(cancelled.out, /中止しました/);
+  assertLoggedOut(worker);
+
+  worker.calls.length = 0;
+  worker.state.members.push({ id: "viewer", name: "架空 閲覧者" });
+  const viewer = await runCli(worker, dir, { env: { OCTOPUS_ADMIN_ID: "viewer", OCTOPUS_ADMIN_PASSWORD: lib.ADMIN_PASSWORD } });
+  assert.equal(viewer.code, 1);
+  assert.match(viewer.out, /管理者のアカウント/);
+  assertLoggedOut(worker);
+
+  // replace の削除の件数を数える途中の失敗は、実行全体の例外になる
+  worker.calls.length = 0;
+  worker.setIntercept((c) => (c.name === "octopusScheduler_getScheduleEvents" ? { status: 400, body: "{}" } : undefined));
+  const thrown = await runCli(worker, dir, { args: ["--yes", "--mode", "replace"] });
+  assert.equal(thrown.code, 1);
+  assert.match(thrown.out, /エラー: octopusScheduler_getScheduleEvents/);
+  assertLoggedOut(worker);
+
+  worker.calls.length = 0;
+  worker.setIntercept((c) => (c.name === "octopusScheduler_getAssetRecord" ? { status: 401 } : undefined));
+  const rejected = await runCli(worker, dir);
+  assert.equal(rejected.code, 1);
+  assert.match(rejected.out, /認証エラーのため、残りの投入を中止しました/);
+  assertLoggedOut(worker);
+});
+
+test("ログアウトの失敗は、結果と終了コードを変えず、待たない", async (t) => {
+  const { worker, dir } = await setup(t);
+  const replies = [
+    { status: 500 },
+    { status: 429, headers: { "Retry-After": "60" } },
+    { status: 401 },
+    { body: JSON.stringify({ status: "error", message: "Unauthorized", retryable: false }) },
+  ];
+  for (const reply of replies) {
+    worker.calls.length = 0;
+    worker.setIntercept((c) => (c.name === "accounts_logout" ? reply : undefined));
+    const result = await runCli(worker, dir, { args: ["--yes", "--only", "assets"] });
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /すべて完了しました$/);
+    assert.deepEqual(result.sleeps, []);
+    assertLoggedOut(worker);
+  }
+});
+
+test("ログインできなかった実行は、ログアウトを呼ばない", async (t) => {
+  const { worker, dir } = await setup(t);
+  await runCli(worker, dir, { env: { OCTOPUS_ADMIN_ID: "admin", OCTOPUS_ADMIN_PASSWORD: "wrong-password" } });
+  assert.equal(worker.callsOf("accounts_logout").length, 0);
+});

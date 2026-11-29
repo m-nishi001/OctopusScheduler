@@ -76,6 +76,8 @@ export function createPrompter(input: Input = process.stdin, output: Output = pr
         one.on("close", () => {
           if (!answered) resolve(null);
         });
+        // Ctrl+C は入力の終わりとして扱う(中止の後始末を通すため。受け取らないと、答えを待ったまま終了する)
+        one.on("SIGINT", () => one.close());
         one.question(question, (answer) => {
           answered = true;
           one.close();

@@ -12,7 +12,7 @@ import { normalizeAppUrl } from "./app-url";
 import { countReplaceDeletes, DELETING_CATEGORIES, importCategory } from "./categories";
 import type { ImportContext } from "./categories";
 import { CATEGORIES, discoverFiles } from "./file-discovery";
-import type { Category, DirEntry } from "./file-discovery";
+import type { Category, DirEntry, Discovery } from "./file-discovery";
 import { createRemotePorts } from "./ports";
 import { createPrompter } from "./prompt";
 import type { Prompter } from "./prompt";
@@ -186,7 +186,25 @@ async function run(options: Options, deps: Required<Pick<CliDeps, "env" | "print
   print(`接続先: ${baseUrl}`);
   await client.checkReachable();
   const member = await logIn(client, options, env, prompter, print);
-  if (!member.isAdmin) throw new Error("管理者のアカウントでログインしてください");
+  // ログインしたあとは、どの終わり方でもログアウトする
+  try {
+    if (!member.isAdmin) throw new Error("管理者のアカウントでログインしてください");
+    return await upload(options, discovery, targets, client, member, print, prompter);
+  } finally {
+    await client.logout();
+  }
+}
+
+/** ログインしたあとの本体: 確認して、順に投入し、結果を表示する。 */
+async function upload(
+  options: Options,
+  discovery: Discovery,
+  targets: readonly Category[],
+  client: RemoteClient,
+  member: LoginMember,
+  print: (line: string) => void,
+  prompter: Prompter
+): Promise<number> {
 
   const filesOf = (category: Category): Promise<File[]> =>
     Promise.all(
