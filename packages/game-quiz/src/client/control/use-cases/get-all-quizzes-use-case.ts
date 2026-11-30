@@ -21,7 +21,9 @@ export class GetAllQuizzesUseCase {
         text: o.text,
         color: o.color,
         image: o.image,
+        unloadedImage: o.unloadedImage,
       })),
+      unloaded: quiz.unloaded,
       settings: quiz.settings
         ? {
             correctBgm: quiz.settings.correctBgm,

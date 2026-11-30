@@ -3,6 +3,7 @@
         <div class="connecting-view__card" role="status">
             <h1 class="connecting-view__title">通信を確認しています…</h1>
             <p class="connecting-view__text">電波の届く場所で、そのままお待ちください。つながり次第、元の画面へ戻ります。</p>
+            <p v-if="deviceError" class="connecting-view__text" role="alert" data-testid="connecting-device-error">{{ deviceError }}</p>
             <RouterLink class="connecting-view__link" :to="loginTo" data-testid="connecting-to-login">ログイン画面へ</RouterLink>
         </div>
     </div>
@@ -11,7 +12,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
-import { ensureRole } from '../../../control/auth/auth-session';
+import { ensureRole, useAuthSession } from '../../../control/auth/auth-session';
 import { UNVERIFIED, isSafeRedirect, resolveLoginRedirect, retryDelayMs } from '../../../control/router/auth-guard';
 
 /**
@@ -20,6 +21,7 @@ import { UNVERIFIED, isSafeRedirect, resolveLoginRedirect, retryDelayMs } from '
  */
 const route = useRoute();
 const router = useRouter();
+const { deviceError } = useAuthSession();
 
 const redirect = computed(() => (isSafeRedirect(route.query.redirect) ? route.query.redirect : undefined));
 const loginTo = computed(() => ({ path: '/login', query: redirect.value ? { redirect: redirect.value } : {} }));

@@ -9,6 +9,15 @@ export interface QuizSettings {
   rankingBgm: Blob | null;
 }
 
+/** 選択肢の画像以外の、ファイルを持つ場所。 */
+export type QuizFileSlot = "bgm" | Exclude<keyof QuizSettings, "prizeName">;
+
+/**
+ * 読み込んだときに端末にまだ無かったファイルの、素材の名前(値は `null` になっている)。
+ * 保存のとき `null` のままなら参照を残す(画面に出ていないものを、消したことにしない)。
+ */
+export type UnloadedFiles = Partial<Record<QuizFileSlot, string>>;
+
 /** クイズ1問(問題・選択肢・正解・制限時間・BGM・設定)。選択肢の画像と BGM は Blob で持つ。 */
 export class Quiz {
   id: string;
@@ -19,11 +28,14 @@ export class Quiz {
     text: string;
     color: string;
     image: Blob | null;
+    /** 端末にまだ無かった画像の名前(`UnloadedFiles` と同じ扱い)。 */
+    unloadedImage?: string;
   }[];
   correctNo: number;
   timeLimit: number;
   bgm: Blob | null;
   settings?: QuizSettings;
+  unloaded?: UnloadedFiles;
 
   constructor(quizData: Omit<Quiz, "id"> | Quiz) {
     this.id = "id" in quizData ? quizData.id : "";
@@ -34,6 +46,7 @@ export class Quiz {
     this.timeLimit = quizData.timeLimit;
     this.bgm = quizData.bgm;
     this.settings = quizData.settings;
+    this.unloaded = quizData.unloaded;
   }
 
   /**
@@ -50,6 +63,7 @@ export class Quiz {
           text: o?.text ?? "",
           color: o?.color ?? "",
           image: o?.image ?? null,
+          unloadedImage: o?.unloadedImage,
         }))
       : [];
 
@@ -62,6 +76,7 @@ export class Quiz {
       timeLimit: dto.timeLimit ?? 0,
       bgm: dto.bgm ?? null,
       settings: dto.settings,
+      unloaded: dto.unloaded,
     };
 
     return new Quiz(quizData);

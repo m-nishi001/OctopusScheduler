@@ -1,3 +1,5 @@
+import type { UnloadedFiles } from "../../model/quiz";
+
 export interface QuizSettings {
   correctBgm: Blob | null;
   prizeImage: Blob | null;
@@ -18,9 +20,11 @@ export interface QuizDto {
     text: string;
     color: string;
     image: Blob | null;
+    unloadedImage?: string;
   }[];
   bgm: Blob | null;
   settings?: QuizSettings;
+  unloaded?: UnloadedFiles;
 }
 
 export interface AddQuizDto {
@@ -33,6 +37,7 @@ export interface AddQuizDto {
     text: string;
     color: string;
     image: Blob | null;
+    unloadedImage?: string;
   }[];
   bgm: Blob | null;
   settings?: QuizSettings;
@@ -49,9 +54,11 @@ export interface UpdateQuizDto {
     text: string;
     color: string;
     image: Blob | null;
+    unloadedImage?: string;
   }[];
   bgm: Blob | null;
   settings?: QuizSettings;
+  unloaded?: UnloadedFiles;
 }
 
 export interface DeleteQuizDto {
