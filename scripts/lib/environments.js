@@ -25,7 +25,6 @@ export const ENVIRONMENTS = {
     bucket: "octopus-scheduler-dev-assets",
     ratelimitIds: ["3001", "3002"],
     tomlName: "wrangler.dev.toml",
-    seed: true,
     autoclean: true,
     removeLegacyAutoclean: false,
     confirmDown: false,
@@ -38,7 +37,6 @@ export const ENVIRONMENTS = {
     bucket: "octopus-scheduler-staging-assets",
     ratelimitIds: ["2001", "2002"],
     tomlName: "wrangler.staging.toml",
-    seed: true,
     autoclean: false,
     removeLegacyAutoclean: true,
     confirmDown: false,
@@ -51,7 +49,6 @@ export const ENVIRONMENTS = {
     bucket: "octopus-scheduler-assets",
     ratelimitIds: ["1001", "1002"],
     tomlName: "wrangler.prod.toml",
-    seed: false,
     autoclean: false,
     removeLegacyAutoclean: false,
     confirmDown: true,
@@ -69,7 +66,7 @@ export function getEnvironment(name, table = ENVIRONMENTS) {
 /**
  * 表の整合性を検証する(違反があれば例外)。
  *  - Worker 名・D1 名・バケット名・設定ファイル名・レート制限 ID が環境どうしで重ならない
- *  - prod はテストデータを投入せず、R2 の自動削除もせず、削除時に確認を求める
+ *  - prod は R2 の自動削除をせず、削除時に確認を求める
  */
 export function validateEnvironments(table = ENVIRONMENTS) {
   const envs = Object.values(table);
@@ -80,7 +77,6 @@ export function validateEnvironments(table = ENVIRONMENTS) {
   }
   const prod = table.prod;
   if (prod) {
-    if (prod.seed) throw new Error("prod はテストデータを投入できません(seed: false)");
     if (prod.autoclean) throw new Error("prod は R2 の自動削除を付けられません(autoclean: false)");
     if (!prod.confirmDown) throw new Error("prod は削除時に Worker 名の入力確認が必要です(confirmDown: true)");
   }
@@ -124,10 +120,9 @@ export function toEnvTemplate(template, env, { domain = null } = {}) {
   return out;
 }
 
-/** コマンドがその環境で許可されるか(prod はテストデータの投入を拒否)。 */
+/** cf-env.js のコマンドか(どの環境でも同じ)。 */
 export function assertCommandAllowed(env, command) {
-  if (!["up", "seed", "down"].includes(command)) throw new Error("使い方: node scripts/cf-env.js <dev|staging|prod> <up|seed|down> [--no-seed|--with-results]");
-  if (command === "seed" && !env.seed) throw new Error(`${env.name} にはテストデータを投入できません`);
+  if (!["deploy", "teardown"].includes(command)) throw new Error("使い方: node scripts/cf-env.js <dev|staging|prod> <deploy|teardown> [--skip-build]");
 }
 
 /** 削除時に Worker 名の入力確認が必要か。 */

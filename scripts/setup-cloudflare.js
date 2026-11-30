@@ -1,5 +1,5 @@
 /**
- * Cloudflare 環境の自動セットアップ(冪等)。scripts/cf-env.js(`npm run <env>:up`)から呼ばれるライブラリ。
+ * Cloudflare 環境の自動セットアップ(冪等)。scripts/cf-env.js(`npm run deploy:<env>`)から呼ばれるライブラリ。
  *
  *   1. D1 データベース / R2 バケットが無ければ作成する
  *   2. 設定ファイル(wrangler.<env>.toml)が無い(または REPLACE_WITH_* が残っている)場合、

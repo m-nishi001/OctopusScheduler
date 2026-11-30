@@ -25,11 +25,13 @@ npm run e2e -- load-ui     # 画面つき
 staging(本番相当の Cloudflare 上。**無料枠は本番と共有**なので手動で実行する。CI には入れない):
 
 ```
-npm run staging:up                # 出力に BASE と E2E_ADMIN_TOKEN が出る
+npm run deploy:staging            # 出力の URL を BASE に、ID(admin)とパスワードでログインする
 BASE=https://… E2E_ADMIN_TOKEN=… LOAD_REPORT=load-report.json node e2e/load/full-course.mjs
 BASE=https://… E2E_ADMIN_TOKEN=… npx playwright test -c e2e/load/playwright.config.ts
-npm run staging:down              # 終わったら必ず片付ける
+npm run teardown:staging          # 終わったら必ず片付ける
 ```
+
+`E2E_ADMIN_TOKEN` は deploy の出力に含まれないので、`POST <BASE>/rpc` に `{"name":"accounts_login","args":{"id":"admin","password":"<deploy が表示したパスワード>"}}` を送り、応答の `data.token` を使います（パスワードはファイルに書かない）。staging の環境は空で作られるので、負荷テストは自分の参加者とセッションを作って、終わったら消します。
 
 テストは自分で参加者(`ld-…`)とセッションを作り、終了時に消す(失敗時も消す)。
 

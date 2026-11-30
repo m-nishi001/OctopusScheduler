@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import { FakeSecretProvider, InMemoryKeyValueStorage } from "@octopus/infrastructures/testing";
 import {
   addMember,
-  BOOTSTRAP_ID_SECRET,
   BOOTSTRAP_PASSWORD_SECRET,
   deleteMember,
   getSession,
@@ -57,11 +56,10 @@ describe("bootstrap admin", () => {
     expect(await listAccounts(deps)).toEqual([{ id: "admin", name: "管理者", isAdmin: true, hasPassword: true }]);
   });
 
-  it("OCTOPUS_BOOTSTRAP_ADMIN_ID でIDを変えられる(既定の admin は使えなくなる)", async () => {
-    const deps = createDeps({ [BOOTSTRAP_PASSWORD_SECRET]: SECRET, [BOOTSTRAP_ID_SECRET]: "owner" });
-    await expectInvalid(login(deps, { id: "admin", password: SECRET }));
-    const { member } = await login(deps, { id: "owner", password: SECRET });
-    expect(member.id).toBe("owner");
+  it("ブートストラップできる ID は admin だけ", async () => {
+    const deps = createDeps({ [BOOTSTRAP_PASSWORD_SECRET]: SECRET });
+    await expectInvalid(login(deps, { id: "owner", password: SECRET }));
+    expect(await listAccounts(deps)).toEqual([]);
   });
 
   it("シークレット未設定なら何も起きない(fail closed)", async () => {

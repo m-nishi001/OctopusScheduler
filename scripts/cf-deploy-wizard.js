@@ -3,26 +3,21 @@
  * Cloudflare 環境の構築・更新・削除を、対話メニューで行うウィザード。ふつうは deploy/setup-cloudflare.{bat,ps1,sh} から起動する。
  * 実際の作成・デプロイ・削除は scripts/cf-env.js(子プロセス)が行う。ここは、ログイン・R2・ビルド済みの確認と、入力の受け付けを担う。
  *
- * 作る環境は prod も staging も空の状態(管理者だけ。テストデータなし)。
- * 初期管理者のパスワードは子プロセスの環境変数で渡し、引数・ファイルには残さない。
+ * 初期管理者のパスワードは扱わない(cf-env.js が初回の構築で採番し、最後に表示する)。
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUILT_FILES } from "./lib/deploy-files.js";
-import { getEnvironment } from "./lib/environments.js";
 import { npmToolCommand } from "./lib/npm-cli.js";
 import { createPrompter } from "./lib/prompt.js";
 import { runWranglerAsync, wranglerCommand } from "./lib/wrangler.js";
-import { planTargets } from "./teardown-cloudflare.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** ウィザードで扱う環境(dev は開発者が npm run dev:up で使う)。 */
+/** ウィザードで扱う環境(dev は開発者が npm run deploy:dev で使う)。 */
 const TARGETS = ["prod", "staging"];
-const MIN_PASSWORD_LENGTH = 8;
-const PASSWORD_ATTEMPTS = 3;
 
 export const USAGE = `使い方: node scripts/cf-deploy-wizard.js [コマンド] [options]
 
@@ -35,10 +30,10 @@ export const USAGE = `使い方: node scripts/cf-deploy-wizard.js [コマンド]
 options:
   --rebuild               ビルドし直してから構築する(ソースがあるフォルダだけ)
   --check-only            ビルド済み一式の確認だけをする(Cloudflare に接続しない)
-  --yes                   delete staging の確認を省く(prod の削除は常に Worker 名の入力が必要)
   --help                  この説明を表示する
 
-初期管理者のパスワードは、環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD か、伏せ字の対話入力で受け取ります。
+初期管理者の ID は admin です。パスワードは初回の構築で自動で作り、最後に表示します(再表示されません)。
+delete prod は Worker 名の入力が必要です。delete staging は確認なしで削除します。
 `;
 
 export const MENU = `
@@ -50,12 +45,11 @@ export const MENU = `
   0. 終了`;
 
 export function parseWizardArgs(argv) {
-  const out = { command: null, target: null, rebuild: false, checkOnly: false, yes: false, help: false };
+  const out = { command: null, target: null, rebuild: false, checkOnly: false, help: false };
   const positional = [];
   for (const arg of argv) {
     if (arg === "--rebuild") out.rebuild = true;
     else if (arg === "--check-only") out.checkOnly = true;
-    else if (arg === "--yes") out.yes = true;
     else if (arg === "--help" || arg === "-h") out.help = true;
     else if (arg.startsWith("-")) throw new Error(`不明な引数: ${arg}(--help で使い方を表示します)`);
     else positional.push(arg);
@@ -86,24 +80,6 @@ export function isR2NotEnabled(text) {
   return /enable R2|code:\s*10042/i.test(text);
 }
 
-export function renderUrlBanner(env, url) {
-  const line = "=".repeat(Math.max(60, (url?.length ?? 0) + 6));
-  if (!url) {
-    return ["", line, `  ${env.name} の構築が終わりました。`, "  公開 URL を取得できませんでした。Cloudflare ダッシュボードの Workers で確認してください。", line].join("\n");
-  }
-  return [
-    "",
-    line,
-    `  ${env.name} の構築が終わりました。アプリの公開 URL:`,
-    "",
-    `   ${url}`,
-    "",
-    "  この URL を管理シートの「設定」シート「アプリの公開URL」欄に貼り付けてください。",
-    "  (公開直後は、数十秒ほど開けないことがあります)",
-    line,
-  ].join("\n");
-}
-
 const errorText = (error) => `${error.stdout ?? ""}${error.stderr ?? ""}` || String(error.message ?? error);
 
 /** 実際の wrangler・子プロセス・ファイルを使う依存(テストでは差し替える)。 */
@@ -120,7 +96,6 @@ export function defaultDeps() {
     print: (line) => console.log(line),
     prompter: createPrompter(),
     exists: existsSync,
-    readText: (path) => readFileSync(path, "utf8"),
     // 出力を読み取る wrangler の実行
     wrangler: async (args) => {
       try {
@@ -202,73 +177,30 @@ async function ensureBuilt(deps, { rebuild }) {
   return stillMissing.length === 0;
 }
 
-/** 初期管理者のパスワード。中止・失敗なら null。 */
-async function askPassword(deps) {
-  const given = deps.env.OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD;
-  if (given) {
-    if (given.length >= MIN_PASSWORD_LENGTH) return given;
-    deps.print(`OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD は ${MIN_PASSWORD_LENGTH} 文字以上にしてください。`);
-    return null;
-  }
-  if (!deps.prompter.interactive) {
-    deps.print("端末から入力できないため、環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD で初期管理者のパスワードを指定してください。");
-    return null;
-  }
-  for (let attempt = 0; attempt < PASSWORD_ATTEMPTS; attempt++) {
-    const first = await deps.prompter.ask(`初期管理者のパスワード(${MIN_PASSWORD_LENGTH} 文字以上): `, { mask: true });
-    if (first === null) return null;
-    if (first.length < MIN_PASSWORD_LENGTH) {
-      deps.print(`${MIN_PASSWORD_LENGTH} 文字以上にしてください。`);
-      continue;
-    }
-    const second = await deps.prompter.ask("確認のため、もう一度: ", { mask: true });
-    if (second === null) return null;
-    if (first === second) return first;
-    deps.print("2回の入力が一致しません。");
-  }
-  deps.print("パスワードを設定できませんでした。");
-  return null;
-}
-
 async function deploy(deps, name, { rebuild }) {
-  const env = getEnvironment(name);
   if (!(await ensureLogin(deps)) || !(await ensureR2(deps)) || !(await ensureBuilt(deps, { rebuild }))) return 1;
 
   deps.print("");
-  deps.print(`${name} を空の状態(管理者だけ。テストデータなし)で構築・更新します。`);
-  deps.print("すでに作ってある環境を更新するときも入力が必要ですが、管理者のパスワードは変わりません。");
-  const password = await askPassword(deps);
-  if (password === null) return 1;
+  deps.print(`${name} を構築・更新します(新しく作る環境は、管理者だけの空の状態です)。`);
+  deps.print("すでに作ってある環境を更新しても、管理者のパスワードは変わりません。");
+  // URL / ID / Password は cf-env.js が最後に表示するので、案内は起動の前に出す
+  deps.print("最後に表示される URL を管理シートの「設定」シート「アプリの公開URL」欄に貼り付けてください(公開直後は数十秒開けないことがあります)。");
 
-  const args = [join(deps.root, "scripts", "cf-env.js"), name, "up", ...(env.seed ? ["--no-seed"] : [])];
-  const code = await deps.node(args, { cwd: deps.root, env: { ...deps.env, OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD: password } });
+  const args = [join(deps.root, "scripts", "cf-env.js"), name, "deploy", "--skip-build"];
+  const code = await deps.node(args, { cwd: deps.root, env: deps.env });
   if (code !== 0) {
     deps.print("");
     deps.print("構築に失敗しました。上の表示を確認して、もう一度実行してください(何度実行しても大丈夫です)。");
     deps.print("  ・workers.dev の登録を求められた場合: Cloudflare ダッシュボードの「Workers & Pages」を一度開いて、サブドメインを登録します");
     deps.print("  ・「dist は … からビルドされています」と出た場合: --rebuild を付けて実行します");
-    return code;
   }
-  const urlPath = join(deps.root, ".wrangler", `${name}-url`);
-  deps.print(renderUrlBanner(env, deps.exists(urlPath) ? deps.readText(urlPath).trim() : null));
-  deps.print(`  管理者 ID: ${deps.env.OCTOPUS_BOOTSTRAP_ADMIN_ID?.trim() || "admin"}`);
-  return 0;
+  return code;
 }
 
-async function remove(deps, name, { yes }) {
-  const env = getEnvironment(name);
+async function remove(deps, name) {
   if (!(await ensureLogin(deps))) return 1;
-  // Worker 名の入力確認は、prod は cf-env.js が行う。確認の無い環境はここで足す
-  if (!env.confirmDown && !yes) {
-    deps.print(`次の ${name} リソースを削除します(データは元に戻せません):`);
-    for (const target of planTargets({ workerName: env.workerName, d1Name: env.d1Name, bucket: env.bucket, keepBucket: false })) deps.print(`  - ${target}`);
-    const typed = await deps.prompter.ask(`続けるには Worker 名 "${env.workerName}" を入力してください: `);
-    if (typed?.trim() !== env.workerName) {
-      deps.print("中止しました。");
-      return 1;
-    }
-  }
-  return deps.node([join(deps.root, "scripts", "cf-env.js"), name, "down"], { cwd: deps.root, env: deps.env });
+  // 削除の確認(prod だけ)は cf-env.js が行う
+  return deps.node([join(deps.root, "scripts", "cf-env.js"), name, "teardown"], { cwd: deps.root, env: deps.env });
 }
 
 async function manageLogin(deps) {
@@ -298,7 +230,7 @@ async function menu(deps, options) {
       if (choice === "1" || choice === "2") code = await deploy(deps, TARGETS[Number(choice) - 1], options);
       else if (choice === "3") {
         const target = await askDeleteTarget(deps);
-        if (target) code = await remove(deps, target, { yes: false });
+        if (target) code = await remove(deps, target);
       } else if (choice === "4") code = await manageLogin(deps);
       else deps.print("0〜4 の番号を入力してください。");
     } catch (error) {
@@ -326,7 +258,7 @@ export async function runWizard(argv, deps) {
       deps.print(`  足りないファイル: ${missing.join(", ")}`);
       return 1;
     }
-    if (options.command === "delete") return await remove(deps, options.target, options);
+    if (options.command === "delete") return await remove(deps, options.target);
     if (options.command === "login") return await manageLogin(deps);
     if (options.command) return await deploy(deps, options.command, options);
     return await menu(deps, options);

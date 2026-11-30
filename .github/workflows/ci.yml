@@ -20,7 +20,7 @@ env:
 # 各ジョブは互いに待たず並列に走る。待つのは「build → e2e / check-dist(dist が要る)」だけ。
 #   lint / typecheck / unit ... build 不要(typecheck は turbo が必要な分だけ自分でビルドする)
 #   build .................... dist を作って artifact にする。e2e はこれだけを待つ(typecheck / verify は待たない)
-#   check-dist ............... dist の検証(verify:gas / verify:dist)。build のあと e2e と並列に走る
+#   check-dist ............... dist の検証(npm run verify)。build のあと e2e と並列に走る
 #   e2e ...................... worker-smoke と、画面の通し(Playwright)を Cloudflare(ui-*) と GAS シミュレーター(gas-*)で流す。
 #                              シャードは spec の所要時間(e2e/shard-weights.json)で均等に分ける(scripts/e2e-shards.js)。
 #                              重い jackpot-scale は専用のシャードに分ける。どれもローカルで動き、外部へのアクセスは無い

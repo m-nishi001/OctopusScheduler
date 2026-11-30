@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, newDevice, test } from "./fixtures";
 
 /**
- * シード済みの環境(`npm run dev:stack` / `npm run staging:up` が投入するクイズ・景品・画面設定)に向けて実行する。
+ * シード済みの環境(`npm run dev:stack` が投入するクイズ・景品・画面設定)に向けて実行する。
  * 管理者でアプリを開くだけで、クイズ一覧・景品・画像・音・オープニング/エンディングが空でなく見えることを確認する。
  * シード無しの環境(`npm run e2e` の既定)ではスキップされる。
  *

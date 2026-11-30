@@ -1,5 +1,5 @@
 /**
- * Cloudflare に作ったリソースの削除。`setup-cloudflare.js` の逆。scripts/cf-env.js(`npm run <env>:down`)から呼ばれるライブラリ。
+ * Cloudflare に作ったリソースの削除。`setup-cloudflare.js` の逆。scripts/cf-env.js(`npm run teardown:<env>`)から呼ばれるライブラリ。
  *
  *   1. Worker を削除する(Durable Object・Worker の secret も一緒に消える)
  *   2. D1 データベースを削除する

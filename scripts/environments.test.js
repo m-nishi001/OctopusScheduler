@@ -24,8 +24,8 @@ test("validateEnvironments: 名前・設定ファイル・レート制限 ID が
   assert.throws(() => validateEnvironments(t), /ratelimitIds/);
 });
 
-test("validateEnvironments: prod は投入・自動削除をせず、削除に確認が要る", () => {
-  for (const [key, value, pattern] of [["seed", true, /テストデータ/], ["autoclean", true, /自動削除/], ["confirmDown", false, /確認/]]) {
+test("validateEnvironments: prod は自動削除をせず、削除に確認が要る", () => {
+  for (const [key, value, pattern] of [["autoclean", true, /自動削除/], ["confirmDown", false, /確認/]]) {
     const t = clone();
     t.prod[key] = value;
     assert.throws(() => validateEnvironments(t), pattern);
@@ -78,11 +78,11 @@ test("resolveCustomDomain: 環境変数があるときだけ返す", () => {
   assert.equal(resolveCustomDomain(prod, { OCTOPUS_DOMAIN_DEV: "x" }), null);
 });
 
-test("assertCommandAllowed: prod はテストデータの投入(seed)を拒否する", () => {
-  assert.throws(() => assertCommandAllowed(prod, "seed"), /投入できません/);
-  for (const c of ["up", "down"]) assert.doesNotThrow(() => assertCommandAllowed(prod, c));
-  for (const env of [dev, staging]) for (const c of ["up", "seed", "down"]) assert.doesNotThrow(() => assertCommandAllowed(env, c));
-  assert.throws(() => assertCommandAllowed(dev, "teardown"), /使い方/);
+test("assertCommandAllowed: どの環境も deploy / teardown だけを受け付ける", () => {
+  for (const env of [dev, staging, prod]) {
+    for (const c of ["deploy", "teardown"]) assert.doesNotThrow(() => assertCommandAllowed(env, c));
+    for (const c of ["up", "seed", "down", undefined]) assert.throws(() => assertCommandAllowed(env, c), /使い方.*<deploy\|teardown>/);
+  }
 });
 
 test("prod の削除は Worker 名を入力しないと進まない。dev/staging は確認不要", () => {

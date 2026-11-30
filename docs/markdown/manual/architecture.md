@@ -208,7 +208,7 @@ RPC は「遠くにある関数を、名前を指定して呼ぶ」しくみで�
 <ul>
 <li><code>npm run build</code> が各パッケージをビルドし、<code>scripts/prepare-dist.js</code> が <code>dist/gas</code> と <code>dist/cloudflare</code> にまとめる</li>
 <li><code>npm run verify</code> が、サーバー関数の契約と成果物を検査する</li>
-<li>GAS は <code>deploy:gas</code>(clasp)、Cloudflare は <code>prod:up</code>(wrangler)</li>
+<li>GAS は <code>deploy:gas</code>(clasp)、Cloudflare は <code>deploy:prod</code>(wrangler)</li>
 <li>GitHub Actions では、lint・unit・typecheck・build を並列に走らせ、最後に verify で集約する</li>
 </ul></div>
 
@@ -219,11 +219,11 @@ RPC は「遠くにある関数を、名前を指定して呼ぶ」しくみで�
 | コマンド | やること |
 | --- | --- |
 | **`npm run build`** | 全パッケージをビルドして dist を作る |
-| **`npm run verify`** | `verify:gas`(契約)+`verify:dist`(成果物) |
+| **`npm run verify`** | `scripts/verify-gas-contract.js`(契約)+`scripts/verify-dist.js`(成果物) |
 | **`npm run deploy:gas`** | build して `clasp push` |
-| **`npm run prod:up`** | `scripts/cf-env.js prod up`: D1/R2 の作成(無ければ) → D1 のマイグレーション → `wrangler deploy`(要 `npm run build`) |
+| **`npm run deploy:prod`** | `scripts/cf-env.js prod deploy`: ビルド(ソースがあれば) → D1/R2 の作成(無ければ) → D1 のマイグレーション → `wrangler deploy` → 管理者パスワードの Secret 登録(初回のみ) |
 | **`npm run dev:stack`** | ローカルで丸ごと起動して確認する |
-| **`npm run dev:up` / `staging:up`(と `:down`)** | Cloudflareの開発環境・検証環境を作る / 片付ける(本番とは別のWorker・D1・R2) |
+| **`npm run deploy:dev` / `deploy:staging`(と `teardown:*`)** | Cloudflareの開発環境・検証環境を作る / 片付ける(本番とは別のWorker・D1・R2。空の状態で作る) |
 
 <p class="small">手順は <a href="../dev/deploy-gas.md">deploy-gas.md</a>・<a href="../dev/deploy-cloudflare.md">deploy-cloudflare.md</a>・<a href="../dev/development.md">development.md</a> を参照してください。</p>
 

@@ -34,9 +34,8 @@ export const MIN_PASSWORD_LENGTH = 8;
 
 /** 初回管理者のブートストラップ用パスワード(GAS: ScriptProperty / Cloudflare: Worker Secret)。 */
 export const BOOTSTRAP_PASSWORD_SECRET = "OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD";
-/** ブートストラップ管理者のID(任意)。 */
-export const BOOTSTRAP_ID_SECRET = "OCTOPUS_BOOTSTRAP_ADMIN_ID";
-const DEFAULT_BOOTSTRAP_ID = "admin";
+/** ブートストラップ管理者のID(固定)。 */
+const BOOTSTRAP_ADMIN_ID = "admin";
 const BOOTSTRAP_ADMIN_NAME = "管理者";
 
 const ATTEMPT_KEY_PREFIX = "accounts-attempts/";
@@ -329,22 +328,20 @@ async function hasLoginableAdmin(storage: IKeyValueStorage, members: Member[]): 
 }
 
 /**
- * ブートストラップが有効なら、その ID とパスワードを返す。
+ * ブートストラップが有効なら、そのパスワードを返す。
  * 条件: シークレットが設定済みで最小長以上、かつログイン可能な管理者が0人。
  * 管理者が1人でもログインできるようになった時点で無効になる(シークレットを残しても裏口にならない)。
  */
-async function activeBootstrap(
-  deps: AccountsAuthDeps,
-  members: Member[]
-): Promise<{ id: string; password: string } | null> {
+async function activeBootstrapPassword(deps: AccountsAuthDeps, members: Member[]): Promise<string | null> {
   const password = deps.secrets?.get(BOOTSTRAP_PASSWORD_SECRET);
   if (!password || password.length < MIN_PASSWORD_LENGTH) return null;
   if (await hasLoginableAdmin(deps.storage, members)) return null;
-  return { id: deps.secrets?.get(BOOTSTRAP_ID_SECRET)?.trim() || DEFAULT_BOOTSTRAP_ID, password };
+  return password;
 }
 
 /** 排他の中で再確認したうえで、ブートストラップ管理者を作成(既存なら管理者化)してパスワードを設定する。 */
-async function createBootstrapAdmin(deps: AccountsAuthDeps, id: string, password: string): Promise<Member | null> {
+async function createBootstrapAdmin(deps: AccountsAuthDeps, password: string): Promise<Member | null> {
+  const id = BOOTSTRAP_ADMIN_ID;
   return withLock(deps, AUTH_LOCK_KEY, async () => {
     const members = await readMembers(deps.storage);
     if (await hasLoginableAdmin(deps.storage, members)) return null;
@@ -361,15 +358,14 @@ export async function login(
 ): Promise<LoginResult> {
   const invalid = new InvalidCredentialsError();
   const members = await readMembers(deps.storage);
-  const bootstrap = await activeBootstrap(deps, members);
+  // ブートストラップの対象は固定の管理者IDだけ
+  const bootstrapPassword = args.id === BOOTSTRAP_ADMIN_ID ? await activeBootstrapPassword(deps, members) : null;
   let member = members.find((m) => m.id === args.id) ?? null;
-  const target = attemptTarget(args.id, member !== null || bootstrap?.id === args.id);
+  const target = attemptTarget(args.id, member !== null || bootstrapPassword !== null);
   await assertNotLocked(deps, target.key);
 
-  const bootstrapMatch =
-    bootstrap !== null && bootstrap.id === args.id && constantTimeEquals(args.password, bootstrap.password);
-  if (bootstrapMatch) {
-    member = await createBootstrapAdmin(deps, bootstrap.id, bootstrap.password);
+  if (bootstrapPassword !== null && constantTimeEquals(args.password, bootstrapPassword)) {
+    member = await createBootstrapAdmin(deps, bootstrapPassword);
   } else {
     const credential = member ? await readCredential(deps.storage, args.id) : null;
     const hash = credential ? await deps.hasher.hash(args.password, credential.salt) : null;

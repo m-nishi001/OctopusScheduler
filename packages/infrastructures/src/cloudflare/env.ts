@@ -21,6 +21,4 @@ export interface CloudflareEnv {
   SIM_D1_LATENCY_MS?: string;
   /** 初回管理者のブートストラップ用パスワード(`wrangler secret put`)。管理者が1人でもログイン可能になれば無効。 */
   OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD?: string;
-  /** ブートストラップ管理者のID(任意。既定 admin)。 */
-  OCTOPUS_BOOTSTRAP_ADMIN_ID?: string;
 }

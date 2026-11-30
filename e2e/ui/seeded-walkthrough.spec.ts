@@ -7,13 +7,13 @@ import { expectQuizConsole, expectQuizStep } from "./helpers/quiz-console";
 
 /**
  * 第三者の目線の通しチェック(シード済みの環境向け)。
- * `npm run staging:up` / `npm run dev:stack` が用意した架空データだけを前提に、
+ * `npm run dev:stack` が用意した架空データだけを前提に、
  *   1. 参加者(スマホ)がログインして、ホーム・結果(サンプルの順位/当選履歴)を一通り見られる
  *   2. 管理者が、クイズ・ジャックポットの各管理画面・演出画面を開ける(空でなく、エラーも出ない)
  *   3. 管理端末の操作だけでクイズを出題 → 参加者が回答 → 結果発表 → 参加者の「結果」に反映される
  * ことを確認する。シード無しの環境(`npm run e2e` の既定)ではスキップされる。
  *
- *   結果タブの確認(1.)は `--with-results` でシードし、E2E_SEEDED_RESULTS=1 を足したときだけ動く。
+ *   結果タブの確認(1.)は `npm run dev:stack:results` でシードし、E2E_SEEDED_RESULTS=1 を足したときだけ動く。
  *   E2E_SEEDED=1 BASE=<URL> E2E_ADMIN_TOKEN=<管理者トークン> npx playwright test -c e2e/playwright.config.ts seeded-walkthrough
  *   画面を目で確かめたいときは E2E_SHOTS=<出力先> を足す。
  */
@@ -41,12 +41,12 @@ async function loginAs(browser: import("@playwright/test").Browser, request: API
 async function portalSession(request: APIRequestContext): Promise<{ id: string; name: string }> {
   const list = await adminRpc<Array<{ id: string; name: string; portal?: boolean; status: string }>>(request, "sessionHub_listSessions", undefined);
   const found = list.find((s) => s.portal && s.status !== "closed");
-  if (!found) throw new Error("ポータル公開中のセッションがありません(npm run staging:seed を実行してください)");
+  if (!found) throw new Error("ポータル公開中のセッションがありません(npm run dev:stack を起動してください)");
   return found;
 }
 
 test.describe("第三者の通しチェック(シード済みの環境)", () => {
-  // サンプルの順位・当選履歴が前提(`--with-results` でシードしたときだけ)
+  // サンプルの順位・当選履歴が前提(`npm run dev:stack:results` でシードしたときだけ)
   test("参加者: ログインしてホームと結果(順位・当選履歴)を見られる。結果は空でなく、自分の当選が目立つ", async ({ browser, request }) => {
     test.skip(!process.env.E2E_SEEDED_RESULTS, "結果つきのシードでのみ実行する(--with-results でシードし、E2E_SEEDED_RESULTS=1)");
     test.setTimeout(120_000);

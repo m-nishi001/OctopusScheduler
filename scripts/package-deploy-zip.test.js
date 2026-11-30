@@ -83,8 +83,10 @@ test("ウィザードと cf-env.js が読み込む・起動するスクリプト
     // 子プロセスで起動するもの
     for (const [, script] of text.matchAll(/join\(ROOT, "(scripts\/[^"]+\.js)"\)/g)) queue.push(script);
   }
-  assert.ok(seen.has("scripts/seed-test-data.js"));
+  assert.ok(seen.has("scripts/lib/npm-cli.js"));
   assert.deepEqual([...seen].filter((path) => !PACKAGE_FILES.includes(path)), []);
+  // Cloudflare の環境にサンプルデータは入れないので、シード用のスクリプトは配らない
+  assert.deepEqual(PACKAGE_FILES.filter((path) => /seed-|qr-login-url/.test(path)), []);
 });
 
 test("ビルドしていなければ作らない", () => {

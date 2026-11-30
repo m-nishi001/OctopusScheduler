@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyLifecyclePolicy, ensureLifecycle, ensureLifecycleAsync, isTransientAuthError, lifecycleArgs, lifecycleRemoveArgs, parseDeployUrl, parseSeedArgs, removeLegacyLifecycleAsync, renderBucketNotEmptyHelp, renderTimings, renderUpSummary, resolveBootstrapPassword, runWithRetry, runWithRetryAsync } from "./cf-env.js";
+import { join } from "node:path";
+import { applyLifecyclePolicy, ensureBootstrapSecrets, ensureBuiltIfSourceExists, ensureLifecycle, ensureLifecycleAsync, generateAdminPassword, isTransientAuthError, lifecycleArgs, lifecycleRemoveArgs, parseArgs, parseDeployUrl, removeLegacyLifecycleAsync, renderBucketNotEmptyHelp, renderDeploySummary, renderTimings, resolveDeployUrl, runWithRetry, runWithRetryAsync } from "./cf-env.js";
 import { ENVIRONMENTS } from "./lib/environments.js";
 
 const { dev, staging, prod } = ENVIRONMENTS;
@@ -11,34 +12,80 @@ test("parseDeployUrl: デプロイ出力から workers.dev の URL を取り出�
   assert.equal(parseDeployUrl("no url"), null);
 });
 
-test("renderUpSummary: Playwright を向けるコマンドと撤去の案内を含む", () => {
-  const text = renderUpSummary({
-    env: staging,
-    url: "https://x.workers.dev",
-    seed: { admin: { id: "admin", password: "pw", sessionToken: "tok" }, participants: { ids: ["test-user-01", "test-user-20"], password: "pu", loginKeys: { "test-user-01": "k01" } } },
+test("resolveDeployUrl: 独自ドメインを優先し、無ければデプロイ出力の workers.dev", () => {
+  const output = "  https://app.example-sub.workers.dev";
+  assert.equal(resolveDeployUrl({ domain: "app.example.test", output }), "https://app.example.test");
+  assert.equal(resolveDeployUrl({ domain: null, output }), "https://app.example-sub.workers.dev");
+  assert.equal(resolveDeployUrl({ domain: null, output: "no url" }), null);
+});
+
+test("renderDeploySummary: 初回は URL / ID / Password の3行と、再表示できない注意を出す", () => {
+  assert.deepEqual(renderDeploySummary({ url: "https://x.workers.dev", password: "Abc123" }).split("\n"), [
+    "",
+    "URL: https://x.workers.dev",
+    "ID: admin",
+    "Password: Abc123",
+    "※パスワードは再表示されません。控え損ねたら teardown して deploy し直してください。",
+    "",
+  ]);
+});
+
+test("renderDeploySummary: 登録済みなら変更なしと表示し、注意は出さない。URL が取れなければ案内する", () => {
+  assert.deepEqual(renderDeploySummary({ url: "https://x.workers.dev", password: null }).split("\n"), ["", "URL: https://x.workers.dev", "ID: admin", "Password: (設定済み・変更なし)", ""]);
+  assert.match(renderDeploySummary({ url: null, password: null }), /URL: \(デプロイ出力から取得できませんでした/);
+});
+
+test("generateAdminPassword: 20文字の英数字で、毎回違う", () => {
+  const passwords = Array.from({ length: 50 }, () => generateAdminPassword());
+  for (const password of passwords) assert.match(password, /^[A-Za-z0-9]{20}$/);
+  assert.equal(new Set(passwords).size, passwords.length);
+});
+
+test("generateAdminPassword: 62文字すべてが候補になる", () => {
+  let i = 0;
+  const all = generateAdminPassword(62, (max) => {
+    assert.equal(max, 62);
+    return i++;
   });
-  assert.match(text, /BASE=https:\/\/x\.workers\.dev/);
-  assert.match(text, /E2E_ADMIN_TOKEN=tok/);
-  assert.match(text, /staging:down/);
-  assert.match(text, /https:\/\/x\.workers\.dev\/#\/login\?id=test-user-01&key=k01/);
+  assert.equal(new Set(all).size, 62);
+  assert.match(all, /^[A-Za-z0-9]+$/);
 });
 
-test("renderUpSummary: 結果データの投入有無を要約に正しく出す(既定は含まない)", () => {
-  const base = {
-    env: staging,
-    url: "https://x.workers.dev",
-    seed: { admin: { id: "admin", password: "pw", sessionToken: "tok" }, participants: { ids: ["test-user-01"], password: "pu" } },
-    session: { name: "S", code: "123456", reused: false },
+test("parseArgs: --skip-build だけを受け付ける", () => {
+  assert.deepEqual(parseArgs([]), { skipBuild: false });
+  assert.deepEqual(parseArgs(["--skip-build"]), { skipBuild: true });
+  for (const arg of ["--no-seed", "--with-results", "--yes", "https://x.dev"]) assert.throws(() => parseArgs([arg]), /不明な引数/);
+});
+
+test("ensureBuiltIfSourceExists: ソース(apps/)があり、--skip-build でないときだけビルドする", () => {
+  const run = ({ source, skipBuild }) => {
+    const built = [];
+    const result = ensureBuiltIfSourceExists({ root: "/repo", skipBuild, exists: (path) => source && path === join("/repo", "apps"), runBuild: (root) => built.push(root) && 0 });
+    return { result, built };
   };
-  assert.match(renderUpSummary(base), /結果データは投入していません/);
-  assert.doesNotMatch(renderUpSummary(base), /サンプルの順位・当選履歴を投入済み/);
-  assert.match(renderUpSummary({ ...base, withResults: true }), /サンプルの順位・当選履歴を投入済み/);
+  assert.deepEqual(run({ source: true, skipBuild: false }), { result: true, built: ["/repo"] });
+  assert.deepEqual(run({ source: true, skipBuild: true }), { result: false, built: [] });
+  assert.deepEqual(run({ source: false, skipBuild: false }), { result: false, built: [] });
+  assert.throws(() => ensureBuiltIfSourceExists({ root: "/repo", exists: () => true, runBuild: () => 1 }), /npm run build に失敗/);
 });
 
-test("parseSeedArgs: 既定は結果を含まず、--with-results で含む。不明なフラグは拒否する", () => {
-  assert.deepEqual(parseSeedArgs([]), { withResults: false, noSeed: false, positional: [] });
-  assert.deepEqual(parseSeedArgs(["https://x.dev", "--with-results"]), { withResults: true, noSeed: false, positional: ["https://x.dev"] });
-  assert.throws(() => parseSeedArgs(["--bogus"]), /不明な引数/);
+test("ensureBootstrapSecrets: パスワードの Secret が未登録のときだけ、採番して登録した値を返す", () => {
+  const run = (names) => {
+    const puts = [];
+    const password = ensureBootstrapSecrets({ list: () => JSON.stringify(names.map((name) => ({ name, type: "secret_text" }))), put: (...args) => puts.push(args) }, () => "generated");
+    return { password, puts };
+  };
+  assert.deepEqual(run([]), { password: "generated", puts: [["OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD", "generated"]] });
+  assert.deepEqual(run(["OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD"]), { password: null, puts: [] });
+});
+
+test("ensureBootstrapSecrets: 一覧を取得できなければ、登録せずに例外にする", () => {
+  const puts = [];
+  const list = () => {
+    throw new Error("fetch failed");
+  };
+  assert.throws(() => ensureBootstrapSecrets({ list, put: (...args) => puts.push(args) }), /確認できなかったため、登録していません[\s\S]*fetch failed/);
+  assert.deepEqual(puts, []);
 });
 
 test("lifecycleArgs: dev のバケットに1日で自動削除するルールを付ける", () => {
@@ -147,40 +194,13 @@ test("renderTimings: ステップ名と秒数、全体を出す", () => {
   const out = renderTimings(
     [
       ["deploy", 12345],
-      ["seed", 800],
+      ["secret", 800],
     ],
     13000
   );
   assert.match(out, /deploy\s*: 12\.3s/);
-  assert.match(out, /seed\s*: 0\.8s/);
+  assert.match(out, /secret\s*: 0\.8s/);
   assert.match(out, /全体\s*: 13\.0s/);
-});
-
-test("parseSeedArgs: prod は常に空なので --with-results / --no-seed を拒否する", () => {
-  assert.throws(() => parseSeedArgs(["--with-results"], prod), /prod/);
-  assert.throws(() => parseSeedArgs(["--no-seed"], prod), /prod/);
-  assert.throws(() => parseSeedArgs(["--yes"], prod), /不明な引数/);
-  assert.deepEqual(parseSeedArgs([], prod), { withResults: false, noSeed: false, positional: [] });
-  assert.equal(parseSeedArgs(["--with-results"], dev).withResults, true);
-});
-
-test("renderUpSummary: 環境名が見出し・撤去/再投入の案内に出る。prod には撤去の案内を出さない", () => {
-  const seed = { admin: { id: "admin", password: "pw", sessionToken: "tok" }, participants: { ids: ["test-user-01"], password: "pu" } };
-  const session = { name: "S", code: "123456", reused: false };
-  const text = renderUpSummary({ env: dev, url: "https://x.workers.dev", seed, session });
-  assert.match(text, /=== dev 起動完了 ===/);
-  assert.match(text, /npm run dev:down/);
-  assert.match(text, /npm run dev:seed/);
-  const blank = renderUpSummary({ env: prod, url: "https://x.workers.dev", blank: { adminId: "admin", generatedPassword: null } });
-  assert.match(blank, /=== prod 起動完了\(テストデータなし\) ===/);
-  assert.doesNotMatch(blank, /prod:down/);
-});
-
-test("resolveBootstrapPassword: 環境変数を優先し、required のときは無いと拒否する(ランダム生成しない)", () => {
-  assert.deepEqual(resolveBootstrapPassword({ OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD: "longenough" }, () => "r"), { password: "longenough", generated: false });
-  assert.deepEqual(resolveBootstrapPassword({}, () => "rand"), { password: "rand", generated: true });
-  assert.throws(() => resolveBootstrapPassword({}, () => "rand", { required: true }), /OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD/);
-  assert.throws(() => resolveBootstrapPassword({ OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD: "short" }, () => "r", { required: true }), /8文字/);
 });
 
 test("lifecycleRemoveArgs: 旧 staging-autoclean ルールを外す", () => {
@@ -211,8 +231,8 @@ test("renderBucketNotEmptyHelp: バケット名と3つの手順を示し、自�
     const out = renderBucketNotEmptyHelp(env);
     assert.ok(out.includes(env.bucket));
     for (const step of ["1. ", "2. ", "3. "]) assert.ok(out.includes(step));
-    assert.ok(out.includes(`npm run ${env.name}:down`));
-    // npm を使わない人向けに、セットアップの削除メニューも案内する(dev はメニューに無い)
+    assert.ok(out.includes(`npm run teardown:${env.name}`));
+    // 配布 ZIP には npm scripts が無いので、セットアップの削除メニューも案内する(dev はメニューに無い)
     assert.equal(out.includes("メニュー「3. 環境を削除する」"), env.name !== "dev");
     assert.equal(out.includes("1日で自動削除"), Boolean(env.autoclean));
   }
