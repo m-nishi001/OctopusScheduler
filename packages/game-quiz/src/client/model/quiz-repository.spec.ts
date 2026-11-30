@@ -70,6 +70,28 @@ describe("QuizRepository", () => {
     expect(await repo.getQuizById("nope")).toBeNull();
   });
 
+  it("端末にまだ無いファイルを持つクイズを編集して保存しても、参照は残り、サーバーのファイルは消えない", async () => {
+    await repo.saveQuiz(
+      makeQuiz({
+        options: [{ no: 1, text: "A", color: "red", image: new File(["one"], "one.png", { type: "image/png" }) }],
+        bgm: new File(["bgm"], "bgm.mp3", { type: "audio/mpeg" }),
+        settings: { correctBgm: null, prizeImage: new File(["prize"], "prize.png", { type: "image/png" }), prizeName: "", prizeBgm: null, introBgm: null, rankingBgm: null },
+      })
+    );
+    await sync(repo);
+    const uploaded = await server.blobCount();
+    await new LocalStorageService("quiz-game-blobs", "Blobs").clear(); // ファイルの取得がまだ(失敗し続けている)端末
+
+    const loaded = (await repo.getAllQuizzes())[0];
+    expect(loaded.bgm).toBeNull();
+    await repo.saveQuiz(new Quiz({ ...loaded, title: "編集後" }));
+    await runner.run(repo.listSyncTargets());
+
+    const saved = JSON.parse((await server.api.getRecord()).json!).data.quizzes[0];
+    expect(saved).toMatchObject({ title: "編集後", bgm: "bgm.mp3", options: [{ image: "one.png" }], settings: { prizeImage: "prize.png" } });
+    expect(await server.blobCount()).toBe(uploaded);
+  });
+
   it("画像はハッシュで参照され、同期でサーバーにファイルが上がる(一覧より先)", async () => {
     await repo.saveQuiz(makeQuiz({ options: [{ no: 1, text: "A", color: "red", image: img("one") }], bgm: img("bgm") as any }));
     expect((await sync(repo)).map((r) => r.result)).toEqual(["pushed"]);

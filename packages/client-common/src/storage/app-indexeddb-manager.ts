@@ -5,7 +5,7 @@
  * 状態は、別のデータベース(`octopus-app-meta`)の1件のレコード。
  * - 消し始める前に `wiping: true` を書く。全部消せたときだけ `wiping: false` と新しい instanceId を書く。
  *   途中で失敗・タイムアウトしたら `wiping` のまま残り、同期はすべて止まる(古いデータをサーバーへ送らない)。
- * - 消すたびに `epoch` を変える。同期の対象ごとに、いまの `epoch` で一度同期が成功するまでは、サーバー側を正とする。
+ * - 消すたびに `epoch` を変える。同期の対象ごとに、いまの `epoch` で一度レコードをサーバーと合わせるまでは、サーバー側を正とする。
  */
 import { LocalStorageService } from "./local-storage-service";
 
@@ -45,7 +45,7 @@ export function needsReset(state: DeviceDataState | null, instanceId: string): b
 /** 同期してよいか。`blocked` は同期しない。`prefer-remote` は、両方にレコードがあればサーバー側を採る。 */
 export type SyncGuardMode = "blocked" | "prefer-remote" | "normal";
 
-/** 状態と、その対象を最後に同期できたときの `epoch` から、同期のしかたを決める。一度も消していない端末は `normal`。 */
+/** 状態と、その対象のレコードを最後に合わせたときの `epoch` から、同期のしかたを決める。一度も消していない端末は `normal`。 */
 export function syncGuardMode(state: DeviceDataState | null, syncedEpoch: string | undefined): SyncGuardMode {
   if (state === null) return "normal";
   if (state.wiping) return "blocked";
@@ -72,7 +72,7 @@ const writeState = (state: DeviceDataState) => meta().save(STATE_KEY, state);
 
 export interface SyncGuard {
   mode: SyncGuardMode;
-  /** `prefer-remote` の対象の同期が成功したら呼ぶ。判定のあとに端末のデータが消されていたら、印は外れない(`epoch` が違う)。 */
+  /** `prefer-remote` の対象のレコードを合わせ終えたら呼ぶ。判定のあとに端末のデータが消されていたら、印は外れない(`epoch` が違う)。 */
   complete(): Promise<void>;
 }
 

@@ -1,10 +1,14 @@
 import "reflect-metadata";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FixedConcurrencyPolicy } from "@octopus/infrastructures/testing";
+import { FixedConcurrencyPolicy, InMemoryKeyValueStorage, createFakeBlobApiClient } from "@octopus/infrastructures/testing";
+import { createHashedBlobStore, StorageModule } from "@octopus/infrastructures/compositions";
 import { LocalStorageService } from "@octopus/client-common/storage/local-storage-service";
 import { APP_META_DB } from "@octopus/client-common/storage/app-indexeddb-manager";
 import { resolveSyncAction } from "../conflict-resolution";
 import { SyncRunner } from "../sync-runner";
+import { BlobRecordStore } from "../blob-record-store";
+import { blobRecordSyncTarget, textBlobRecordRemote } from "../blob-record-sync-target";
+import { HashedBlobStore, withHashedBlobs } from "../hashed-blobs";
 import type { SyncSnapshot, SyncTarget } from "../sync-target";
 
 const meta = new LocalStorageService(APP_META_DB, "meta");
@@ -60,20 +64,69 @@ describe("SyncRunner の最初の取り込みのガード", () => {
     expect((await run(second.target)).result).toBe("pushed");
   });
 
-  it("通信の失敗・取り込み後のファイル取得の失敗では、印は外れない", async () => {
-    const offline = makeTarget(newerLocal, olderRemote, {
-      getRemote: async () => {
-        throw new Error("network");
-      },
-    });
-    expect((await run(offline.target)).result).toBe("failed");
-    const noFiles = makeTarget(newerLocal, olderRemote, {
-      afterSync: async () => {
-        throw new Error("blob");
-      },
-    });
-    expect((await run(noFiles.target)).result).toBe("failed");
+  it("レコードの読み出し・取り込み・送信に失敗したら、印は外れない", async () => {
+    const fail = async () => {
+      throw new Error("network");
+    };
+    for (const target of [
+      makeTarget(newerLocal, olderRemote, { getRemote: fail }),
+      makeTarget(newerLocal, olderRemote, { pull: fail }),
+      makeTarget(newerLocal, null, { push: fail }),
+    ]) {
+      expect((await run(target.target)).result).toBe("failed");
+    }
     expect((await run(makeTarget(newerLocal, olderRemote).target)).result).toBe("pulled");
+  });
+
+  it("取り込んだあとのファイルの取得が失敗し続けても印は外れ、そのあとの編集は送られる。サーバーのファイルは消えない", async () => {
+    const server = createHashedBlobStore(StorageModule.Quiz);
+    const deps = { storage: new InMemoryKeyValueStorage() };
+    const client = createFakeBlobApiClient(server, deps);
+    const route = { module: StorageModule.Quiz, gasPut: "putBlob", gasGet: "getBlob" };
+    const file = new Blob(["server-file"], { type: "image/png" });
+    const hash = "a".repeat(32);
+    await client.putBlob(route, hash, file);
+    const recordArgs = { fileName: "list.json" };
+    const hashesOf = (data: unknown) => (data as { files: string[] }).files;
+    type Data = { title: string; files: string[] };
+    await server.saveRecord(deps, { ...recordArgs, json: JSON.stringify({ updatedAt: 100, data: { title: "サーバー", files: [hash] } }) }, hashesOf);
+
+    await new LocalStorageService("test-guard", "List").clear();
+    await new LocalStorageService("test-guard-blobs", "Blobs").clear();
+    const store = new BlobRecordStore<Data>("test-guard", "List");
+    await store.update(() => ({ title: "取り込み前の編集", files: [] }));
+    const target = withHashedBlobs(
+      blobRecordSyncTarget(
+        "list",
+        store,
+        textBlobRecordRemote<Data>({
+          read: async () => (await server.getRecord(deps, recordArgs)).json,
+          write: (json) => server.saveRecord(deps, { ...recordArgs, json }, hashesOf),
+        })
+      ),
+      {
+        local: new HashedBlobStore("test-guard-blobs", "Blobs"),
+        remote: {
+          exists: async (hashes) => (await server.exists(deps, { hashes })).existing,
+          put: (h, blob) => client.putBlob(route, h, blob),
+          // ファイルの取得だけが、ずっと失敗する
+          get: async () => {
+            throw new Error("download failed");
+          },
+        },
+        hashesOf: (data) => data.files,
+      }
+    );
+    const sync = async () => (await new SyncRunner(new FixedConcurrencyPolicy(1)).run([target as SyncTarget])).results[0];
+
+    expect(await sync()).toMatchObject({ result: "failed", error: "download failed" });
+    expect((await store.read())!.data.title).toBe("サーバー");
+
+    await store.update((current) => ({ ...current!, title: "取り込み後の編集" }));
+    expect(await sync()).toMatchObject({ result: "failed", error: "download failed" });
+    expect((await store.read())!.data.title).toBe("取り込み後の編集");
+    expect(JSON.parse((await server.getRecord(deps, recordArgs)).json!).data).toEqual({ title: "取り込み後の編集", files: [hash] });
+    expect((await server.exists(deps, { hashes: [hash] })).existing).toEqual([hash]);
   });
 
   it("取り込みを書かなかった(途中で編集された)ときは、次もサーバー側を採る", async () => {

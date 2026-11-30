@@ -120,9 +120,10 @@ export class SyncRunner {
           result = "skipped";
           break;
       }
-      await target.afterSync?.();
-      // サーバー側を正とするのは、最初の同期が成功するまで。取り込みを書かなかったときは続ける。
+      // サーバー側を正とするのは、レコードを合わせ終える(取り込んだ・送った・合わせるものが無い)まで。
+      // そのあとの端末の編集はサーバーのレコードが元なので、このあとのファイルの取得が失敗しても印は外す。取り込みを書かなかったときは続ける。
       if (guard.mode === "prefer-remote" && applied) await guard.complete();
+      await target.afterSync?.();
       summary.results.push({ id: target.id, kind: target.kind, result });
     } catch (e) {
       summary.results.push({
