@@ -19,6 +19,10 @@ import { SoundSystemToken } from "./control/media/audio";
 import { registerEventHandlers } from "./ui/composables/register-event-handlers";
 import { setupHostAgent } from "./control/session/host-agent-setup";
 import { createSessionDrawPool } from "./control/session/event-host";
+import { purgeLegacyLocalStorage } from "@octopus/client-common/storage/client-storage-cleanup";
+
+// 以前の版が localStorage に残したトークンなどを消す(いまは sessionStorage に持つ)。
+purgeLegacyLocalStorage();
 
 // Register app-specific DI
 Container.register();

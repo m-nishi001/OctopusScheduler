@@ -20,14 +20,14 @@ function browserStorage(): EntryStorage {
   return {
     get: (key) => {
       try {
-        return localStorage.getItem(key);
+        return sessionStorage.getItem(key);
       } catch {
         return null;
       }
     },
     set: (key, value) => {
       try {
-        localStorage.setItem(key, value);
+        sessionStorage.setItem(key, value);
       } catch {
         // 保存できなくても、エントリー自体は有効（リロード後の「済み」表示が遅れるだけ）
       }
@@ -70,7 +70,7 @@ export interface EntryState {
 
 /**
  * イベントのエントリー（参加受付）。受付中に押すと回答ラウンドに回答し、サーバー側で1人1回に数えられる。
- * エントリー済みはブラウザに（メンバーごとに）保存し、リロードしても「済み」の表示が残る。
+ * エントリー済みはタブごとの保存先（sessionStorage）に（メンバーごとに）保存し、リロードしても「済み」の表示が残る（タブを閉じると消える）。
  * 保存するのは「エントリーしたときの、自分の取り消し回数」。運営がエントリーを取り消すと、ホストが公開する回数が増えて食い違うので、
  * 「済み」が外れ、もう一度エントリーできる(サーバーの状態とずれたまま「済み」が残らない)。
  * 受付を締め切った/再開したは、ホストが公開するイベントの状態（entry.open）で全員の画面に反映される。
@@ -81,7 +81,7 @@ export interface EntryOptions {
   storage?: EntryStorage;
 }
 
-/** イベントのエントリー(参加受付)。受付中に押すと回答ラウンドに回答し、サーバー側で1人1回に数える。エントリー済みはメンバーごとに端末に保存する。 */
+/** イベントのエントリー(参加受付)。受付中に押すと回答ラウンドに回答し、サーバー側で1人1回に数える。エントリー済みはメンバーごとにタブへ保存する。 */
 export function useEntry(session: PortalSession, options: EntryOptions): EntryState {
   const storage = options.storage ?? browserStorage();
   const entry = computed(() => session.event.value?.entry ?? null);
@@ -95,7 +95,7 @@ export function useEntry(session: PortalSession, options: EntryOptions): EntrySt
   const autoEntered = computed(() => isAutoEntered(session.event.value));
   /** 自分のエントリーが取り消された回数(ホストが公開する)。 */
   const cancelCount = computed(() => cancelCountOf(entry.value, options.memberId()));
-  /** 端末に保存してある、エントリーしたときの取り消し回数。エントリーしていなければ null。 */
+  /** このタブに保存してある、エントリーしたときの取り消し回数。エントリーしていなければ null。 */
   const enteredAt = ref<number | null>(null);
   const entered = computed(() => enteredAt.value !== null && enteredAt.value === cancelCount.value);
   const cancelled = computed(() => enteredAt.value !== null && enteredAt.value !== cancelCount.value);

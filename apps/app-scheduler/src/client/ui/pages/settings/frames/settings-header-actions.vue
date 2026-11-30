@@ -34,7 +34,8 @@ async function onSignOut() {
 }
 
 function openExecute() {
-    // hash history のため、href は #/execute 形式になる
+    // hash history のため、href は #/execute 形式になる。
+    // noopener を付けない: ログイン情報(sessionStorage)は、opener のある別タブにだけコピーされる。
     window.open(router.resolve('/execute').href, '_blank');
 }
 

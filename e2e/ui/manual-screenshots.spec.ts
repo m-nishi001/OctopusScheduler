@@ -519,7 +519,7 @@ async function liveDevice(browser: Parameters<typeof newDevice>[0], kind: "phone
   if (signedIn) {
     await context.addInitScript((token) => {
       try {
-        if (!localStorage.getItem("octopus-session-token")) localStorage.setItem("octopus-session-token", token);
+        if (!sessionStorage.getItem("octopus-session-token")) sessionStorage.setItem("octopus-session-token", token);
       } catch {
         // 保存できない環境では未ログインのまま進む
       }

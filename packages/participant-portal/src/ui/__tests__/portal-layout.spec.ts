@@ -20,8 +20,8 @@ vi.mock("@octopus/session-hub", async (importOriginal) => {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_700_000_000_000);
-  // エントリー済みの保存（localStorage）が、同じIDを使うテストへ持ち越されないようにする
-  localStorage.clear();
+  // エントリー済みの保存（sessionStorage）が、同じIDを使うテストへ持ち越されないようにする
+  sessionStorage.clear();
 });
 afterEach(() => vi.useRealTimers());
 

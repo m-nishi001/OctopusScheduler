@@ -110,7 +110,7 @@ test.describe("受付QRでのログイン", () => {
     const d = await newDevice(browser, { mobile: true });
     await d.page.goto(qrUrl(id, await issueLoginKey(request, id)));
     await expect(d.page.getByTestId("home-greeting")).toBeVisible();
-    const token = (await d.page.evaluate(() => localStorage.getItem("octopus-session-token")))!;
+    const token = (await d.page.evaluate(() => sessionStorage.getItem("octopus-session-token")))!;
     const session = async () => {
       const res = await d.page.request.post("/rpc", { data: { name: "accounts_getSession", args: { token } } });
       return (await res.json()).data as { member: { id: string } } | null;
@@ -158,7 +158,7 @@ test.describe("役割ごとの入口", () => {
     const d = await newDevice(browser, { mobile: true });
     await d.page.goto(qrUrl(id, keys.get(id)!));
     await expect(d.page.getByTestId("home-greeting")).toBeVisible();
-    const token = await d.page.evaluate(() => localStorage.getItem("octopus-session-token"));
+    const token = await d.page.evaluate(() => sessionStorage.getItem("octopus-session-token"));
     expect(token).toBeTruthy();
     for (const name of ["accounts_listAccounts", "accounts_issueLoginKeys", "accounts_revokeLoginKeys", "accounts_setPassword", "sessionHub_listSessions"]) {
       const res = await d.page.request.post("/rpc", { data: { name, args: { __octopusAuth: token, args: { id, ids: [id], password: "hacked-password-1" } } } });

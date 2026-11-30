@@ -62,7 +62,7 @@ async function sameScreenSecondDevice(request: APIRequestContext, sessionId: str
 type SecondDevice = Awaited<ReturnType<typeof sameScreenSecondDevice>>;
 
 const waitHostApplied = (host: Page, seq: number) =>
-  host.waitForFunction((expected) => JSON.parse(localStorage.getItem("octopus.session.host") ?? "{}").appliedSeq >= expected, seq);
+  host.waitForFunction((expected) => JSON.parse(sessionStorage.getItem("octopus.session.host") ?? "{}").appliedSeq >= expected, seq);
 
 async function waitSettled(admin: Page): Promise<void> {
   await expect(nextButton(admin)).toBeEnabled({ timeout: 60_000 });
