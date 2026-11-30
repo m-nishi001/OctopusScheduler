@@ -17,6 +17,7 @@ import type { IApiClient } from "@octopus/infrastructures/interfaces";
 import { IQuizGameApiToken, QUIZ_BLOB_ROUTE, quizMediaNames, quizRecordHashes } from "../../server/quiz-api-contract";
 import type { QuizGameApi, QuizMediaInfo, QuizRecord, QuizRecordEntry } from "../../server/quiz-api-contract";
 import { Quiz } from "./quiz";
+import type { QuizFileSlot, UnloadedFiles } from "./quiz";
 import { asQuizRecord, changeQuizRecord } from "./quiz-record";
 
 const RECORD_SYNC_KIND = "quizzes";
@@ -144,8 +145,10 @@ export class QuizRepository {
    */
   private async toEntry(q: Quiz): Promise<{ entry: QuizRecordEntry; staged: Map<string, QuizMediaInfo> }> {
     const staged = new Map<string, QuizMediaInfo>();
-    const refOf = async (blob: Blob | null | undefined): Promise<string | null> => {
-      if (!blob) return null;
+    const { media } = await this.readRecord();
+    const refOf = async (blob: Blob | null | undefined, unloaded?: string): Promise<string | null> => {
+      // 読み込んだときに端末に無かったファイルは、選び直されていなければ参照を残す(一覧から外れていれば残さない)
+      if (!blob) return unloaded && media[unloaded] ? unloaded : null;
       const hash = await hashBlob(blob);
       const name = blob instanceof File && blob.name ? blob.name : `${hash}${extensionOfMime(blob.type)}`;
       const prev = staged.get(name);
@@ -159,18 +162,18 @@ export class QuizRepository {
       id: q.id,
       title: q.title,
       question: q.question,
-      options: await Promise.all(q.options.map(async (o) => ({ no: o.no, text: o.text, color: o.color, image: await refOf(o.image) }))),
+      options: await Promise.all(q.options.map(async (o) => ({ no: o.no, text: o.text, color: o.color, image: await refOf(o.image, o.unloadedImage) }))),
       correctNo: q.correctNo,
       timeLimit: q.timeLimit,
-      bgm: await refOf(q.bgm),
+      bgm: await refOf(q.bgm, q.unloaded?.bgm),
       settings: s
         ? {
-            correctBgm: await refOf(s.correctBgm),
-            prizeImage: await refOf(s.prizeImage),
+            correctBgm: await refOf(s.correctBgm, q.unloaded?.correctBgm),
+            prizeImage: await refOf(s.prizeImage, q.unloaded?.prizeImage),
             prizeName: s.prizeName ?? "",
-            prizeBgm: await refOf(s.prizeBgm),
-            introBgm: await refOf(s.introBgm),
-            rankingBgm: await refOf(s.rankingBgm),
+            prizeBgm: await refOf(s.prizeBgm, q.unloaded?.prizeBgm),
+            introBgm: await refOf(s.introBgm, q.unloaded?.introBgm),
+            rankingBgm: await refOf(s.rankingBgm, q.unloaded?.rankingBgm),
           }
         : undefined,
     };
@@ -179,32 +182,40 @@ export class QuizRepository {
 
   /** まだ手元に無いファイル(同期の途中)は null のまま返す。ファイルは名前を持つ `File` で返す(保存し直しても同じ名前で参照される)。 */
   private async fromEntry(e: QuizRecordEntry, media: Readonly<Record<string, QuizMediaInfo>>): Promise<Quiz> {
-    const blobOf = async (name: string | null | undefined): Promise<Blob | null> => {
+    const unloaded: UnloadedFiles = {};
+    const blobOf = async (name: string | null | undefined, onMissing?: (name: string) => void): Promise<Blob | null> => {
       const info = name ? media[name] : undefined;
       const blob = info ? await this.blobs.get(info.hash) : null;
+      if (info && !blob) onMissing?.(name!);
       return blob ? new File([blob], name!, { type: info!.mime || blob.type }) : null;
     };
+    const slot = (key: QuizFileSlot, name: string | null | undefined) => blobOf(name, (missing) => (unloaded[key] = missing));
     const s = e.settings;
     return new Quiz({
       id: e.id,
       title: e.title,
       question: e.question,
       options: await Promise.all(
-        e.options.map(async (o) => ({ no: o.no, text: o.text, color: o.color, image: await blobOf(o.image) }))
+        e.options.map(async (o) => {
+          let unloadedImage: string | undefined;
+          const image = await blobOf(o.image, (missing) => (unloadedImage = missing));
+          return { no: o.no, text: o.text, color: o.color, image, unloadedImage };
+        })
       ),
       correctNo: e.correctNo,
       timeLimit: e.timeLimit,
-      bgm: await blobOf(e.bgm),
+      bgm: await slot("bgm", e.bgm),
       settings: s
         ? {
-            correctBgm: await blobOf(s.correctBgm),
-            prizeImage: await blobOf(s.prizeImage),
+            correctBgm: await slot("correctBgm", s.correctBgm),
+            prizeImage: await slot("prizeImage", s.prizeImage),
             prizeName: s.prizeName,
-            prizeBgm: await blobOf(s.prizeBgm),
-            introBgm: await blobOf(s.introBgm),
-            rankingBgm: await blobOf(s.rankingBgm),
+            prizeBgm: await slot("prizeBgm", s.prizeBgm),
+            introBgm: await slot("introBgm", s.introBgm),
+            rankingBgm: await slot("rankingBgm", s.rankingBgm),
           }
         : undefined,
+      unloaded,
     });
   }
 }

@@ -107,7 +107,7 @@ export async function startFakeWorker() {
         return failure("Invalid id or password");
       }
       state.loginFailures = 0;
-      return JSON.stringify({ status: "success", data: { token: TOKEN, member } });
+      return JSON.stringify({ status: "success", data: { token: TOKEN, member, instanceId: "fake-instance" } });
     }
     // 本物と同じく、誰でも呼べて、無効なトークンでも成功する
     if (name === "accounts_logout") return respond(() => undefined);

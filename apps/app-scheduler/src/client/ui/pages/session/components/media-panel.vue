@@ -160,11 +160,11 @@ const folderInput = ref('');
 const intervalSec = ref(5);
 const transition = ref<'fade' | 'slide'>('fade');
 
-/** フェードアウトの秒数。この端末の便利設定として、localStorage に残す(読み書きできなくても動く)。 */
+/** フェードアウトの秒数。このタブの便利設定として、sessionStorage に残す(読み書きできなくても動く)。 */
 const FADE_STORAGE_KEY = 'media-panel.fadeSec';
 function readStoredFade(): number {
     try {
-        const stored = localStorage.getItem(FADE_STORAGE_KEY);
+        const stored = sessionStorage.getItem(FADE_STORAGE_KEY);
         if (stored === null) return DEFAULT_FADE_SEC;
         const value = Number(stored);
         return Number.isFinite(value) && value >= 0 && value <= MAX_FADE_SEC ? value : DEFAULT_FADE_SEC;
@@ -180,7 +180,7 @@ const effectiveFadeSec = computed(() => {
 });
 watch(effectiveFadeSec, (value) => {
     try {
-        localStorage.setItem(FADE_STORAGE_KEY, String(value));
+        sessionStorage.setItem(FADE_STORAGE_KEY, String(value));
     } catch {
         // 保存できなくても、そのまま使える
     }

@@ -28,7 +28,7 @@ function mountPanel(options: { canSend?: boolean; loadMetas?: () => Promise<Driv
 const find = (wrapper: ReturnType<typeof mount>, id: string) => wrapper.find(`[data-testid="${id}"]`);
 
 beforeEach(() => {
-  localStorage.clear();
+  sessionStorage.clear();
   toasts.value = [];
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
@@ -311,7 +311,7 @@ describe("media-panel: フェード秒", () => {
     expect(issue).toHaveBeenLastCalledWith("media", "stop", { fadeSec: 2 });
   });
 
-  it("秒数はこの端末に残り、次に開いたときも使われる。保存先が使えなくても動く", async () => {
+  it("秒数はこのタブに残り(sessionStorage)、開き直したときも使われる。保存先が使えなくても動く", async () => {
     const first = mountPanel();
     await flushPromises();
     await find(first.wrapper, "media-fade-sec").setValue("5");

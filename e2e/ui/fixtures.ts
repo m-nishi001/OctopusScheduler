@@ -17,7 +17,7 @@ export interface Device {
   page: Page;
 }
 
-/** 別端末を1つ作る。signedIn なら管理者のセッショントークンを localStorage に入れて開始する(ログイン維持の再現)。 */
+/** 別端末を1つ作る。signedIn なら管理者のセッショントークンを sessionStorage に入れて開始する(ログイン維持の再現)。使ったことのある端末にする。 */
 export async function newDevice(
   browser: Browser,
   options: { signedIn?: boolean; mobile?: boolean; projector?: boolean } = {}
@@ -26,16 +26,34 @@ export async function newDevice(
   if (options.signedIn) {
     await context.addInitScript((token) => {
       try {
-        if (!localStorage.getItem("octopus-session-token")) localStorage.setItem("octopus-session-token", token);
+        if (!sessionStorage.getItem("octopus-session-token")) sessionStorage.setItem("octopus-session-token", token);
       } catch {
         // 保存できない環境では未ログインのまま進む
       }
     }, ADMIN_TOKEN);
+    await prepareKnownDevice(context);
   }
   const page = await context.newPage();
   // 想定外のエラーを見逃さないため、ページ内の例外とコンソールエラーを集める
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   return { context, page };
+}
+
+/**
+ * 端末を「このサーバー環境で使っていて、最初の取り込みも済んでいる」状態にする。記録が無い端末は、アプリがログインの確認で
+ * データを消し、同期の対象ごとの最初の同期が終わるまでサーバー側を正とする。そのままだと、テストが画面で編集したり端末へ
+ * データを入れたりする時機で結果が変わる。新しい端末の扱いは client-storage-lifecycle.spec.ts で確かめる。
+ * アプリが動かないように、同じオリジンの空のページで記録する。
+ */
+async function prepareKnownDevice(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  await page.route("**/__e2e_blank", (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>blank</title>" }));
+  await page.goto("/__e2e_blank");
+  const { instanceId } = await adminRpc<{ instanceId: string }>(page.request, "accounts_getSession", { token: ADMIN_TOKEN });
+  const epoch = "e2e-known-device";
+  await seedStore(page, META_DB, META_STORE, [{ id: "state", value: { epoch, instanceId, wiping: false } }]);
+  await markFirstPulled(page);
+  await page.close();
 }
 
 export const errors: string[] = [];
@@ -124,6 +142,59 @@ export const publishPortal = (request: APIRequestContext, sessionId: string, pub
 /** 現在のハッシュルート(例: "/jackpot-opening")。 */
 export async function route(page: Page): Promise<string> {
   return page.evaluate(() => location.hash.replace(/^#/, ""));
+}
+
+/** 同期の対象(アプリの `SyncTarget` の id)の全部。 */
+const SYNC_TARGET_IDS = ["asset", "jackpot", "member-extras", "quizzes"];
+const META_DB = "octopus-app-meta";
+const META_STORE = "meta";
+
+/** アプリが記録している、この端末の状態(まだ無ければ null)。 */
+export function readDeviceState(page: Page): Promise<{ epoch: string; instanceId: string | null; wiping: boolean } | null> {
+  return readStoreValue(page, META_DB, META_STORE, "state");
+}
+
+/** この端末の確認(古いデータの消去)が終わるまで待ち、すべての同期の対象を「最初の取り込み済み」にする。 */
+export async function markFirstPulled(page: Page): Promise<void> {
+  await expect.poll(async () => (await readDeviceState(page))?.instanceId ?? null).not.toBeNull();
+  const { epoch } = (await readDeviceState(page))!;
+  await seedStore(page, META_DB, META_STORE, SYNC_TARGET_IDS.map((id) => ({ id: `synced:${id}`, value: epoch })));
+}
+
+/** localforage の形式(`{data, updatedAt}`)で保存された値の中身を読む。DB・ストア・キーが無ければ null(DB は作らない)。 */
+export function readStoreValue<T>(page: Page, dbName: string, storeName: string, key: string): Promise<T | null> {
+  return page.evaluate(
+    async ({ dbName, storeName, key }) => {
+      const db = await new Promise<IDBDatabase | null>((resolve, reject) => {
+        const req = indexedDB.open(dbName);
+        let absent = false;
+        req.onupgradeneeded = (event) => {
+          if (event.oldVersion === 0) {
+            absent = true;
+            req.transaction?.abort();
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = (event) => {
+          event.preventDefault();
+          if (absent) resolve(null);
+          else reject(req.error);
+        };
+      });
+      if (!db) return null;
+      try {
+        if (!db.objectStoreNames.contains(storeName)) return null;
+        return await new Promise<unknown>((resolve, reject) => {
+          const req = db.transaction(storeName, "readonly").objectStore(storeName).get(key);
+          req.onsuccess = () => resolve(req.result?.data ?? null);
+          req.onerror = () => reject(req.error);
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { dbName, storeName, key }
+  ) as Promise<T | null>;
 }
 
 /**

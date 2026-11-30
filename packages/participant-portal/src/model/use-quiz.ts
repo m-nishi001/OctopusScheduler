@@ -14,14 +14,14 @@ function browserStorage(): QuizStorage {
   return {
     get: (key) => {
       try {
-        return localStorage.getItem(key);
+        return sessionStorage.getItem(key);
       } catch {
         return null;
       }
     },
     set: (key, value) => {
       try {
-        localStorage.setItem(key, value);
+        sessionStorage.setItem(key, value);
       } catch {
         // 保存できなくても回答自体は有効（リロード後の「回答済み」表示が遅れるだけ）
       }
@@ -78,7 +78,7 @@ export interface QuizOptions {
 /**
  * クイズ（回答ラウンド）の参加者側。出題の表示・残り時間・回答・正誤の表示を持つ。
  * 回答は1人1件（別の端末でも）で、受付中（制限時間内）なら何度でも選び直せる。最後に選んだものが採用される。
- * 回答はブラウザに（メンバーごとに）保存し、リロードしても残る。
+ * 回答はタブごとの保存先（sessionStorage）に（メンバーごとに）保存し、リロードしても残る（タブを閉じると消える）。
  * 締切の判定はサーバー時刻なので、端末の時計がずれていても公平。
  */
 export function useQuiz(session: PortalSession, options: QuizOptions): QuizState {

@@ -59,6 +59,28 @@ test.describe("認証", () => {
     await expect(d.page.getByRole("heading", { name: "セッション" })).toBeVisible();
     await d.context.close();
   });
+
+  test("ログイン状態はタブごと: 手で開いた新しいタブは未ログイン、「実行画面を開く」のタブはログイン済みで開く", async ({ browser }) => {
+    // signedIn は使わない(コンテキストの全タブへトークンが入り、引き継ぎを確かめられない)
+    const d = await newDevice(browser);
+    await d.page.goto("/#/login");
+    await d.page.locator('input[autocomplete="username"]').fill(ADMIN_ID);
+    await d.page.locator('input[type="password"]').fill(ADMIN_PASSWORD);
+    await d.page.getByRole("button", { name: "ログイン" }).click();
+    await expect(d.page).toHaveURL(/#\/home/);
+
+    const manual = await d.context.newPage();
+    await manual.goto("/#/settings");
+    await expect(manual).toHaveURL(/#\/login/);
+
+    await d.page.goto("/#/settings");
+    const [popup] = await Promise.all([d.page.waitForEvent("popup"), d.page.getByRole("button", { name: "実行画面を開く" }).click()]);
+    await expect.poll(() => popup.evaluate(() => sessionStorage.getItem("octopus-session-token"))).toBeTruthy();
+    await popup.reload();
+    await expect(popup).toHaveURL(/#\/execute/);
+    expect(await d.page.evaluate(() => localStorage.length)).toBe(0);
+    await d.context.close();
+  });
 });
 
 test.describe("再読み込み時の通信エラー", () => {
@@ -83,7 +105,7 @@ test.describe("再読み込み時の通信エラー", () => {
     await expect(d.page.getByRole("heading", { name: "セッション" })).toHaveCount(0);
     await expect(d.page.getByTestId("connecting-to-login")).toBeVisible();
     // トークンは残り、ログイン画面には行かない
-    expect(await d.page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).not.toBeNull();
+    expect(await d.page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).not.toBeNull();
     await expect(d.page).not.toHaveURL(/#\/login/);
 
     await d.context.unroute("**/rpc");
@@ -95,14 +117,14 @@ test.describe("再読み込み時の通信エラー", () => {
   test("サーバーが無効と判定したトークン(改ざん)は、接続待ちにならずログイン画面へ送られ、トークンが消える", async ({ browser }) => {
     const d = await newDevice(browser);
     await d.page.goto("/#/login");
-    await d.page.evaluate((k) => localStorage.setItem(k, "tampered-invalid-token-0000"), TOKEN_KEY);
+    await d.page.evaluate((k) => sessionStorage.setItem(k, "tampered-invalid-token-0000"), TOKEN_KEY);
     await d.page.goto("/#/sessions");
     await d.page.reload();
     // GAS 版は応答に遅延があるので、確認が終わってログイン画面が出るまで待ってから確かめる
     await expect(d.page.locator('input[autocomplete="username"]')).toBeVisible();
     await expect(d.page).toHaveURL(/#\/login/);
     await expect(d.page.getByTestId("connecting-view")).toHaveCount(0);
-    await expect.poll(() => d.page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBeNull();
+    await expect.poll(() => d.page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).toBeNull();
     await d.context.close();
   });
 
@@ -113,7 +135,7 @@ test.describe("再読み込み時の通信エラー", () => {
     await d.page.locator('input[type="password"]').fill(ADMIN_PASSWORD);
     await d.page.getByRole("button", { name: "ログイン" }).click();
     await expect(d.page).toHaveURL(/#\/home/);
-    const token = await d.page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY);
+    const token = await d.page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY);
     // 別タブ相当: 同じトークンをサーバーで失効させる(ログアウト)
     const res = await d.page.request.post("/rpc", { data: { name: "accounts_logout", args: { token } } });
     expect(res.ok()).toBe(true);
@@ -162,7 +184,7 @@ test.describe("再読み込み時の通信エラー", () => {
       await d.page.reload();
       await expect(d.page).toHaveURL(/#\/login/);
       await expect(d.page.getByTestId("connecting-view")).toHaveCount(0);
-      expect(await d.page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBeNull();
+      expect(await d.page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).toBeNull();
       await d.context.close();
     } finally {
       await removeParticipant(request, id).catch(() => undefined);

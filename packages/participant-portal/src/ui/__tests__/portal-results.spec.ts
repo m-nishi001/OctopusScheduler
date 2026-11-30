@@ -20,7 +20,7 @@ vi.mock("@octopus/session-hub", async (importOriginal) => {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_700_000_000_000);
-  localStorage.clear();
+  sessionStorage.clear();
 });
 afterEach(() => vi.useRealTimers());
 

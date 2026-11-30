@@ -12,6 +12,7 @@ export { default as UiField } from './components/form-grid/ui-field.vue';
 export { default as HeaderActions } from './components/header-actions/header-actions.vue';
 export { default as UiDialog } from './components/ui-dialog/ui-dialog.vue';
 export type { UiDialogSize } from './components/ui-dialog/ui-dialog.vue';
+export { default as FeedbackHost } from './components/feedback/feedback-host.vue';
 export { useConfirm, useToast, confirmDialog, toast } from './composables/use-feedback';
 export { lockScroll } from './composables/use-scroll-lock';
 export type { ConfirmOptions, ToastKind } from './composables/use-feedback';

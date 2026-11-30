@@ -93,7 +93,8 @@ test.describe("画面設定の同期と、同期の詳細", () => {
           get() { return desc.get!.call(this); },
           set(handler: ((this: IDBRequest, ev: Event) => unknown) | null) {
             const gate = w.__readGate;
-            if (handler && gate && this.source instanceof IDBObjectStore) {
+            // 画面設定のレコードの読み出しだけを止める(ログインの確認が読む端末の状態などは止めない)
+            if (handler && gate && this.source instanceof IDBObjectStore && this.source.name === "JackpotData") {
               desc.set!.call(this, function (this: IDBRequest, ev: Event) {
                 w.__readHeld += 1;
                 void gate.then(() => handler.call(this, ev));

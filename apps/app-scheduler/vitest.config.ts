@@ -1,10 +1,10 @@
 import { defineConfig } from "vitest/config";
-import vue from "@vitejs/plugin-vue";
-import { resolve } from "path";
-import { sharedAliasArray } from "../../vite.shared";
+import { sharedPlugins } from "../../vite.shared";
 
 export default defineConfig({
-  plugins: [vue()],
+  // `@model` などの別名は、ビルド(vite.config.ts)と同じく、読み込む側のパッケージの tsconfig で解決する。
+  // ここで1つの向き先に固定すると、各ゲームのパッケージを読み込めない。
+  plugins: [...sharedPlugins],
   test: {
     // `npm run test:coverage` で測る範囲と下限。予定イベント・素材のモデルと制御、サーバー。
     // 下限は現在の実測を少し下回る値で、後退を防ぐためのもの(上げる方向にだけ見直す)。
@@ -18,16 +18,5 @@ export default defineConfig({
     setupFiles: ["src/client/setup-tests.ts"],
     testTimeout: 60000,
     pool: "vmThreads",
-  },
-  resolve: {
-    alias: [
-      ...sharedAliasArray(),
-      { find: "@model", replacement: resolve(__dirname, "src/client/model") },
-      {
-        find: "@control",
-        replacement: resolve(__dirname, "src/client/control"),
-      },
-      { find: "@ui", replacement: resolve(__dirname, "src/client/ui") },
-    ],
   },
 });
