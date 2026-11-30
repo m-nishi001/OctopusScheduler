@@ -173,7 +173,7 @@ test.describe("参加者ポータル", () => {
     const guest = await newDevice(browser, { mobile: true });
     await guest.page.goto(qrUrl(ids[0]));
     await expect(guest.page.getByTestId("portal-conn")).toContainText("接続中");
-    const token = await guest.page.evaluate(() => localStorage.getItem("octopus-session-token"));
+    const token = await guest.page.evaluate(() => sessionStorage.getItem("octopus-session-token"));
     for (const name of ["sessionHub_setPortalSession", "sessionHub_closeSession", "sessionHub_listSessions", "sessionHub_createSession"]) {
       const res = await guest.page.request.post("/rpc", { data: { name, args: { __octopusAuth: token, args: { sessionId, published: false, name: "x" } } } });
       expect(await res.text(), name).toContain("Unauthorized");

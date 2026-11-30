@@ -1,8 +1,8 @@
 /**
- * 端末の入室情報(sessionId/deviceId/token と、ホストが適用済みの seq)をリロードを跨いで保持する。
+ * 端末の入室情報(sessionId/deviceId/token と、ホストが適用済みの seq)をリロードを跨いで保持する(タブを閉じるまで)。
  * スマホの誤リロードやタブの再読み込みから自動で復帰するためのもの。
  *
- * localStorage が使えない環境(プライベートブラウズ等)でも例外にせず、メモリ上で動く。
+ * sessionStorage が使えない環境(プライベートブラウズ等)でも例外にせず、メモリ上で動く。
  */
 export interface DeviceStore {
   get(key: string): string | null;
@@ -24,12 +24,12 @@ export class MemoryDeviceStore implements DeviceStore {
   }
 }
 
-/** ブラウザの localStorage を使う `DeviceStore`。保存できない環境(プライベートモード等)では、読み書きが失敗してもメモリ上の保存に切り替えて動き続ける。 */
+/** ブラウザの sessionStorage を使う `DeviceStore`。保存できない環境(プライベートモード等)では、読み書きが失敗してもメモリ上の保存に切り替えて動き続ける。 */
 export function createBrowserDeviceStore(storage?: Storage): DeviceStore {
   const fallback = new MemoryDeviceStore();
   let backing: Storage | null = null;
   try {
-    backing = storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
+    backing = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
   } catch {
     backing = null;
   }

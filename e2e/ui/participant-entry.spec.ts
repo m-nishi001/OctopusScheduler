@@ -196,7 +196,7 @@ test.describe("エントリー受付", () => {
     await expect(guest.page).toHaveURL(/#\/p$/);
 
     // 参加者の端末情報（deviceId / token）を使っても、締切・一覧の取得は拒否される
-    const creds = await guest.page.evaluate(() => JSON.parse(localStorage.getItem("octopus.session.client") ?? "null") as { sessionId: string; deviceId: string; token: string } | null);
+    const creds = await guest.page.evaluate(() => JSON.parse(sessionStorage.getItem("octopus.session.client") ?? "null") as { sessionId: string; deviceId: string; token: string } | null);
     expect(creds).not.toBeNull();
     const roundKey = await adminRoundKey(request, sessionId);
     for (const name of ["sessionHub_closeRound", "sessionHub_getAnswers"]) {

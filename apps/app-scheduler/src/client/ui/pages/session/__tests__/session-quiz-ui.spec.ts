@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_700_000_000_000);
   container.clearInstances();
-  localStorage.clear();
+  sessionStorage.clear();
   env = setupSessionEnv();
 });
 afterEach(() => vi.useRealTimers());

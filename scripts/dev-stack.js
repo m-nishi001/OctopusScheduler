@@ -60,7 +60,7 @@ export function renderBanner({ base, seed, urlsFile, session, withResults = fals
     `  受付QR相当    : ${qrLoginUrl(base, ids[0], seed.participants.loginKeys?.[ids[0]])}`,
     ...(urlsFile ? [`  全員の受付QR相当URL : ${urlsFile}`] : []),
     ...(session ? [`  セッション    : 「${session.name}」(コード ${session.code})を参加者ポータルに公開済み${withResults ? "。結果タブにはサンプルの順位・当選履歴を投入済み" : ""}`] : []),
-    `  管理者トークン : ${seed.admin.sessionToken}(localStorage の octopus-session-token に入れるとログイン済みになる)`,
+    `  管理者トークン : ${seed.admin.sessionToken}(タブの sessionStorage の octopus-session-token に入れて再読み込みするとログイン済みになる)`,
     "",
     "  Ctrl-C で停止。手順は docs/markdown/dev/dev-verification.md",
     "",

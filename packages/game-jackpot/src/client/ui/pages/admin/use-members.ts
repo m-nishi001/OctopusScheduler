@@ -7,8 +7,6 @@ import type { Member as DirectoryMember } from "@octopus/accounts";
 import { DEFAULT_ELIGIBLE } from "@model/member/eligibility";
 import type { MemberDto } from "@control/member/dto/member-dto";
 
-const STORAGE_KEY = "jackpot-game-members-json";
-
 export interface MemberFormInput {
   /** 既存の共有マスタメンバーに紐付ける場合に指定する。新規作成時は省略する。 */
   id?: string;
@@ -55,25 +53,6 @@ export function useMembers(
     return photos.get(member.photo) ?? "";
   };
 
-  const saveMembersToLocalJson = async () => {
-    try {
-      // sanitize members before saving to avoid persisting preview object URLs
-      const clean = (members.value || []).map((m) => {
-        const copy: any = { ...m };
-        for (const k of Object.keys(copy)) {
-          const v = copy[k];
-          if (typeof v === "string" && v.startsWith && v.startsWith("blob:")) {
-            copy[k] = "";
-          }
-        }
-        return copy;
-      });
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
-    } catch (e) {
-      console.error("Failed to save members JSON to localStorage", e);
-    }
-  };
-
   const fetchAvailableDirectoryMembers = async () => {
     try {
       const allDirectoryMembers = await directoryRepo.listMembers();
@@ -92,7 +71,6 @@ export function useMembers(
       const fetchedMembers = await memberRepo.getMembers();
       members.value = fetchedMembers;
       void photos.ensure(fetchedMembers.map((m) => m.photo)).then(() => photoTick.value++);
-      await saveMembersToLocalJson();
       await fetchAvailableDirectoryMembers();
     } catch (error) {
       console.error("Failed to fetch members:", error);
@@ -109,7 +87,6 @@ export function useMembers(
     };
     const addedMember = await memberService.saveMember(newMember);
     members.value.push(addedMember);
-    await saveMembersToLocalJson();
     return addedMember;
   };
 
@@ -117,7 +94,6 @@ export function useMembers(
     const updated: any = { ...original, name: input.name, weight: input.weight, eligible: input.eligible ?? original.eligible };
     await memberRepo.updateMembers([{ id: updated.id, updateFn: () => updated }]);
     await fetchMembers();
-    await saveMembersToLocalJson();
   };
 
   const deleteMember = async (id: string) => {
@@ -125,7 +101,6 @@ export function useMembers(
     try {
       await memberService.deleteMember(id);
       await fetchMembers();
-      await saveMembersToLocalJson();
     } catch (error) {
       console.error("Failed to delete member:", error);
     } finally {
@@ -140,7 +115,6 @@ export function useMembers(
       await memberService.deleteMembers(selectedMembers.value);
       await fetchMembers();
       selectedMembers.value = [];
-      await saveMembersToLocalJson();
     } catch (error) {
       console.error("Failed to delete members:", error);
     } finally {

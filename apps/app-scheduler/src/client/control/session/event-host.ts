@@ -33,26 +33,26 @@ const STORAGE_PREFIX = "octopus.host.event:";
 /** 抽選に使うエントリー者の一覧（直近に取得できたもの）。回答ラウンドが別の受付に置き換わっても抽選できるように残す。 */
 const ENTRANTS_PREFIX = "octopus.host.entrants:";
 
-/** ブラウザの localStorage を使う `EventStorage`。保存できない環境(プライベートモード等)でも例外を出さず、復元できないだけにする。 */
+/** ブラウザの sessionStorage を使う `EventStorage`。保存できない環境(プライベートモード等)でも例外を出さず、復元できないだけにする。 */
 export function browserEventStorage(): EventStorage {
   return {
     get: (key) => {
       try {
-        return localStorage.getItem(key);
+        return sessionStorage.getItem(key);
       } catch {
         return null;
       }
     },
     set: (key, value) => {
       try {
-        localStorage.setItem(key, value);
+        sessionStorage.setItem(key, value);
       } catch {
         // 保存できなくても、イベントの公開自体は続けられる(リロード時に復元できないだけ)
       }
     },
     remove: (key) => {
       try {
-        localStorage.removeItem(key);
+        sessionStorage.removeItem(key);
       } catch {
         // 同上
       }
@@ -79,7 +79,7 @@ const defaultNewId = (): string =>
  *   - `event.closeEntry`      : エントリー受付を締め切る
  *   - `event.ensureEntry`     : まだ受付を始めていないイベントだけ、受付を開始する(クイズのエントリー画面が自動で呼ぶ)
  *   - `event.removeEntrant { memberId }` : エントリーしたメンバーをひとり取り消す(間違ったエントリーを外す)。ジャックポットに当選済みの人は、サーバーが拒否する
- * 発生中のイベントはセッションごとに端末へ保存し、ホストがリロード・再接続しても公開し直す。
+ * 発生中のイベントはセッションごとにタブ(sessionStorage)へ保存し、ホストがリロード・再接続しても公開し直す。
  * 受付そのものは回答ラウンドとしてサーバー側に残るので、リロードしても受付中の人数は失われない。
  */
 export function registerEventHost(agent: HostAgent, options: EventHostOptions = {}): () => void {
