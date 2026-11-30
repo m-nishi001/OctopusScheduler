@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { container } from "tsyringe";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { PORTAL_EVENT_NS } from "@octopus/session-hub";
 import type { ClientInput } from "@octopus/session-hub";
 
@@ -49,12 +49,16 @@ async function setupHosted() {
   const nav: unknown[] = [];
   const payloads: unknown[] = [];
   const events: string[] = [];
-  agent.router.register("jackpot", (c) => {
-    calls.push(c.type);
-    payloads.push(c.payload);
-  });
-  agent.router.register("session", (c) => void nav.push(c.payload));
-  agent.router.register(PORTAL_EVENT_NS, (c) => void events.push(c.type));
+  agent.router.register(
+    "jackpot",
+    (c) => {
+      calls.push(c.type);
+      payloads.push(c.payload);
+    },
+    { nextStep: ref({ screenInstanceId: "jackpot-screen" }), advance: () => void calls.push("advance") }
+  );
+  agent.router.register("session", (c) => void nav.push(c.payload), null);
+  agent.router.register(PORTAL_EVENT_NS, (c) => void events.push(c.type), null);
   return { meta, agent, calls, nav, events, payloads };
 }
 
@@ -235,13 +239,26 @@ describe("管理コンソールのジャックポット操作", () => {
     expect(calls).toEqual(["advance"]);
   });
 
-  it("抽選画面の主ボタンは、見ていたホストの画面(expectedPath)を添えて advance を送る", async () => {
-    const { meta, agent, payloads } = await setupHosted();
+  it("抽選画面の主ボタンは、ボタンの表示に使った公開状態の段階を添えて advance を送る。公開が進めば新しい段階を添える", async () => {
+    const { meta, agent } = await setupHosted();
+    const position = ref(1);
+    const advanced: unknown[] = [];
+    agent.router.register("jackpot", () => undefined, {
+      nextStep: computed(() => ({ screenInstanceId: "draw", queuedStepId: position.value })),
+      advance: (step) => void advanced.push(step),
+    });
     const { wrapper } = await mountConsole(meta.id);
     await openDraw(agent);
     await next(wrapper).trigger("click");
     await settle(5000);
-    expect(payloads).toEqual([{ expectedPath: "/execute/jackpot-draw" }]);
+    position.value = 2;
+    await settle(5000);
+    await next(wrapper).trigger("click");
+    await settle(5000);
+    expect(advanced).toEqual([
+      { screenInstanceId: "draw", queuedStepId: 1 },
+      { screenInstanceId: "draw", queuedStepId: 2 },
+    ]);
   });
 
   it("止められる間は主ボタンが「止める」になり、押すと進行(advance)が届く。止められない間は「次へ」に戻る", async () => {

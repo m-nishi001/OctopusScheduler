@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import * as service from "../server/engine/session-service";
+import { ADVANCE_COMMAND, readPublishedNextStep } from "../shared/next-step";
 import { createTestHub } from "./test-hub";
 import type { TestHub } from "./test-hub";
 import { createFakeHubApi, NO_FAULTS } from "./fake-hub-api";
@@ -72,6 +73,9 @@ export async function joinParticipant(
   await device.conn.joinPortal();
   return device;
 }
+
+export const pressNext = (conn: SessionConnection, game: string) =>
+  conn.issue(game, ADVANCE_COMMAND, { step: readPublishedNextStep(conn.state.roomState?.data, game) });
 
 /** テスト用のハブ(時計は実際の時間)を作る。 */
 export function makeHub(): TestHub {

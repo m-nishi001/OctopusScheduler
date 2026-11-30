@@ -1,5 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, openEventTab, route, sampleQuiz, test, seedQuizzes, issueLoginKey } from "./fixtures";
+import { expectQuizConsole, expectQuizStep, expectRankingFinished } from "./helpers/quiz-console";
 
 /**
  * クイズを、ホスト(投影)・管理・参加者(ログイン済みのスマホ)で通しで動かす。
@@ -75,8 +76,10 @@ test.describe("クイズ（参加者ポータル）", () => {
     await openEventTab(taro.page);
     await expect(taro.page.getByTestId("quiz-panel")).toContainText("クイズが始まります");
 
+    await expectQuizConsole(admin.page, "intro");
     await nextButton(admin.page).click(); // → QR
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz1/entry");
+    await expectQuizConsole(admin.page, "entry");
     await nextButton(admin.page).click(); // → 出題
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz1/play");
     await expect(admin.page.getByTestId("now")).toContainText("回答受付中");
@@ -127,6 +130,7 @@ test.describe("クイズ（参加者ポータル）", () => {
     await expect(taro.page.getByTestId("quiz-closed-answer")).toContainText("あなたの回答: 2. みかん");
 
     // 正解発表: 参加者の画面に正解と正誤が出る
+    await expectQuizStep(admin.page, "closed");
     await nextButton(admin.page).click();
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz1/answer");
     await expect(taro.page.getByTestId("quiz-correct")).toContainText("2. みかん");
@@ -135,6 +139,7 @@ test.describe("クイズ（参加者ポータル）", () => {
     await expect(jiro.page.getByTestId("quiz-panel")).toContainText("あなたは回答していません");
 
     // 結果: ホストにランキング(正答者=太郎)が出る
+    await expectQuizConsole(admin.page, "answer");
     await nextButton(admin.page).click();
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz1/result");
     // 順位発表は最下位(10位)から積み上がる: 行が増えるたびに順位の数字が重複せず、最後に1位(太郎)が最上段に出る
@@ -158,15 +163,15 @@ test.describe("クイズ（参加者ポータル）", () => {
       .toMatchObject({ title: "果物クイズ", answeredCount: 2, correctCount: 1, top: [{ name: "太郎" }] });
 
     // 当選者がいるので「次へ」で景品(当選者名つき)が出て、もう一度「次へ」でロビーに戻る(管理画面には出ない)
-    // 結果の保存は祝福演出の開始時に済むので、保存の確認は発表の終わりを意味しない。祝福バナーが消えて、ホストが「次へ」を受け付けてから押す
-    await expect(host.page.locator(".banner-label")).toBeHidden({ timeout: 30_000 });
+    // 結果の保存は祝福演出の開始時に済むので、保存の確認は発表の終わりを意味しない。順位発表が終わってから押す
+    await expectRankingFinished(host.page);
+    await expectQuizConsole(admin.page, "result");
     const next = nextButton(admin.page);
-    // (演出の終了直後の「次へ」は受け付けられないことがあるので、景品が出るまで押し直す)
-    await expect(async () => {
-      await next.click();
-      await expect(host.page.getByText("おめでとうございます")).toBeVisible({ timeout: 1500 });
-    }).toPass({ timeout: 20_000 });
+    await next.click();
+    await expect(host.page.getByText("おめでとうございます")).toBeVisible();
     await expect(host.page.getByText("太郎 さん")).toBeVisible();
+    await expect(host.page.getByText("太郎 さん"), "白いダイアログの上で、当選者名が読める文字色").toHaveCSS("color", "rgb(17, 24, 39)");
+    await expectQuizStep(admin.page, "prizeOpen");
     await next.click();
     await expect.poll(() => route(host.page)).toBe(`/session/host/${sessionId}`);
 
@@ -193,6 +198,7 @@ test.describe("クイズ（参加者ポータル）", () => {
     }
 
     // イントロの次: ホストはQRではなくエントリー画面になり、受付が自動で始まる
+    await expectQuizConsole(admin.page, "intro");
     await nextButton(admin.page).click();
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz6/entry");
     await expect(admin.page.getByTestId("now")).toContainText("エントリー受付中");
@@ -211,6 +217,7 @@ test.describe("クイズ（参加者ポータル）", () => {
     await host.page.screenshot({ path: "/tmp/claude-0/quiz-host-entry.png" });
 
     // 「次へ」でエントリーを締め切って出題へ。エントリーした人の一覧は残る
+    await expectQuizConsole(admin.page, "entry");
     await nextButton(admin.page).click();
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz6/play");
     await expect(admin.page.getByTestId("now")).toContainText("回答受付中");
@@ -245,13 +252,16 @@ test.describe("クイズ（参加者ポータル）", () => {
 
     const next = nextButton(admin.page);
     await expect(next).not.toContainText("締め切る"); // 締切が反映される前に押すと、また締切を送るだけで先へ進まない
+    await expectQuizStep(admin.page, "closed");
     await next.click(); // → 正解
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz4/answer");
+    await expectQuizConsole(admin.page, "answer");
     await next.click(); // → 結果
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz4/result");
     await expect(host.page.getByText("全員不正解").first()).toBeVisible({ timeout: 30_000 });
 
     // 景品ダイアログは出ない。次へ → ロビー
+    await expectQuizConsole(admin.page, "result");
     await next.click();
     await expect.poll(() => route(host.page)).toBe(`/session/host/${sessionId}`);
     await expect(host.page.getByText("おめでとうございます")).toBeHidden();

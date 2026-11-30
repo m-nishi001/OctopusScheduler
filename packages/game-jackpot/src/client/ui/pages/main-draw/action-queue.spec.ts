@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { computed } from "vue";
 import { ActionQueue, pause, step } from "./action-queue";
 
 describe("step / pause", () => {
@@ -63,6 +64,37 @@ describe("ActionQueue", () => {
     expect(queue.isEmpty()).toBe(false);
     expect([queue.dequeue(), queue.dequeue(), queue.dequeue()]).toEqual([a, b, c]);
     expect(queue.isEmpty()).toBe(true);
+  });
+
+  it("nextStepId は次のステップを指し、一手取り出すと変わる。空なら null で、変化は computed に伝わる", () => {
+    const queue = new ActionQueue();
+    const seen = computed(() => queue.nextStepId);
+    expect(seen.value).toBeNull();
+    queue.addCycle([step(noop), step(noop)]);
+    const first = seen.value;
+    expect(first).not.toBeNull();
+    queue.addCycle([step(noop)]);
+    expect(seen.value).toBe(first);
+    queue.dequeue();
+    expect(seen.value).not.toBeNull();
+    expect(seen.value).not.toBe(first);
+  });
+
+  it("同じステップを積み直しても、前に指した nextStepId は二度と使わない", () => {
+    const queue = new ActionQueue();
+    const cycle = [step(noop), step(noop)];
+    const used = new Set<number | null>();
+    for (let i = 0; i < 3; i++) {
+      queue.addCycle(cycle);
+      while (!queue.isEmpty()) {
+        used.add(queue.nextStepId);
+        queue.dequeue();
+      }
+      queue.addCycle(cycle);
+      used.add(queue.nextStepId);
+      queue.clear();
+    }
+    expect(used.size).toBe(9);
   });
 
   it("peekLabel は次のステップのラベルを返し、取り出さない。ラベル無しや空キューは undefined", () => {

@@ -10,7 +10,7 @@ import { useRouter, useRoute } from 'vue-router';
 import { container } from 'tsyringe';
 import DisplayStage from '../../components/display/display-stage.vue';
 import { useQuizSession } from '../../composables/use-quiz-session';
-import { useQuizHost } from '../../composables/use-quiz-host';
+import { WHOLE_SCREEN, useQuizHost } from '../../composables/use-quiz-host';
 import { StartQuizUseCase } from '../../../control/use-cases/start-quiz-use-case';
 import { buildQuizHostState } from '../../../model/quiz-host-state';
 import { useQuizSound } from '../../composables/use-quiz-sound';
@@ -26,7 +26,7 @@ const goNext = () => {
 };
 
 // セッションのホストなら、管理端末の「次へ」でも進める。
-const host = useQuizHost({ advance: goNext });
+const host = useQuizHost({ advance: { position: WHOLE_SCREEN, run: goNext } });
 // クイズ開始の画面にいる間、開始BGMを1回だけ流す
 const quizSound = useQuizSound();
 

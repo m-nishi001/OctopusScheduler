@@ -52,6 +52,7 @@ const handleClose = () => {
 
 .prize-dialog {
     background-color: white;
+    color: #111827;
     padding: 2rem;
     border-radius: 1rem;
     text-align: center;

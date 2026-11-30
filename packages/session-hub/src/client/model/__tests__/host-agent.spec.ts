@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { computed, ref } from "vue";
 import * as service from "../../../server/engine/session-service";
 import type { Command } from "../../../shared/session-types";
 import { HostAgent } from "../host-agent";
@@ -28,38 +29,144 @@ describe("HostCommandRouter", () => {
   it("名前空間ごとにハンドラへ振り分け、未登録は無視する", async () => {
     const router = new HostCommandRouter();
     const seen: string[] = [];
-    router.register("jackpot", (c) => void seen.push(`j:${c.type}`));
+    router.register("jackpot", (c) => void seen.push(`j:${c.type}`), null);
     router.register("quiz", async (c) => {
       await Promise.resolve();
       seen.push(`q:${c.type}`);
-    });
-    await router.dispatch(cmd("jackpot", "advance"));
+    }, null);
+    await router.dispatch(cmd("jackpot", "back"));
     await router.dispatch(cmd("quiz", "next"));
     await router.dispatch(cmd("unknown", "x"));
-    expect(seen).toEqual(["j:advance", "q:next"]);
+    expect(seen).toEqual(["j:back", "q:next"]);
   });
 
   it("ガードが false を返したコマンドは破棄し、解除すれば再び通る", async () => {
     const router = new HostCommandRouter();
     const seen: string[] = [];
-    router.register("jackpot", (c) => void seen.push(c.type));
-    router.setGuard((c) => c.type !== "advance");
-    await router.dispatch(cmd("jackpot", "advance"));
+    router.register("jackpot", (c) => void seen.push(c.type), null);
+    router.setGuard((c) => c.type !== "skip");
+    await router.dispatch(cmd("jackpot", "skip"));
     await router.dispatch(cmd("jackpot", "back"));
     router.setGuard(null);
-    await router.dispatch(cmd("jackpot", "advance"));
-    expect(seen).toEqual(["back", "advance"]);
+    await router.dispatch(cmd("jackpot", "skip"));
+    expect(seen).toEqual(["back", "skip"]);
   });
 
   it("登録解除後は呼ばれず、同じ名前空間は後勝ち。古い解除関数は新しい登録を消さない", async () => {
     const router = new HostCommandRouter();
     const calls: string[] = [];
-    const offOld = router.register("g", () => void calls.push("old"));
-    router.register("g", () => void calls.push("new"));
+    const offOld = router.register("g", () => void calls.push("old"), null);
+    router.register("g", () => void calls.push("new"), null);
     offOld();
     await router.dispatch(cmd("g", "x"));
     expect(calls).toEqual(["new"]);
     expect(router.has("g")).toBe(true);
+  });
+});
+
+describe("HostCommandRouter: 段階を指定する「次へ」", () => {
+  const advanceWith = (payload: unknown): Command => ({ ...cmd("g", "advance"), payload });
+  const setup = () => {
+    const router = new HostCommandRouter();
+    const position = ref(0);
+    const advanced: unknown[] = [];
+    const others: string[] = [];
+    router.register("g", (c) => void others.push(c.type), {
+      nextStep: computed(() => ({ screenInstanceId: "screen-a", position: { index: position.value } })),
+      advance: (step) => void advanced.push(step),
+    });
+    return { router, position, advanced, others };
+  };
+
+  it("指示の段階が今の段階と同じ内容なら、今の段階を渡して一手を実行する(通信で別のオブジェクトになり、キーの順が変わっても同じ段階)", async () => {
+    const { router, advanced, others } = setup();
+    await router.dispatch(advanceWith({ step: { position: { index: 0 }, screenInstanceId: "screen-a" } }));
+    expect(advanced).toEqual([{ screenInstanceId: "screen-a", position: { index: 0 } }]);
+    expect(others).toEqual([]);
+  });
+
+  it("段階が進んだあとに届いた古い「次へ」は捨てる", async () => {
+    const { router, position, advanced } = setup();
+    const seen = router.nextSteps().g;
+    position.value = 1;
+    await router.dispatch(advanceWith({ step: seen }));
+    expect(advanced).toEqual([]);
+  });
+
+  it.each([
+    ["画面を開き直す前の指示", { step: { screenInstanceId: "screen-old", position: { index: 0 } } }],
+    ["項目が足りない段階", { step: { screenInstanceId: "screen-a" } }],
+    ["項目が多い段階", { step: { screenInstanceId: "screen-a", position: { index: 0 }, extra: 1 } }],
+    ["段階を持たない指示", undefined],
+    ["段階が空の指示", { step: null }],
+  ])("%sは捨てる", async (_name, payload) => {
+    const { router, advanced, others } = setup();
+    await router.dispatch(advanceWith(payload));
+    expect(advanced).toEqual([]);
+    expect(others).toEqual([]);
+  });
+
+  it("「次へ」以外の指示は、段階を照合せずに処理へ渡す", async () => {
+    const { router, others } = setup();
+    await router.dispatch(cmd("g", "back"));
+    expect(others).toEqual(["back"]);
+  });
+
+  it("段階を登録しない名前空間には、「次へ」を届けない(段階を照合しない「次へ」の経路は無い)", async () => {
+    const router = new HostCommandRouter();
+    const seen: string[] = [];
+    router.register("media", (c) => void seen.push(c.type), null);
+    await router.dispatch(cmd("media", "advance"));
+    await router.dispatch({ ...cmd("media", "advance"), payload: { step: { screenInstanceId: "a" } } });
+    await router.dispatch(cmd("media", "stop"));
+    expect(seen).toEqual(["stop"]);
+    expect(router.nextSteps()).toEqual({});
+  });
+});
+
+describe("HostAgent: 次の段階の自動の公開", () => {
+  async function setup() {
+    const hub = makeHub();
+    const meta = await service.createSession(hub.deps, { name: "x" }, "a");
+    const host = makeDevice(hub, { memberId: "a" });
+    const agent = new HostAgent(host.conn);
+    await host.conn.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
+    await tick(3000);
+    const data = () => host.conn.state.roomState?.data;
+    return { host, agent, data };
+  }
+
+  it("画面が公開を呼ばなくても、登録した段階と、その後の変化が公開データ直下に載り、登録解除後の公開からは消える。スライスは変えない", async () => {
+    const { agent, data } = await setup();
+    await agent.publishSlice("g", { label: "x" });
+    const position = ref(0);
+    const off = agent.router.register("g", () => undefined, {
+      nextStep: computed(() => ({ screenInstanceId: "s", index: position.value })),
+      advance: () => undefined,
+    });
+    await tick(3000);
+    expect(data()).toEqual({ g: { label: "x" }, nextSteps: { g: { screenInstanceId: "s", index: 0 } } });
+    position.value = 1;
+    await tick(3000);
+    expect(data()).toEqual({ g: { label: "x" }, nextSteps: { g: { screenInstanceId: "s", index: 1 } } });
+    off();
+    await agent.clearSlice("g");
+    await tick(3000);
+    expect(data()).toEqual({});
+  });
+
+  it("段階の内容が変わらない再計算では、公開し直さない", async () => {
+    const { host, agent } = await setup();
+    const source = ref([1]);
+    agent.router.register("g", () => undefined, {
+      nextStep: computed(() => ({ screenInstanceId: "s", head: source.value[0] })),
+      advance: () => undefined,
+    });
+    await tick(3000);
+    const before = host.api.calls.publishState;
+    source.value = [1, 2];
+    await tick(3000);
+    expect(host.api.calls.publishState).toBe(before);
   });
 });
 
@@ -73,7 +180,7 @@ describe("HostAgent", () => {
     const host = makeDevice(hub, { memberId: "a" });
     const agent = new HostAgent(host.conn);
     const got: string[] = [];
-    agent.router.register("session", (c) => void got.push(c.type));
+    agent.router.register("session", (c) => void got.push(c.type), null);
     expect(agent.restore()).toBe(false); // 保存情報なし
     await host.conn.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
     expect(agent.active).toBe(true);
@@ -87,7 +194,7 @@ describe("HostAgent", () => {
     const host2 = makeDevice(hub, { memberId: "a", store: host.store });
     const agent2 = new HostAgent(host2.conn);
     const got2: string[] = [];
-    agent2.router.register("session", (c) => void got2.push(c.type));
+    agent2.router.register("session", (c) => void got2.push(c.type), null);
     expect(agent2.restore()).toBe(true);
     await admin.conn.issue("session", "navigate", { path: "/jackpot-ending" });
     await tick(4000);

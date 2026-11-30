@@ -21,17 +21,17 @@
             </div>
         </section>
         <button
-            v-if="!showModal"
+            v-if="windowPhase === 'answering'"
             type="button"
             class="emergency-stop-button"
             @click="emergencyStop"
         >
             今すぐ受付停止
         </button>
-        <div v-if="showModal" class="modal-overlay" role="dialog" aria-modal="true">
+        <div v-else class="modal-overlay" role="dialog" aria-modal="true">
             <div class="modal-card">
                 <h2 class="modal-title">終了！</h2>
-                <p class="modal-body" v-if="isLoading">受付を締め切っています…</p>
+                <p class="modal-body" v-if="windowPhase === 'closing'">受付を締め切っています…</p>
                 <p class="modal-body" v-else-if="errorMessage">{{ errorMessage }}</p>
                 <p class="modal-body" v-else>受付を終了しました</p>
             </div>
@@ -51,6 +51,7 @@ import OptionCard from '../../components/option-card.vue';
 import { useQuizHost } from '../../composables/use-quiz-host';
 import { QuizRoundGateway } from '../../../model/quiz-round-gateway';
 import { buildQuizHostState } from '../../../model/quiz-host-state';
+import type { QuizPlayStep } from '../../../model/quiz-host-state';
 import { questionSizeOf } from '../../../model/question-size';
 import { useQuizSession } from '../../composables/use-quiz-session';
 import { useAnswerWindow } from '../../composables/use-answer-window';
@@ -93,8 +94,8 @@ const { containerRef, headerRef, questionAreaRef, containerStyle } = useCardGrid
 // クイズ再生中のBGM(ループ)。音の中心(SoundSystem)の screen チャンネルで流す。
 const quizSound = useQuizSound();
 
-const { timeLeft, showModal, isLoading, canProceed, errorMessage, start, emergencyStop } =
-    useAnswerWindow({ gateway });
+const { timeLeft, phase: windowPhase, errorMessage, start, emergencyStop } = useAnswerWindow({ gateway });
+const playStep = computed<QuizPlayStep>(() => ({ kind: windowPhase.value === 'answering' ? 'answering' : 'closed' }));
 
 // 公開する状態(参加者のポータルが問題と選択肢、残り時間を表示する)。
 let deadlineMs: number | null = null;
@@ -119,11 +120,21 @@ const goAnswer = () => {
     void router.push({ name: session.routeName('quiz-answer'), params: { id: quizId } });
 };
 
+const advance = (step: QuizPlayStep): void => {
+    switch (step.kind) {
+        case 'answering':
+            break;
+        case 'closed':
+            if (windowPhase.value === 'closed') goAnswer();
+            break;
+        default:
+            step satisfies never;
+    }
+};
+
 // セッションのホストなら、管理端末の「次へ」(受付終了後の正解表示へ)と「受付を締め切る」でも操作できる。
 const host = useQuizHost({
-    advance: () => {
-        if (showModal.value && canProceed.value) goAnswer();
-    },
+    advance: { position: playStep, run: advance },
     closeAnswers: () => emergencyStop(),
 });
 
@@ -165,7 +176,7 @@ onUnmounted(() => {
 });
 
 const handleKeydown = (event: KeyboardEvent) => {
-    if (event.key === 'Enter' && showModal.value && canProceed.value) goAnswer();
+    if (event.key === 'Enter') advance(playStep.value);
 };
 </script>
 <style>

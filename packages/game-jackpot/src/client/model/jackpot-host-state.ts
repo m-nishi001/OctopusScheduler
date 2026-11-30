@@ -9,6 +9,8 @@ import type { JackpotPublished, JackpotStage } from "@octopus/session-hub";
 
 export const JACKPOT_STOP_COMMAND = "jackpot.stopRoulette";
 
+export type JackpotStepPosition = { queuedStepId: number | null } | { pageIndex: number };
+
 /**
  * 利用者の操作なしで景品の結果が画面に見えるステップのラベル(確変の本抽選の自動の停止と、当選者を飛ばして引き直したあとの結果だけの表示)。
  * 止める操作ではない(STOP_LABELS に含めない)ので、参加者のスマホに停止ボタンは出ない。

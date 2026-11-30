@@ -1,6 +1,7 @@
 import { createSession, expect, isGas, newDevice, nextButton, openAdvanced, route, sampleQuiz, seedJackpot, test, adminRpc, seedQuizzes } from "./fixtures";
 import { expectNoHorizontalOverflow, VIEWPORTS } from "./helpers/responsive";
 import { audioProbe, installAudioProbe, PNG_1X1, seedServerAsset, silentWav, uid } from "./helpers/media";
+import { expectQuizConsole } from "./helpers/quiz-console";
 
 /**
  * コントロール画面の「ワンクリックで始める」と、主ボタン(押すと何が起きるかの予告つき)。
@@ -64,7 +65,8 @@ test.describe("コントロール画面: ワンクリック開催", () => {
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/oc1/intro");
     await expect.poll(async () => (await audioProbe(host.page)).stopped, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
     const startedBefore = (await audioProbe(host.page)).started;
-    for (const path of ["entry", "play"]) {
+    for (const [shown, path] of [["intro", "entry"], ["entry", "play"]] as const) {
+      await expectQuizConsole(admin.page, shown);
       await nextButton(admin.page).click();
       await expect.poll(() => route(host.page)).toBe(`/execute/quiz/oc1/${path}`);
     }
@@ -73,11 +75,13 @@ test.describe("コントロール画面: ワンクリック開催", () => {
     await nextButton(admin.page).click(); // 受付を締め切る
     await expect(admin.page.getByTestId("now")).toContainText("受付終了");
     await expect(admin.page.getByTestId("next-hint")).toContainText("正解");
-    for (const path of ["answer", "result"]) {
+    for (const [shown, path] of [["play", "answer"], ["answer", "result"]] as const) {
+      await expectQuizConsole(admin.page, shown);
       await nextButton(admin.page).click();
       await expect.poll(() => route(host.page)).toBe(`/execute/quiz/oc1/${path}`);
     }
     await expect(host.page.getByText("全員不正解").first()).toBeVisible({ timeout: 30_000 });
+    await expectQuizConsole(admin.page, "result");
     await nextButton(admin.page).click(); // 当選者なし → 開始前の画面へ
     await expect.poll(() => route(host.page)).toBe(slideshowRoute);
     await expect(host.page.locator(".slideshow-container img.slide")).toBeVisible({ timeout: 20_000 });
@@ -106,10 +110,12 @@ test.describe("コントロール画面: ワンクリック開催", () => {
     await expect(admin.page.getByTestId("now")).toContainText("イントロ表示中");
     await expect(admin.page.getByTestId("next-hint")).toContainText("エントリー");
 
+    await expectQuizConsole(admin.page, "intro");
     await nextButton(admin.page).click(); // → エントリー(受付が自動で始まる)
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/oc1/entry");
     await expect(admin.page.getByTestId("entry-state")).toContainText("受付中");
     await expect(admin.page.getByTestId("next-hint")).toContainText("回答受付");
+    await expectQuizConsole(admin.page, "entry");
     await nextButton(admin.page).click(); // → 出題
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/oc1/play");
     await expect(admin.page.getByTestId("now")).toContainText("回答受付中");
@@ -119,9 +125,11 @@ test.describe("コントロール画面: ワンクリック開催", () => {
     await expect(admin.page.getByTestId("next-hint")).toContainText("正解");
     await nextButton(admin.page).click(); // → 正解
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/oc1/answer");
+    await expectQuizConsole(admin.page, "answer");
     await nextButton(admin.page).click(); // → 結果
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/oc1/result");
     await expect(host.page.getByText("全員不正解").first()).toBeVisible({ timeout: 30_000 }); // 回答者なし
+    await expectQuizConsole(admin.page, "result");
     await nextButton(admin.page).click(); // 当選者なし → 景品を出さずロビーへ
     await expect.poll(() => route(host.page)).toBe(`/session/host/${sessionId}`);
     await expect(admin.page.getByTestId("now")).toContainText("待機中");
@@ -141,8 +149,10 @@ test.describe("コントロール画面: ワンクリック開催", () => {
     // 開始ボタンのフォーカスを外す(ボタンにフォーカスがあるとEnterはそのボタンの操作になる)
     await admin.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
+    await expectQuizConsole(admin.page, "intro");
     await admin.page.keyboard.press("Enter"); // → エントリー
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/oc1/entry");
+    await expectQuizConsole(admin.page, "entry");
     await admin.page.keyboard.press("Enter"); // → 出題
     await expect.poll(() => route(host.page)).toBe("/execute/quiz/oc1/play");
     await expect(admin.page.getByTestId("now")).toContainText("回答受付中");

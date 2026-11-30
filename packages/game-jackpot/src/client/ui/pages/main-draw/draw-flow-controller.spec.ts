@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
+import { computed } from "vue";
+import { HostCommandRouter } from "@octopus/session-hub";
 import { ActionQueue, type Step } from "./action-queue";
 import { toDrawProgress } from "@control/draw/dto/draw-progress";
 import { DrawFlowController, MIN_END_DISPLAY_MS, type NextCycle } from "./draw-flow-controller";
@@ -471,5 +473,54 @@ describe("DrawFlowController: 抽選を打ち切って次の画面へ進む(デ�
       await flow.advance();
       expect(onWaiting).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("DrawFlowController: 管理端末の「次へ」の段階(キューの次のステップ)", () => {
+  function remote(options: Parameters<typeof setup>[0] = {}) {
+    const { flow, deps, log } = setup(options);
+    const router = new HostCommandRouter();
+    let running = Promise.resolve();
+    router.register("jackpot", () => undefined, {
+      nextStep: computed(() => ({ screenInstanceId: "draw", queuedStepId: deps.queue.nextStepId })),
+      advance: () => void (running = flow.advance()),
+    });
+    const published = () => router.nextSteps().jackpot;
+    const press = async (step: unknown) => {
+      await router.dispatch({ seq: 1, requestId: "r", game: "jackpot", type: "advance", payload: { step }, issuedBy: "a", issuerRole: "admin", atMs: 0 });
+      await running;
+    };
+    return { flow, deps, log, published, press };
+  }
+
+  const fourStepCycle = (log: string[], name: string): Step[] =>
+    [1, 2, 3, 4].map((n) => ({ run: async () => void log.push(`${name}${n}`), pause: n % 2 === 0 }));
+
+  it("公開した段階を添えた「次へ」を受け付けると段階が変わり、同じ段階を見て押した2回目は実行されない", async () => {
+    const { flow, deps, log, published, press } = remote();
+    deps.queue.addCycle(fourStepCycle(log, "c"));
+    const seen = published();
+
+    await press(seen);
+    expect(log).toEqual(["c1", "c2"]);
+    expect(published()).not.toEqual(seen);
+    expect(flow.busy).toBe(false);
+
+    await press(seen);
+    expect(log).toEqual(["c1", "c2"]);
+
+    await press(published());
+    expect(log).toEqual(["c1", "c2", "c3", "c4"]);
+  });
+
+  it("当選者を飛ばしてキューを組み直しても、古い「次へ」は実行されない", async () => {
+    const { flow, deps, log, published, press } = remote();
+    deps.queue.addCycle(fourStepCycle(log, "old"));
+    const seen = published();
+    await flow.replaceCycle(async () => fourStepCycle(log, "skip"));
+    expect(log).toEqual(["skip1", "skip2"]);
+
+    await press(seen);
+    expect(log).toEqual(["skip1", "skip2"]);
   });
 });

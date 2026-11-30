@@ -89,7 +89,8 @@ export default {
 
 		// 管理端末(コントロール画面)の「次へ/前へ」を、この画面のEnterキーと同じ進行にする。現在位置を公開する。
 		// setup() の同期実行中に呼ぶ(コンポーネントの破棄時に後片付けを登録するため)。
-		const host = useJackpotHost({ advance: next, back: prev, stopRoulette: () => undefined });
+		const position = computed(() => ({ pageIndex: index.value }));
+		const host = useJackpotHost({ advance: { position, run: next }, back: prev, stopRoulette: () => undefined });
 		// ページ数が決まってから管理端末へ公開する(読み込み中に「0ページ」を見せない)
 		watch([ready, index, total], () => {
 			if (ready.value) host.publish(buildJackpotDescriptionState(index.value, total.value));
