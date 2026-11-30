@@ -1,11 +1,12 @@
 # Cloudflare へのデプロイ
 
 > **要点**
-> - 認証して `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD=<8文字以上> npm run build && npm run prod:up` を実行するだけ。D1・R2 の作成も自動
-> - 初回管理者のパスワードは `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD` で渡す（ランダム生成はしない）
-> - 作ったものは `npm run prod:down`（Worker 名の入力が必要）でまとめて削除できる
+> - 認証して `npm run deploy:prod` を実行するだけ。ビルド・D1・R2 の作成も自動
+> - 初回管理者の ID は `admin`（固定）。パスワードはデプロイが20文字の英数字で自動生成し、最後に1回だけ表示する（Worker Secret `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD` に保存。再デプロイでは変わらない）
+> - 作ったものは `npm run teardown:prod`（Worker 名の入力が必要）でまとめて削除できる
 > - コマンドを使わない場合は、[`deploy/setup-cloudflare`](#画面の案内に沿って構築するdeploysetup-cloudflare) のメニューで同じことができる
-> - 開発用・検証用の環境（`dev:up` / `staging:up`）は本番と完全に別。詳しくは[開発中の通し動作確認](dev-verification.md#3-cloudflare-上の環境dev--staging--prodの作成削除)
+> - Cloudflare の環境はどれも空の状態（管理者だけ）で作られる。サンプルデータはローカルの `npm run dev:stack` だけ
+> - 開発用・検証用の環境（`deploy:dev` / `deploy:staging`）は本番と完全に別。詳しくは[開発中の通し動作確認](dev-verification.md#3-cloudflare-上の環境dev--staging--prodの作成削除)
 > - セッション機能は Durable Object + WebSocket で、無料プランで数百人まで動く
 
 ## まずこれだけ（早見表）
@@ -14,10 +15,10 @@
 
 | やりたいこと | コマンド | 補足 |
 | --- | --- | --- |
-| 作る・更新する | `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD=<8文字以上> npm run prod:up` | 事前に `npm run build`。何度実行してもよい。リソースがあれば作り直さず、マイグレーションとデプロイだけ行う。表示された URL が公開先（反映に数十秒） |
-| 全部消す | `npm run prod:down` | 標準入力で Worker 名（`octopus-scheduler`）を入力しないと止まる。R2 は AWS CLI の profile `r2` で自動的に空にして削除する。profile が無いと空でない R2 で失敗する → 下の「削除」へ |
+| 作る・更新する | `npm run deploy:prod` | 毎回 `npm run build` してからデプロイする。何度実行してもよい。リソースがあれば作り直さず、マイグレーションとデプロイだけ行う。初回だけ管理者のパスワードを生成して表示する。表示された URL が公開先（反映に数十秒） |
+| 全部消す | `npm run teardown:prod` | 標準入力で Worker 名（`octopus-scheduler`）を入力しないと止まる。R2 は AWS CLI の profile `r2` で自動的に空にして削除する。profile が無いと空でない R2 で失敗する → 下の「削除」へ |
 
-**全部消すときの流れ**: ① `npm run prod:down`(profile `r2` の設定は[開発環境を作る](dev-environment.md#r2-の-s3-キーバケットを空にする用)) → R2 で失敗したら ② ダッシュボードの R2 → `octopus-scheduler-assets` → Settings → **Empty Bucket** → ③ もう一度 ① を実行。
+**全部消すときの流れ**: ① `npm run teardown:prod`(profile `r2` の設定は[開発環境を作る](dev-environment.md#r2-の-s3-キーバケットを空にする用)) → R2 で失敗したら ② ダッシュボードの R2 → `octopus-scheduler-assets` → Settings → **Empty Bucket** → ③ もう一度 ① を実行。
 
 アカウントに初めてデプロイするときだけ、[R2 の有効化と課金通知](#初回だけ必要な手作業)が必要です。
 
@@ -34,15 +35,16 @@
 | --- | --- |
 | 1. 本番環境を構築・更新する | `prod` を作る・更新する |
 | 2. 検証環境を構築・更新する | `staging` を作る・更新する |
-| 3. 環境を削除する | `prod` / `staging` を削除する。Worker 名を入力するまで進まない |
+| 3. 環境を削除する | `prod` / `staging` を削除する。`prod` は Worker 名を入力するまで進まない（`staging` は確認なしで削除する） |
 | 4. ログイン状態を確認・再ログインする | `wrangler whoami` / `login` |
 
-- どちらの環境も**空の状態**（管理者だけ。テストデータなし）で作ります。初期管理者のパスワードは、伏せ字で2回入力します（環境変数 `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD` があればそれを使う）。すでにある環境を更新しても、管理者のパスワードは変わりません。
+- どちらの環境も**空の状態**（管理者だけ。テストデータなし）で作ります。管理者の ID は `admin` で、パスワードは入力しません。初回の構築で自動生成し、最後に表示します。すでにある環境を更新しても、管理者のパスワードは変わりません。
 - 構築の前に、ログイン（未ログインならブラウザが開く）、R2 が有効か、ビルド済みの一式があるかを確認します。ビルド済みの一式が無く、ソースがあるフォルダなら `npm ci && npm run build` を実行します。ビルドし直すときは `--rebuild` を付けます。
-- 完了すると、アプリの公開 URL が表示されます。
+- 構築の前に、「最後に表示される URL を管理シートの「設定」シート「アプリの公開URL」欄に貼り付けてください（公開直後は数十秒開けないことがあります）」と案内します。
+- 完了すると、アプリの URL・ID・パスワード（初回のみ）が表示されます（[詳細](#手順)）。
 - メニューを使わず `... setup-cloudflare.sh staging` のように引数でも実行できます。引数の一覧は `--help`。`--check-only` は Node.js とビルド済みの一式の確認だけをして、Cloudflare に接続しません。Windows 版の `--no-pause` は、最後の Enter 待ちを省きます。
 
-内部では `scripts/cf-deploy-wizard.js` が `scripts/cf-env.js <prod|staging> <up|down>` を起動します（`staging` の構築は `--no-seed`）。wrangler は、依存がインストールされていればそれを使い、無ければ `package-lock.json` と同じ版を `npx` で取得します。
+内部では `scripts/cf-deploy-wizard.js` が `scripts/cf-env.js <prod|staging> deploy` / `teardown` を起動します。wrangler は、依存がインストールされていればそれを使い、無ければ `package-lock.json` と同じ版を `npx` で取得します。
 
 ### 共有フォルダで配る（軽量 ZIP）
 
@@ -78,8 +80,19 @@ runner より前の起動スクリプトとの契約は、次のとおりです�
 ## 手順
 
 1. `npx wrangler login`、または環境変数 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` で認証する（`wrangler` はリポジトリ内の依存なので、単体で呼ぶときは `npx` が必要。`npm run` 経由なら不要）
-2. `npm run build`
-3. `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD=<8文字以上> npm run prod:up`（完了すると `https://octopus-scheduler.<アカウントのサブドメイン>.workers.dev` が表示される。反映に数十秒かかり、その間は 404 や error 1042 が出ることがある）。Worker Secret が未登録のときだけ（新しく作ったときと、前回が登録の前に失敗したとき）、このパスワードが初回管理者（ID は既定 `admin`、変えるなら `OCTOPUS_BOOTSTRAP_ADMIN_ID`）の Worker Secret として登録される。登録済みの値は上書きしない。登録済みかを確認できなければ、何も登録せずに止まるので、もう一度実行する。値は標準入力で渡すので履歴・ファイルに残らない（[詳細](authentication.md)）
+2. `npm run deploy:prod`（ビルドからデプロイまで。反映に数十秒かかり、その間は 404 や error 1042 が出ることがある）。最後に次の3行が表示される。
+
+   ```
+   URL: https://octopus-scheduler.<アカウントのサブドメイン>.workers.dev
+   ID: admin
+   Password: <20文字の英数字>
+   ※パスワードは再表示されません。控え損ねたら teardown して deploy し直してください。
+   ```
+
+   - 初回（Worker Secret `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD` が未登録のとき）だけパスワードを生成して登録し、表示する。2回目以降の deploy は `Password: (設定済み・変更なし)` と表示し、注意書きは出ない。登録済みの値は上書きしない。
+   - 登録済みかを確認できなければ何も登録せずに止まるので、もう一度実行する。値は標準入力で渡すので履歴・ファイルに残らない（[詳細](authentication.md)）
+   - URL は、ローカルの環境変数 `OCTOPUS_DOMAIN_PROD` が設定されていればそのドメイン、無ければ workers.dev の URL。
+   - **控え損ねたら**（再表示できない）: `npm run teardown:prod` で削除してから `npm run deploy:prod` し直す。新しいパスワードが生成される。ただし**全データ（管理者・セッション・参加者・クイズなど）も消える**。
 
 ### 初回だけ必要な手作業
 
@@ -105,22 +118,22 @@ export CLOUDFLARE_ACCOUNT_ID=<アカウントID>
 npx wrangler whoami
 ```
 
-## `prod:up` がやること（すべて冪等）
+## `deploy:prod` がやること（すべて冪等）
 
-1. `dist` が現在のソースのビルドか確認（古ければ拒否。先に `npm run build`）
+1. ソース（`apps/`）があれば `npm run build` を実行する（Turborepo のキャッシュが効くので、変更が無ければ速い）。配布 ZIP では同梱の `dist/cloudflare` を使う。どちらも dist が現在のソースのビルドでなければ拒否する
 2. `scripts/setup-cloudflare.js`: D1 データベースと R2 バケットが無ければ作成し、`wrangler.example.toml` から `wrangler.prod.toml` を生成
 3. `wrangler d1 migrations apply DB --remote`: `packages/infrastructures/migrations` を適用
 4. `wrangler deploy`
-5. `wrangler secret list` で確認して、パスワードの Worker Secret が未登録のときだけ、初期管理者のパスワードを登録
+5. `wrangler secret list` で確認して、パスワードの Worker Secret が未登録のときだけ、20文字の英数字を生成して登録し、URL・ID・パスワードを表示する
 
-テストデータは入れません（`--with-results` / `--no-seed` / `prod:seed` は無い）。
+テストデータは入れません。`deploy:*` にはテストデータ用のオプションは無く、サンプルデータはローカルの `npm run dev:stack` だけです。`--skip-build` は、ウィザードがビルド済みのときだけ使う内部用のオプションです。
 
 ## 削除（作り直したいとき・使わない間）
 
-`npm run prod:down` で、`prod:up` が作ったものをまとめて削除します。次の `prod:up` で、また一から作られます。実行すると削除対象を表示し、Worker 名を入力するまで進みません（`--yes` のような確認の省略はできません）。
+`npm run teardown:prod` で、`deploy:prod` が作ったものをまとめて削除します。次の `deploy:prod` で、また一から作られます。実行すると削除対象を表示し、Worker 名を入力するまで進みません（確認は省略できません）。
 
 - 削除するのは Worker（Durable Object と secret を含む）、D1、R2 バケット、ローカルの `wrangler.prod.toml` です。
-- 管理者アカウントとセッションは R2 にあるため、バケットを消すと失われます。次回の `prod:up` で、渡したパスワードの管理者が作り直されます。
+- 管理者アカウントとセッションは R2 にあるため、バケットを消すと失われます。Worker Secret も一緒に消えるので、次の `deploy:prod` で新しいパスワードが生成されて表示されます。
 - **R2 バケットは空でないと削除できません。** wrangler にバケットを空にするコマンドが無いため、削除スクリプトは AWS CLI の profile `r2`(S3 互換 API)で空にします。profile が無くて失敗したらダッシュボードの R2 → 対象バケット → Settings → Empty Bucket で空にし、同じコマンドをもう一度実行してください（削除済みのものはスキップされます）。本番のバケットには自動削除ルールを付けません。
 - 公開だけ止めたい場合は、ダッシュボードの Workers → Settings → Domains & Routes で `workers.dev` を無効にすれば足ります（データは残ります）。
 

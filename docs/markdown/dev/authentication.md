@@ -4,19 +4,19 @@
 > - アプリは入口からログイン必須。公開はログイン画面だけ（名前を選ぶだけの匿名参加はない）
 > - **同じURLから入り、アカウントの役割で画面が変わる**（管理者 → `/home`、参加者 → `/p`）
 > - 参加者は **受付で自分専用のQRコードを読み取る**（またはID/パスワード）とログインできる
-> - 最初の管理者は **ブートストラップ用パスワード**（シークレット）で作る。再ビルド・再デプロイは不要
-> - 設定したら、ID `admin` とそのパスワードでログインするだけ
+> - 最初の管理者は **ブートストラップ用パスワード**（シークレット）で作る。Cloudflare は `npm run deploy:*` が自動で生成して表示する
+> - 初回管理者の ID は `admin` で固定（変更できない）。ログインするのはその ID とパスワードだけ
 > - 全員ログインできなくなっても、シークレットを再設定すれば復旧できる
 
 ## 初回管理者を作る
 
 | 環境 | 登録するもの |
 | --- | --- |
-| GAS | スクリプト プロパティ `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD` |
-| Cloudflare | `npx wrangler secret put OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD` |
+| GAS | スクリプト プロパティ `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD`（手で登録する） |
+| Cloudflare | Worker Secret `OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD`。`npm run deploy:*` が初回に20文字の英数字を生成して登録し、最後に表示する（手で登録しない） |
 
-1. パスワードを登録する（8 文字以上、推奨 16 文字以上）。ID を `admin` 以外にしたい場合は `OCTOPUS_BOOTSTRAP_ADMIN_ID` も登録する
-2. ログイン画面で ID `admin`（または設定した ID）とそのパスワードを入力する。管理者アカウントが自動で作られる
+1. パスワードを用意する。GAS は 8 文字以上（推奨 16 文字以上）を手で登録する。Cloudflare は deploy が表示したパスワードを控える（再表示されないので、[デプロイ](deploy-cloudflare.md#手順)の注意を読む）
+2. ログイン画面で ID `admin` とそのパスワードを入力する。管理者アカウントが自動で作られる
 3. 設定画面の「メンバー」タブで自分のパスワードを変更し、必要なら管理者を追加する
 4. 手順 3 の後は、ブートストラップ用の設定を削除しておくのが望ましい
 
@@ -69,7 +69,7 @@ IPごとのレート制限は、会場の共有IPから参加者が一斉にロ�
 | GAS | スクリプト プロパティの同名キーを削除 |
 | Cloudflare | `npx wrangler r2 object delete <バケット名>/__scalars__/accounts-credential/<管理者ID> --remote` |
 
-その後、ブートストラップ用パスワードを（再）登録してログインします。
+その後、ブートストラップ用パスワードを（再）登録してログインします。Cloudflare は、`deploy:*` が登録済みの Secret を上書きしないため、パスワードが分からない場合は `npx wrangler secret put OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD --config wrangler.prod.toml` で置き換えます（値は画面の入力で渡す）。
 
 ## ローカル開発で使う
 

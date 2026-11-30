@@ -1,4 +1,4 @@
-// `cf-env.js <env> up` を丸ごと動かし、管理者パスワードの Worker Secret の扱いを確かめる。
+// `cf-env.js <env> deploy` を丸ごと動かし、管理者パスワードの Worker Secret の扱いを確かめる。
 // 一時フォルダに scripts/ を写し、wrangler を偽物に差し替える(Cloudflare には接続しない)。
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +11,6 @@ import { NO_GIT_FINGERPRINT, writeDistStamp } from "./lib/dist-stamp.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PASSWORD_SECRET = "OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD";
-const ID_SECRET = "OCTOPUS_BOOTSTRAP_ADMIN_ID";
 
 /** 偽の wrangler が残した記録(起動順)から、今の状態を組み立てる。偽の wrangler の中にも埋め込む。 */
 function replay(records) {
@@ -83,7 +82,7 @@ after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true }))
 
 /** 偽の wrangler と偽のビルド成果物を持つ、使い捨てのフォルダ。 */
 function sandbox() {
-  const dir = mkdtempSync(join(tmpdir(), "cf-env-up-"));
+  const dir = mkdtempSync(join(tmpdir(), "cf-env-deploy-"));
   dirs.push(dir);
   const write = (path, text) => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -104,45 +103,66 @@ function sandbox() {
   return {
     read: () => replay(readRecords({ readdirSync, readFileSync }, { join }, join(fake, "events"))),
     change: (patch) => writeFileSync(configFile, JSON.stringify({ ...JSON.parse(readFileSync(configFile, "utf8")), ...patch })),
-    up(args, vars = {}) {
-      const env = { ...process.env, [PASSWORD_SECRET]: "", [ID_SECRET]: "", OCTOPUS_DOMAIN_PROD: "", OCTOPUS_DOMAIN_STAGING: "", ...vars };
+    deploy(name) {
+      const env = { ...process.env, OCTOPUS_DOMAIN_DEV: "", OCTOPUS_DOMAIN_PROD: "", OCTOPUS_DOMAIN_STAGING: "" };
+      const args = [name, "deploy"];
       const result = spawnSync(process.execPath, ["scripts/cf-env.js", ...args], { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
       return { code: result.status, output: result.stdout + result.stderr };
     },
   };
 }
 const puts = (state) => state.log.filter((line) => line.startsWith("secret put "));
-const ENVIRONMENT_ARGS = [
-  ["prod", "up"],
-  ["staging", "up", "--no-seed"],
-];
+/** 出力の最後の空でない行。 */
+const tail = (output, count) => output.trimEnd().split("\n").slice(-count);
 
-for (const args of ENVIRONMENT_ARGS) {
-  const name = args[0];
-
-  test(`${name}: D1/R2 を作ったあとに失敗しても、再実行で管理者パスワードの Secret を登録する`, () => {
+for (const name of ["dev", "staging", "prod"]) {
+  test(`${name}: 初回は採番したパスワードを登録し、最後に URL / ID / Password を出す`, () => {
     const box = sandbox();
-    box.change({ fail: { "deploy ": { times: 1, message: "You need to register a workers.dev subdomain" } } });
-    const first = box.up(args, { [PASSWORD_SECRET]: "first-password" });
-    assert.notEqual(first.code, 0, first.output);
-    assert.equal(box.read().d1.length, 1);
-    assert.equal(box.read().r2.length, 1);
-
-    const second = box.up(args, { [PASSWORD_SECRET]: "second-password" });
-    assert.equal(second.code, 0, second.output);
-    assert.equal(box.read().secrets[PASSWORD_SECRET], "second-password");
+    const result = box.deploy(name);
+    assert.equal(result.code, 0, result.output);
+    const password = box.read().secrets[PASSWORD_SECRET];
+    assert.match(password, /^[A-Za-z0-9]{20}$/);
+    assert.deepEqual(Object.keys(box.read().secrets), [PASSWORD_SECRET]);
+    assert.deepEqual(tail(result.output, 4).slice(0, 3), ["URL: https://app.example-sub.workers.dev", "ID: admin", `Password: ${password}`]);
+    assert.match(tail(result.output, 1)[0], /再表示されません/);
   });
 
-  test(`${name}: 登録済みの Secret は上書きしない`, () => {
+  test(`${name}: 登録済みの Secret は上書きせず、パスワードを表示しない`, () => {
     const box = sandbox();
-    assert.equal(box.up(args, { [PASSWORD_SECRET]: "first-password" }).code, 0);
-    const again = box.up(args, { [PASSWORD_SECRET]: "second-password", [ID_SECRET]: "other-admin" });
+    assert.equal(box.deploy(name).code, 0);
+    const password = box.read().secrets[PASSWORD_SECRET];
+    const again = box.deploy(name);
     assert.equal(again.code, 0, again.output);
-    assert.deepEqual(box.read().secrets, { [PASSWORD_SECRET]: "first-password" });
+    assert.equal(box.read().secrets[PASSWORD_SECRET], password);
     assert.equal(puts(box.read()).length, 1);
-    assert.match(again.output, /変更していません/);
+    assert.deepEqual(tail(again.output, 3), ["URL: https://app.example-sub.workers.dev", "ID: admin", "Password: (設定済み・変更なし)"]);
+    assert.ok(!again.output.includes(password));
   });
 }
+
+test("D1/R2 を作ったあとに失敗しても、再実行で管理者パスワードの Secret を登録する", () => {
+  const box = sandbox();
+  box.change({ fail: { "deploy ": { times: 1, message: "You need to register a workers.dev subdomain" } } });
+  const first = box.deploy("prod");
+  assert.notEqual(first.code, 0, first.output);
+  assert.equal(box.read().d1.length, 1);
+  assert.equal(box.read().r2.length, 1);
+
+  const second = box.deploy("prod");
+  assert.equal(second.code, 0, second.output);
+  assert.ok(second.output.includes(`Password: ${box.read().secrets[PASSWORD_SECRET]}`));
+});
+
+test("Secret の登録に失敗したら、登録できなかった値を表示せず、再実行で登録する", () => {
+  const box = sandbox();
+  box.change({ fail: { [`secret put ${PASSWORD_SECRET}`]: { times: 1, message: "fetch failed" } } });
+  const first = box.deploy("prod");
+  assert.notEqual(first.code, 0, first.output);
+  assert.doesNotMatch(first.output, /Password:/);
+  const second = box.deploy("prod");
+  assert.equal(second.code, 0, second.output);
+  assert.ok(second.output.includes(`Password: ${box.read().secrets[PASSWORD_SECRET]}`));
+});
 
 test("並列の処理の1つが失敗しても、ほかの処理が終わるまで終了しない(wrangler を動かしたまま残さない)", () => {
   const box = sandbox();
@@ -150,7 +170,7 @@ test("並列の処理の1つが失敗しても、ほかの処理が終わるま�
     fail: { "deploy ": { times: 1, message: "You need to register a workers.dev subdomain" } },
     slow: { command: "d1 migrations apply ", after: "deploy " },
   });
-  const result = box.up(["prod", "up"], { [PASSWORD_SECRET]: "first-password" });
+  const result = box.deploy("prod");
   assert.equal(result.code, 1, result.output);
   assert.match(result.output, /register a workers\.dev subdomain/);
   assert.ok(box.read().log.some((line) => line.startsWith("d1 migrations apply ")), box.read().log.join("\n"));
@@ -160,30 +180,11 @@ test("Secret の有無を確認できなければ、登録せずに案内して�
   for (const broken of [{ fail: { "secret list ": { times: 9, message: "fetch failed" } } }, { listOutput: "unexpected" }, { listOutput: '{"result":[]}' }, { listOutput: '[{"type":"secret_text"}]' }]) {
     const box = sandbox();
     box.change(broken);
-    const result = box.up(["prod", "up"], { [PASSWORD_SECRET]: "first-password" });
+    const result = box.deploy("prod");
     assert.equal(result.code, 1, result.output);
     assert.deepEqual(puts(box.read()), []);
     assert.match(result.output, /確認できなかったため、登録していません/);
     assert.match(result.output, /もう一度実行してください/);
-    assert.doesNotMatch(result.output, /起動完了/);
+    assert.doesNotMatch(result.output, /ID: admin/);
   }
-});
-
-test("管理者 ID の指定は、パスワードより先に登録する(途中で失敗しても再実行で揃う)", () => {
-  const box = sandbox();
-  const vars = { [PASSWORD_SECRET]: "first-password", [ID_SECRET]: "owner" };
-  box.change({ fail: { [`secret put ${PASSWORD_SECRET}`]: { times: 1, message: "fetch failed" } } });
-  assert.notEqual(box.up(["prod", "up"], vars).code, 0);
-  assert.equal(box.up(["prod", "up"], vars).code, 0);
-  assert.deepEqual(box.read().secrets, { [ID_SECRET]: "owner", [PASSWORD_SECRET]: "first-password" });
-});
-
-test("パスワードを自動生成する環境では、登録しなかった値を表示しない", () => {
-  const box = sandbox();
-  const first = box.up(["staging", "up", "--no-seed"]);
-  assert.equal(first.code, 0, first.output);
-  assert.ok(first.output.includes(box.read().secrets[PASSWORD_SECRET]));
-  const again = box.up(["staging", "up", "--no-seed"]);
-  assert.equal(again.code, 0, again.output);
-  assert.doesNotMatch(again.output, /今回ランダムに生成/);
 });

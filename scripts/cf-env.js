@@ -1,32 +1,31 @@
 #!/usr/bin/env node
 /**
- * Cloudflare 上の環境(dev / staging / prod)の作成・更新・撤去。環境ごとに Worker・D1・R2・Durable Object・レート制限が別。
+ * Cloudflare 上の環境(dev / staging / prod)の構築・更新・削除。環境ごとに Worker・D1・R2・Durable Object・レート制限が別。
  * 環境の定義は scripts/lib/environments.js(純粋なデータ表)。
  *
- *   npm run dev:up | staging:up    D1/R2 作成 → wrangler.<env>.toml 生成 → マイグレーション → デプロイ → 架空データ投入
- *   npm run dev:up:blank | staging:up:blank   テストデータを入れずにデプロイ(管理者はブートストラップ用の Worker Secret から作られる)
- *   npm run dev:seed | staging:seed           架空データとポータル公開セッションの再投入だけ
- *   npm run dev:down | staging:down           Worker / D1 / R2 を削除し、wrangler.<env>.toml も消す
- *   npm run prod:up                本番の作成と更新を兼ねる。常に空の状態(管理者だけ)。初期管理者のパスワードは
- *                                  環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD で必ず渡す。リソースがあれば作り直さずマイグレーションとデプロイだけ
- *                                  (空の状態の up は、パスワードの Worker Secret が未登録のときだけ登録する。登録済みの値は上書きしない)
- *   npm run prod:down              標準入力で Worker 名を入力しないと止まる
+ *   npm run deploy:dev | deploy:staging | deploy:prod
+ *       (ソースがあれば)ビルド → D1/R2 作成 → wrangler.<env>.toml 生成 → マイグレーション → デプロイ。作成と更新を兼ねる。
+ *       どの環境も空の状態(管理者だけ)。管理者の ID は admin。パスワードは Worker Secret が未登録のときだけ自動採番して登録し、
+ *       最後に URL / ID / Password を表示する(再表示できない。控え損ねたら teardown して deploy し直す)。登録済みの値は上書きしない。
+ *       `--skip-build` は、呼び出し側(配布の対話ウィザード)がビルド済みのときに使う。
+ *   npm run teardown:dev | teardown:staging | teardown:prod
+ *       Worker / D1 / R2 を削除し、wrangler.<env>.toml も消す。prod だけは標準入力で Worker 名を入力しないと止まる。
  *
  * 認証は wrangler の通常の方法(`wrangler login` または CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID)。
- * 生成する wrangler.<env>.toml(リソースIDを含む)と投入したパスワードはコミットしない(gitignore 済み)。
- * 事前に `npm run build` が必要。dist が現在のソース(HEAD と未コミット差分)のビルドでなければ up は拒否する
- * (git pull では gitignore 済みの dist は作り直されないため。刻印は dist/cloudflare/build-info.json、scripts/lib/dist-stamp.js)。
+ * 生成する wrangler.<env>.toml(リソースIDを含む)はコミットしない(gitignore 済み)。採番したパスワードはファイルに書かない。
+ * ソース(apps/)があるフォルダでは deploy のたびに `npm run build` する(Turborepo のキャッシュが効くので、変更が無ければ速い)。
+ * 無いフォルダ(配布 ZIP)では同梱の dist/cloudflare を使う。どちらも dist が現在のソース(HEAD と未コミット差分)の
+ * ビルドでなければ拒否する(刻印は dist/cloudflare/build-info.json、scripts/lib/dist-stamp.js)。
  * git が使えないフォルダ(ZIP 展開)では鮮度は確かめず、ビルド成果物の有無だけを確かめる。
  *
  * 注意: R2 バケットが空でないと削除できない(wrangler に一覧・一括削除が無い)。そのため撤去時は、AWS CLI の
  * profile r2(S3 互換 API。docs/markdown/dev/dev-environment.md)でバケットを空にしてから削除する。profile が無いときの保険として、
- * dev のバケットだけは「1日で自動削除」のルールを付けてある(翌日以降にもう一度 dev:down すればよい)。
- * staging と prod には自動削除を付けない(staging:up は残っている旧ルールを外す)。
+ * dev のバケットだけは「1日で自動削除」のルールを付けてある(翌日以降にもう一度 teardown:dev すればよい)。
+ * staging と prod には自動削除を付けない(deploy:staging は残っている旧ルールを外す)。
  */
-import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { promisify } from "node:util";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { randomInt } from "node:crypto";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -34,12 +33,18 @@ import { setup } from "./setup-cloudflare.js";
 import { planTargets, teardown } from "./teardown-cloudflare.js";
 import { assertDistReady, tryCurrentFingerprint } from "./lib/dist-stamp.js";
 import { assertCommandAllowed, AUTOCLEAN_RULE, getEnvironment, isDownConfirmed, LEGACY_STAGING_RULE, lifecyclePolicy, requiresTypedConfirmation, resolveCustomDomain, toEnvTemplate } from "./lib/environments.js";
-import { qrLoginUrl } from "./lib/qr-login-url.js";
+import { npmToolCommand } from "./lib/npm-cli.js";
 import { emptyBucket } from "./lib/r2-s3.js";
 import { runWrangler, runWranglerAsync } from "./lib/wrangler.js";
-import { ensurePortalSession, seedDemoResults } from "./seed-session.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** 初期管理者の ID(アプリ側も固定。packages/accounts の BOOTSTRAP_ADMIN_ID と同じ値)。 */
+const ADMIN_ID = "admin";
+/** 初期管理者のパスワードを登録する Worker Secret の名前。 */
+const PASSWORD_SECRET = "OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD";
+/** コピー&ペーストしやすいように、パスワードは英数字だけにする。 */
+const PASSWORD_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 /** R2 バケットの自動削除ルール名。 */
 export const LIFECYCLE_RULE = AUTOCLEAN_RULE;
@@ -107,45 +112,22 @@ export function parseDeployUrl(output) {
   return m ? m[0] : null;
 }
 
-/** up 完了時に表示する、テストをその環境に向けるための案内。 */
-export function renderUpSummary({ env, url, seed, session, withResults = false, blank = null }) {
-  const down = env.name === "prod" ? "" : `使い終わったら npm run ${env.name}:down(無料枠は他の環境と共有)`;
-  const urlText = url ?? "(デプロイ出力から取得できませんでした。ダッシュボードで確認してください)";
-  if (blank) {
-    return [
-      "",
-      `=== ${env.name} 起動完了(テストデータなし) ===`,
-      `  URL        : ${urlText}`,
-      ...(blank.unchanged
-        ? ["  管理者     : Secret が登録済みのため、ID もパスワードも変更していません(これまでのものを使ってください)"]
-        : [
-            `  管理者     : ID ${blank.adminId}(初回ログイン時にブートストラップ用 Secret から作られます)`,
-            blank.generatedPassword
-              ? `  パスワード : ${blank.generatedPassword}(今回ランダムに生成。再表示されないので控えてください)`
-              : "  パスワード : 環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD に指定した値",
-          ]),
-      ...(down ? ["", `  ${down}`] : []),
-      "",
-    ].join("\n");
-  }
-  return [
+/** deploy の最後に表示する URL / ID / Password。password が null なら、Secret は登録済みで変えていない。 */
+export function renderDeploySummary({ url, password }) {
+  const lines = [
     "",
-    `=== ${env.name} 起動完了 ===`,
-    `  URL        : ${urlText}`,
-    `  管理者     : ID ${seed.admin.id} / パスワード ${seed.admin.password}`,
-    `  参加者     : ${seed.participants.ids[0]} 〜 ${seed.participants.ids.at(-1)} / 共通パスワード ${seed.participants.password}`,
-    `  受付QR相当 : ${qrLoginUrl(url ?? "<URL>", seed.participants.ids[0], seed.participants.loginKeys?.[seed.participants.ids[0]])}`,
-    ...(session
-      ? [`  セッション : 「${session.name}」(コード ${session.code})を参加者ポータルに公開済み。${session.reused ? "既存を再利用" : "新規作成"}。寿命は12時間(切れたら npm run ${env.name}:seed)。${withResults ? "結果タブにはサンプルの順位・当選履歴を投入済み" : `結果データは投入していません(必要なら --with-results / npm run ${env.name}:seed:results)`}`]
-      : []),
-    "",
-    "  Playwright を向ける:",
-    `    BASE=${url ?? "<URL>"} E2E_ADMIN_ID=${seed.admin.id} E2E_ADMIN_PASSWORD=${seed.admin.password} E2E_ADMIN_TOKEN=${seed.admin.sessionToken} \\`,
-    "      npx playwright test -c e2e/playwright.config.ts",
-    "",
-    `  ${down}`,
-    "",
-  ].join("\n");
+    `URL: ${url ?? "(デプロイ出力から取得できませんでした。ダッシュボードで確認してください)"}`,
+    `ID: ${ADMIN_ID}`,
+    `Password: ${password ?? "(設定済み・変更なし)"}`,
+  ];
+  if (password) lines.push("※パスワードは再表示されません。控え損ねたら teardown して deploy し直してください。");
+  lines.push("");
+  return lines.join("\n");
+}
+
+/** 公開 URL。独自ドメインがあればそれ、無ければ `wrangler deploy` の出力の workers.dev(取れなければ null)。 */
+export function resolveDeployUrl({ domain, output }) {
+  return domain ? `https://${domain}` : parseDeployUrl(output);
 }
 
 /** Cloudflare API が一時的に返す認証エラー（再実行すると通る）。 */
@@ -183,35 +165,37 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/**
- * ブートストラップ管理者のパスワード(8文字以上)。環境変数に無ければランダムに生成する(required のときは必須)。ファイルには書かない。
- */
-export function resolveBootstrapPassword(env = process.env, random = () => randomBytes(12).toString("hex"), { required = false } = {}) {
-  const given = env.OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD;
-  if (given) {
-    if (given.length < 8) throw new Error("OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD は8文字以上にしてください");
-    return { password: given, generated: false };
-  }
-  if (required) throw new Error("この環境では初期管理者のパスワードを環境変数 OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD で渡してください(ランダム生成はしません)");
-  return { password: random(), generated: true };
+/** 暗号学的乱数で、英数字のパスワードを作る。 */
+export function generateAdminPassword(length = 20, nextInt = randomInt) {
+  return Array.from({ length }, () => PASSWORD_CHARS[nextInt(PASSWORD_CHARS.length)]).join("");
 }
 
-/** `up` / `seed` / `down` の引数を解釈する。結果データは `--with-results` を付けたときだけ投入する(既定は含まない)。prod は常に空なので受け付けない。 */
-export function parseSeedArgs(argv, env = null) {
-  const out = { withResults: false, noSeed: false, positional: [] };
+/** コマンドより後ろの引数を解釈する。 */
+export function parseArgs(argv) {
+  const out = { skipBuild: false };
   for (const arg of argv) {
-    if (arg === "--with-results") out.withResults = true;
-    else if (arg === "--no-seed") out.noSeed = true;
-    else if (arg.startsWith("--")) throw new Error(`不明な引数: ${arg}(--with-results / --no-seed)`);
-    else out.positional.push(arg);
-  }
-  if (env && !env.seed && (out.withResults || out.noSeed)) {
-    throw new Error(`${env.name} は常に空の状態で作ります(--with-results / --no-seed は指定できません)`);
+    if (arg === "--skip-build") out.skipBuild = true;
+    else throw new Error(`不明な引数: ${arg}(--skip-build)`);
   }
   return out;
 }
 
-/** 環境ごとの実行コンテキスト(設定ファイル・URL 保存先・wrangler 実行関数)。 */
+/** `npm run build` を画面にそのまま出して実行し、終了コードを返す。 */
+function runNpmBuild(root) {
+  const [file, prefix] = npmToolCommand("npm");
+  const result = spawnSync(file, [...prefix, "run", "build"], { cwd: root, stdio: "inherit" });
+  if (result.error) throw result.error;
+  return result.status ?? 1;
+}
+
+/** ソース(apps/)があるフォルダでは、デプロイの前にビルドする。配布 ZIP(ソース無し)では同梱の dist をそのまま使う。 */
+export function ensureBuiltIfSourceExists({ root, skipBuild = false, runBuild = runNpmBuild, exists = existsSync }) {
+  if (skipBuild || !exists(join(root, "apps"))) return false;
+  if (runBuild(root) !== 0) throw new Error("npm run build に失敗しました。上の表示を確認してください。");
+  return true;
+}
+
+/** 環境ごとの実行コンテキスト(設定ファイル・wrangler 実行関数)。 */
 function contextOf(env) {
   const tomlPath = join(ROOT, env.tomlName);
   // 標準エラーも取り込む(一時的な認証エラーの判定と、失敗時の表示のため。失敗したときは呼び出し側が中身を出す)
@@ -219,14 +203,6 @@ function contextOf(env) {
   const runAsync = (args) => runWithRetryAsync(() => runWranglerAsync(args, { cwd: ROOT }));
   return { tomlPath, run, runAsync };
 }
-
-/** `up` で得た URL を覚えておく場所(`seed` で使う。gitignore 済みの .wrangler 配下)。 */
-function urlFile(env) {
-  mkdirSync(join(ROOT, ".wrangler"), { recursive: true });
-  return join(ROOT, ".wrangler", `${env.name}-url`);
-}
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Promise.all と違い、失敗があっても全部が終わるまで待ってから、最初に起きた失敗を投げる。
@@ -268,12 +244,11 @@ export function parseSecretNames(output) {
 }
 
 /**
- * ブートストラップ管理者の Secret が未登録なら登録し、登録したかを返す。登録済みなら何も変えない。
+ * ブートストラップ管理者のパスワードの Secret が未登録なら、採番して登録し、その値を返す。登録済みなら何も変えず null を返す。
  * D1/R2 の有無からは推測しない(作成のあと、登録の前に失敗した環境があり得る)。
  * 有無を確認できないときは、上書きしないように例外で止める。
- * パスワードの登録を「完了」の印にするので、ID を先に登録する。
  */
-export function ensureBootstrapSecrets({ list, put }, { adminId, password }) {
+export function ensureBootstrapSecrets({ list, put }, generate = generateAdminPassword) {
   let names;
   try {
     names = parseSecretNames(list());
@@ -285,10 +260,10 @@ export function ensureBootstrapSecrets({ list, put }, { adminId, password }) {
     ].join("\n");
     throw new Error(message, { cause: error });
   }
-  if (names.includes("OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD")) return false;
-  if (adminId !== "admin") put("OCTOPUS_BOOTSTRAP_ADMIN_ID", adminId);
-  put("OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD", password);
-  return true;
+  if (names.includes(PASSWORD_SECRET)) return null;
+  const password = generate();
+  put(PASSWORD_SECRET, password);
+  return password;
 }
 
 /** Worker Secret を登録する(値は標準入力で渡すので履歴・ファイルに残らない)。 */
@@ -296,22 +271,16 @@ function putSecret(env, name, value) {
   runWithRetry(() => runWrangler(["secret", "put", name, "--config", env.tomlName], { cwd: ROOT, input: value, stdio: ["pipe", "pipe", "pipe"] }));
 }
 
-function seedTestData(env) {
-  return execFileAsync("node", [join(ROOT, "scripts/seed-test-data.js"), "--config", env.tomlName, "--remote"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).then((r) => r.stdout);
-}
-
-async function up(env, { withResults, noSeed }) {
-  if (noSeed && withResults) throw new Error("--no-seed と --with-results は同時に指定できません(テストデータを入れないため)");
-  // prod は常に空(管理者だけ)。パスワードは必ず環境変数で渡す。
-  const blankMode = noSeed || !env.seed;
-  const bootstrap = blankMode ? resolveBootstrapPassword(process.env, undefined, { required: !env.seed }) : null;
+async function deployEnv(env, { skipBuild }) {
   const startedAt = Date.now();
   const timings = [];
+  await timed("build", timings, () => ensureBuiltIfSourceExists({ root: ROOT, skipBuild }));
   assertDistReady({ distDir: join(ROOT, "dist"), fingerprint: tryCurrentFingerprint(ROOT) });
   const ctx = contextOf(env);
+  const domain = resolveCustomDomain(env);
   const result = setup({
     run: ctx.run,
-    readTemplate: () => toEnvTemplate(readFileSync(join(ROOT, "wrangler.example.toml"), "utf8"), env, { domain: resolveCustomDomain(env) }),
+    readTemplate: () => toEnvTemplate(readFileSync(join(ROOT, "wrangler.example.toml"), "utf8"), env, { domain }),
     existingToml: existsSync(ctx.tomlPath) ? readFileSync(ctx.tomlPath, "utf8") : null,
     d1Name: env.d1Name,
     bucket: env.bucket,
@@ -321,45 +290,19 @@ async function up(env, { withResults, noSeed }) {
     console.log(`${env.tomlName} を生成しました。${result.created.length ? `作成: ${result.created.join(", ")}` : "既存リソースを使用"}`);
   }
 
-  // この4つは互いに依存しない(デプロイはマイグレーション済みでなくても行える、シードは R2 バケットだけあればよい)ので並列に流す
-  const [, , deployOut, seedOut] = await allSettledOrThrow([
+  // この3つは互いに依存しない(デプロイはマイグレーション済みでなくても行える)ので並列に流す
+  const [, , deployOut] = await allSettledOrThrow([
     timed("lifecycle", timings, () => applyLifecyclePolicy(ctx.runAsync, env)),
     timed("migrations", timings, () => ctx.runAsync(["d1", "migrations", "apply", "DB", "--remote", "--config", env.tomlName])),
     timed("deploy", timings, () => ctx.runAsync(["deploy", "--config", env.tomlName])),
-    blankMode ? Promise.resolve(null) : timed("seed", timings, () => seedTestData(env)),
   ]);
-  const url = parseDeployUrl(deployOut);
-  if (url) writeFileSync(urlFile(env), url);
-  if (blankMode) {
-    // 最初のログインより前に管理者のパスワードを反映しておく。Secret が登録済みなら上書きしない。
-    const adminId = process.env.OCTOPUS_BOOTSTRAP_ADMIN_ID?.trim() || "admin";
-    const registered = await timed("secret", timings, async () =>
-      ensureBootstrapSecrets(
-        { list: () => ctx.run(["secret", "list", "--config", env.tomlName, "--format", "json"]), put: (name, value) => putSecret(env, name, value) },
-        { adminId, password: bootstrap.password }
-      )
-    );
-    const generatedPassword = bootstrap.generated ? bootstrap.password : null;
-    console.log(renderUpSummary({ env, url, blank: registered ? { adminId, generatedPassword } : { unchanged: true } }));
-    console.log(renderTimings(timings, Date.now() - startedAt));
-    return;
-  }
-  const seed = JSON.parse(seedOut);
-  const session = url ? await timed("session", timings, () => ensurePortalSession({ baseUrl: url, token: seed.admin.sessionToken })) : null;
-  if (url && session && withResults) await timed("results", timings, () => seedDemoResults({ baseUrl: url, token: seed.admin.sessionToken, sessionId: session.id, participantIds: seed.participants.ids }));
-  console.log(renderUpSummary({ env, url, seed, session, withResults }));
+  // 最初のログインより前に管理者のパスワードを反映しておく。Secret が登録済みなら上書きしない。
+  const password = await timed("secret", timings, async () =>
+    ensureBootstrapSecrets({ list: () => ctx.run(["secret", "list", "--config", env.tomlName, "--format", "json"]), put: (name, value) => putSecret(env, name, value) })
+  );
   console.log(renderTimings(timings, Date.now() - startedAt));
-}
-
-/** デプロイはせず、架空データの再投入とポータル公開セッションの作り直しだけ行う(セッション期限切れ・コンテンツ更新時)。 */
-async function seedOnly(env, argUrl, { withResults }) {
-  const file = urlFile(env);
-  const url = argUrl ?? (existsSync(file) ? readFileSync(file, "utf8").trim() : null);
-  if (!url) throw new Error(`${env.name} の URL が分かりません。先に npm run ${env.name}:up するか、node scripts/cf-env.js ${env.name} seed <URL> と指定してください。`);
-  const seed = JSON.parse(await seedTestData(env));
-  const session = await ensurePortalSession({ baseUrl: url, token: seed.admin.sessionToken });
-  if (withResults) await seedDemoResults({ baseUrl: url, token: seed.admin.sessionToken, sessionId: session.id, participantIds: seed.participants.ids });
-  console.log(renderUpSummary({ env, url, seed, session, withResults }));
+  // 控える値なので、いちばん最後に出す
+  console.log(renderDeploySummary({ url: resolveDeployUrl({ domain, output: deployOut }), password }));
 }
 
 /** R2 バケットが空でなく削除できなかったときの、手作業での対処手順。 */
@@ -370,8 +313,8 @@ export function renderBucketNotEmptyHelp(env) {
     `  1. Cloudflare ダッシュボード → R2 → バケット ${env.bucket} を開く`,
     "  2. 中のオブジェクトを削除して空にする(画面からバケット自体を削除してもかまいません)",
     "  3. もう一度削除を実行する。削除済みのものはスキップされ、残ったローカル設定ファイルも片付きます",
-    ...(env.name === "dev" ? [] : ["     ・セットアップ(deploy/setup-cloudflare)を起動して、メニュー「3. 環境を削除する」を選ぶ"]),
-    `     ・npm を使っている場合は npm run ${env.name}:down`,
+    `     ・ソースがあるフォルダ: npm run teardown:${env.name}`,
+    ...(env.name === "dev" ? [] : ["     ・配布 ZIP: セットアップ(deploy/setup-cloudflare)を起動して、メニュー「3. 環境を削除する」を選ぶ"]),
     "",
     "AWS CLI の profile r2 を設定すると、次からは自動で空にします(docs/markdown/dev/dev-environment.md)。",
     ...(env.autoclean ? ["このバケットはオブジェクトが1日で自動削除されるので、翌日以降に手順 3 だけを実行する方法もあります。"] : []),
@@ -388,7 +331,7 @@ async function askTypedConfirmation(env) {
   }
 }
 
-async function down(env) {
+async function teardownEnv(env) {
   if (requiresTypedConfirmation(env)) {
     console.log(`次の ${env.name} リソースを削除します:`);
     for (const t of planTargets({ workerName: env.workerName, d1Name: env.d1Name, bucket: env.bucket, keepBucket: false })) console.log(`  - ${t}`);
@@ -408,7 +351,8 @@ async function down(env) {
     keepBucket: false,
     removeLocalToml: () => {
       if (existsSync(ctx.tomlPath)) rmSync(ctx.tomlPath);
-      rmSync(urlFile(env), { force: true });
+      // 以前の版が URL を保存していたファイルが残っていれば消す
+      rmSync(join(ROOT, ".wrangler", `${env.name}-url`), { force: true });
     },
     log: console.log,
   });
@@ -421,10 +365,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const env = getEnvironment(process.argv[2]);
     const command = process.argv[3];
     assertCommandAllowed(env, command);
-    const rest = parseSeedArgs(process.argv.slice(4), env);
-    if (command === "up") await up(env, rest);
-    else if (command === "down") await down(env);
-    else await seedOnly(env, rest.positional[0], rest);
+    const options = parseArgs(process.argv.slice(4));
+    if (command === "deploy") await deployEnv(env, options);
+    else await teardownEnv(env);
   } catch (e) {
     console.error(e.message);
     // 標準エラーを取り込んで実行したコマンドの失敗は、中身も見せる

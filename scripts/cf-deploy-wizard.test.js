@@ -6,8 +6,6 @@ import { isLoggedIn, isR2NotEnabled, missingBuildFiles, parseWizardArgs, runWiza
 import { BUILT_FILES } from "./lib/deploy-files.js";
 
 const ROOT = "/repo";
-const PASSWORD = "password-1234";
-const URL_FILE = join(ROOT, ".wrangler", "staging-url");
 
 /**
  * 偽の依存。answers は入力への答え(順に使う。尽きたら null)。whoami は呼ぶたびの出力。
@@ -16,7 +14,7 @@ const URL_FILE = join(ROOT, ".wrangler", "staging-url");
 function fakeDeps({ answers = [], interactive = true, whoami = ["logged in as someone"], r2 = { ok: true, output: "" }, built = true, source = false, exit = {}, env = {} } = {}) {
   const calls = [];
   const lines = [];
-  const files = new Set([...(built ? BUILT_FILES.map((p) => join(ROOT, p)) : []), URL_FILE, ...(source ? [join(ROOT, "apps")] : [])]);
+  const files = new Set([...(built ? BUILT_FILES.map((p) => join(ROOT, p)) : []), ...(source ? [join(ROOT, "apps")] : [])]);
   const record = (kind, args, code) => {
     calls.push([kind, ...args]);
     return Promise.resolve(code ?? 0);
@@ -34,7 +32,6 @@ function fakeDeps({ answers = [], interactive = true, whoami = ["logged in as so
       close() {},
     },
     exists: (path) => files.has(path),
-    readText: (path) => (path === URL_FILE ? "https://app.example.workers.dev\n" : ""),
     wrangler: async (args) => {
       calls.push(["wrangler", ...args]);
       if (args[0] === "whoami") return { ok: true, output: whoami.length > 1 ? whoami.shift() : whoami[0] };
@@ -45,10 +42,7 @@ function fakeDeps({ answers = [], interactive = true, whoami = ["logged in as so
       if (args[0] === "run") for (const p of BUILT_FILES) files.add(join(ROOT, p));
       return record("npm", args, exit.npm);
     },
-    node: (args, options) => {
-      deps.childEnv = options.env;
-      return record("node", args, exit.node);
-    },
+    node: (args) => record("node", args, exit.node),
   };
   return { deps, calls, output: () => lines.join("\n") };
 }
@@ -58,7 +52,8 @@ const NOT_LOGGED_IN = "You are not authenticated. Please run `wrangler login`.";
 
 test("parseWizardArgs: コマンドと指定を読み、不明なものは拒否する", () => {
   assert.equal(parseWizardArgs([]).command, null);
-  assert.deepEqual(parseWizardArgs(["delete", "staging", "--yes"]), { command: "delete", target: "staging", rebuild: false, checkOnly: false, yes: true, help: false });
+  assert.deepEqual(parseWizardArgs(["delete", "staging"]), { command: "delete", target: "staging", rebuild: false, checkOnly: false, help: false });
+  assert.throws(() => parseWizardArgs(["delete", "staging", "--yes"]), /不明な引数/);
   assert.throws(() => parseWizardArgs(["dev"]), /不明なコマンド/);
   assert.throws(() => parseWizardArgs(["delete", "dev"]), /削除する環境/);
   assert.throws(() => parseWizardArgs(["delete"]), /削除する環境/);
@@ -88,41 +83,28 @@ test("--help と --check-only は Cloudflare に接続しない", async () => {
   }
 });
 
-test("staging: 確認してから --no-seed で起動し、パスワードは環境変数だけで渡して URL を表示する", async () => {
-  const { deps, calls, output } = fakeDeps({ answers: [PASSWORD, PASSWORD] });
-  assert.equal(await runWizard(["staging"], deps), 0, output());
-  assert.deepEqual(of(calls, "wrangler"), [["whoami"], ["r2", "bucket", "list"]]);
-  assert.deepEqual(of(calls, "node"), [[cfEnv, "staging", "up", "--no-seed"]]);
-  assert.equal(deps.childEnv.OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD, PASSWORD);
-  assert.deepEqual(of(calls, "ask").map(([, mask]) => mask), [true, true]);
-  assert.ok(!JSON.stringify(calls).includes(PASSWORD));
-  assert.ok(!output().includes(PASSWORD));
-  assert.match(output(), /https:\/\/app\.example\.workers\.dev/);
-  assert.match(output(), /アプリの公開URL/);
-  assert.match(output(), /パスワードは変わりません/);
-});
-
-test("prod: 引数を足さずに起動する。環境変数のパスワードがあれば聞かない", async () => {
-  const { deps, calls, output } = fakeDeps({ interactive: false, env: { OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD: PASSWORD } });
-  assert.equal(await runWizard(["prod"], deps), 0, output());
-  assert.deepEqual(of(calls, "node"), [[cfEnv, "prod", "up"]]);
-  assert.deepEqual(of(calls, "ask"), []);
-});
-
-test("パスワード: 短い・不一致は入力し直し、続けて失敗したら構築しない", async () => {
-  const retry = fakeDeps({ answers: ["short", PASSWORD, "different-1234", PASSWORD, PASSWORD] });
-  assert.equal(await runWizard(["prod"], retry.deps), 0, retry.output());
-  assert.equal(of(retry.calls, "node").length, 1);
-
-  for (const options of [{ answers: ["a", "b", "c", PASSWORD, PASSWORD] }, { answers: [] }, { interactive: false }, { env: { OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD: "short" } }]) {
-    const { deps, calls } = fakeDeps(options);
-    assert.equal(await runWizard(["prod"], deps), 1);
-    assert.deepEqual(of(calls, "node"), []);
-  }
-});
+for (const name of ["staging", "prod"]) {
+  test(`${name}: パスワードを聞かずに deploy を起動し、URL の貼り付け先は起動の前に案内する`, async () => {
+    const { deps, calls, output } = fakeDeps();
+    const printedBeforeStart = [];
+    const node = deps.node;
+    deps.node = (args, options) => {
+      printedBeforeStart.push(output());
+      return node(args, options);
+    };
+    assert.equal(await runWizard([name], deps), 0, output());
+    assert.deepEqual(of(calls, "wrangler"), [["whoami"], ["r2", "bucket", "list"]]);
+    assert.deepEqual(of(calls, "node"), [[cfEnv, name, "deploy", "--skip-build"]]);
+    assert.deepEqual(of(calls, "ask"), []);
+    assert.match(printedBeforeStart[0], /アプリの公開URL/);
+    assert.match(printedBeforeStart[0], /パスワードは変わりません/);
+    // 最後の URL / ID / Password は cf-env.js が出すので、起動のあとには何も足さない
+    assert.equal(output(), printedBeforeStart[0]);
+  });
+}
 
 test("未ログインなら案内して login し、ログインできなければ先へ進まない", async () => {
-  const ok = fakeDeps({ whoami: [NOT_LOGGED_IN, "logged in"], answers: [PASSWORD, PASSWORD] });
+  const ok = fakeDeps({ whoami: [NOT_LOGGED_IN, "logged in"] });
   assert.equal(await runWizard(["prod"], ok.deps), 0, ok.output());
   assert.deepEqual(of(ok.calls, "wranglerInteractive"), [["login"]]);
   assert.match(ok.output(), /Allow/);
@@ -159,7 +141,7 @@ test("ソースがあれば、不足か --rebuild のときだけ npm ci と bui
     [["prod"], false, [["ci"], ["run", "build"]]],
     [["prod", "--rebuild"], true, [["ci"], ["run", "build"]]],
   ]) {
-    const { deps, calls, output } = fakeDeps({ built, source: true, answers: [PASSWORD, PASSWORD] });
+    const { deps, calls, output } = fakeDeps({ built, source: true });
     assert.equal(await runWizard(argv, deps), 0, output());
     assert.deepEqual(of(calls, "npm"), expected);
   }
@@ -168,30 +150,20 @@ test("ソースがあれば、不足か --rebuild のときだけ npm ci と bui
   assert.deepEqual(of(broken.calls, "npm"), [["ci"]]);
 });
 
-test("構築に失敗したら終了コードを返し、完了の表示をしない", async () => {
-  const { deps, output } = fakeDeps({ answers: [PASSWORD, PASSWORD], exit: { node: 3 } });
+test("構築に失敗したら終了コードを返し、対処を案内する", async () => {
+  const { deps, output } = fakeDeps({ exit: { node: 3 } });
   assert.equal(await runWizard(["staging"], deps), 3);
-  assert.doesNotMatch(output(), /アプリの公開URL/);
+  assert.match(output(), /構築に失敗しました/);
 });
 
-test("delete staging は Worker 名を入力するまで削除しない", async () => {
-  for (const answer of ["", "staging", "octopus-scheduler", null]) {
-    const { deps, calls } = fakeDeps({ answers: [answer] });
-    assert.equal(await runWizard(["delete", "staging"], deps), 1, String(answer));
-    assert.deepEqual(of(calls, "node"), []);
-  }
-  const typed = fakeDeps({ answers: ["octopus-scheduler-staging"] });
-  assert.equal(await runWizard(["delete", "staging"], typed.deps), 0, typed.output());
-  assert.deepEqual(of(typed.calls, "node"), [[cfEnv, "staging", "down"]]);
-  assert.match(typed.output(), /octopus-scheduler-staging-assets/);
-});
-
-test("delete prod の確認は cf-env.js に任せる(--yes を付けても渡さない)", async () => {
-  const { deps, calls } = fakeDeps();
-  assert.equal(await runWizard(["delete", "prod", "--yes"], deps), 0);
-  assert.deepEqual(of(calls, "ask"), []);
-  assert.deepEqual(of(calls, "node"), [[cfEnv, "prod", "down"]]);
-});
+for (const name of ["staging", "prod"]) {
+  test(`delete ${name}: 何も聞かずに teardown を起動する(prod の確認は cf-env.js が行う)`, async () => {
+    const { deps, calls, output } = fakeDeps();
+    assert.equal(await runWizard(["delete", name], deps), 0, output());
+    assert.deepEqual(of(calls, "ask"), []);
+    assert.deepEqual(of(calls, "node"), [[cfEnv, name, "teardown"]]);
+  });
+}
 
 test("login: ログイン済みなら、望んだときだけログアウトしてログインし直す", async () => {
   const keep = fakeDeps({ answers: [""] });
@@ -204,11 +176,11 @@ test("login: ログイン済みなら、望んだときだけログアウトし�
 });
 
 test("メニュー: 番号で操作し、0 か入力の終わりで抜ける", async () => {
-  const { deps, calls, output } = fakeDeps({ answers: ["9", "2", PASSWORD, PASSWORD, "3", "2", "octopus-scheduler-staging", "3", "", "0"] });
+  const { deps, calls, output } = fakeDeps({ answers: ["9", "2", "3", "2", "3", "", "0"] });
   assert.equal(await runWizard([], deps), 0, output());
   assert.deepEqual(of(calls, "node"), [
-    [cfEnv, "staging", "up", "--no-seed"],
-    [cfEnv, "staging", "down"],
+    [cfEnv, "staging", "deploy", "--skip-build"],
+    [cfEnv, "staging", "teardown"],
   ]);
   assert.match(output(), /0〜4 の番号/);
 

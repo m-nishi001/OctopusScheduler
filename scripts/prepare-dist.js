@@ -172,7 +172,7 @@ console.log(
 );
 
 // --- 刻印 ---
-// dist/cloudflare/build-info.json(assets/ の外なので公開されない)。staging:up / dev:stack がこれで古い dist を弾く。
+// dist/cloudflare/build-info.json(assets/ の外なので公開されない)。deploy:<env> / dev:stack がこれで古い dist を弾く。
 writeDistStamp(distDir, sourceFingerprint ?? NO_GIT_FINGERPRINT);
 if (sourceFingerprint) {
   console.log(`ビルド記録を書きました。 (${sourceFingerprint.sha.slice(0, 8)}${sourceFingerprint.diffHash ? ", 未コミット変更あり" : ""})`);

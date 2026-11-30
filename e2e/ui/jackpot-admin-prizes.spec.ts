@@ -26,7 +26,7 @@ test.describe("ジャックポット管理の景品", () => {
   test("画像を選んで景品を追加でき、再読み込みしても残る。編集画面では、その画像が登録済みの素材として選ばれている", async ({ browser }) => {
     const d = await newDevice(browser, { signedIn: true });
     const { page } = d;
-    // 景品が最初から入っている環境(staging の架空データ)でも通るよう、名前を一意にして、その行だけを見る
+    // 景品が最初から入っている環境(dev:stack の架空データ)でも通るよう、名前を一意にして、その行だけを見る
     const name = `e2e賞-${Date.now()}`;
     await page.goto("/#/jackpot-admin");
     await page.getByRole("tab", { name: "景品" }).click();

@@ -125,7 +125,7 @@ test.describe("ジャックポットの規模別・通し(ホスト単体)", () 
 
       const dir = SHOTS ? join(SHOTS, `m${sc.members}-p${sc.prizes}-${sc.viewport.width}`) : null;
       if (dir) mkdirSync(dir, { recursive: true });
-      // 名簿は、ここで作る人のほかに管理者のアカウントや、環境に前から居る参加者(staging のシード 20 人など)も含む。
+      // 名簿は、ここで作る人のほかに管理者のアカウントや、環境に前から居る参加者(dev:stack のシード 20 人など)も含む。
       // 人数を仮定せず実測して、抽選の回数・ステップの上限・終了の理由を決める。
       const roster = ((await rpc(page, "accounts_listMembers", {})) as unknown[]).length;
       const draws = Math.min(roster, sc.prizes, sc.maxDraws ?? Infinity);
@@ -192,7 +192,7 @@ test.describe("ジャックポットの規模別・通し(ホスト単体)", () 
         // 終わらないときは、無期限に待たず、何回抽選したかを添えてすぐ落とす
         await expect(page.getByTestId("end-dialog"), `${draws}回の抽選に必要な${maxSteps}ステップ内に終了画面が出ない(名簿${roster}人 × 景品${sc.prizes}件)`).toBeVisible({ timeout: 15_000 });
         const reason = await page.getByTestId("end-dialog").getAttribute("data-reason");
-        // 景品 > 名簿 の「メンバーが尽きて終わる」経路は、名簿が sc.members+1 人のローカル/CI でだけ通る(名簿が多い staging では景品が尽きて終わる)
+        // 景品 > 名簿 の「メンバーが尽きて終わる」経路は、名簿が sc.members+1 人のローカル/CI でだけ通る(名簿が多い環境では景品が尽きて終わる)
         if (reason !== (sc.prizes <= roster ? "prizes" : "members")) layout.add(`終了の理由が違う: ${reason}(名簿${roster}人 × 景品${sc.prizes}件)`);
         // 終了後の「次へ」(Enter)で結果の画面へ進める。固まらない
         await page.waitForTimeout(1200);
