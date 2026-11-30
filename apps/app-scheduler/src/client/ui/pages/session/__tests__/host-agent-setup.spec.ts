@@ -9,6 +9,13 @@ import type { HostAgentSetupDeps } from "../../../../control/session/host-agent-
 import { EventReturn } from "../../../../control/session/event-return";
 import { makeDevice, makeRouter, registerHostAgent, setupSessionEnv, settle } from "./session-test-kit";
 import type { SessionEnv } from "./session-test-kit";
+import { prepareHostData } from "../../../../control/session/prepare-host-data";
+
+// 復帰時の取り込みは待たれずに走り、ゲームのパッケージの読み込みがテストの終了後まで残るので、呼ばれたことだけを確かめる
+// (中身は prepare-host-data.spec.ts)。
+vi.mock("../../../../control/session/prepare-host-data", () => ({
+  prepareHostData: vi.fn(async () => ({ ok: true, errors: [] })),
+}));
 
 let env: SessionEnv;
 
@@ -287,8 +294,10 @@ describe("setupHostAgent: リロード復帰", () => {
     container.register(HostAgent, { useValue: agent2 });
     const router2 = makeRouter("/");
     await router2.isReady();
+    vi.mocked(prepareHostData).mockClear();
     setupHostAgent(router2);
     await settle(5000);
+    expect(prepareHostData).toHaveBeenCalledOnce();
     expect(agent2.active).toBe(true);
     expect(device2.conn.state.session?.id).toBe(meta.id);
     expect(router2.currentRoute.value.fullPath).toBe("/execute/jackpot-ending");
