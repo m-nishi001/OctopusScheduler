@@ -111,9 +111,16 @@ export class CloudflareKeyValueStorage implements IKeyValueStorage {
     return obj ? this.toMeta(key, obj) : null;
   }
 
+  /** R2 の一覧は1回で全部返るとは限らない(最大1000件)ので、続きがある間は読み進める。 */
   async listByPrefix(prefix: string): Promise<StoredItemMeta[]> {
-    const { objects } = await this.bucket().list({ prefix });
-    return objects.map((obj) => this.toMeta(obj.key, obj));
+    const items: StoredItemMeta[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.bucket().list({ prefix, cursor });
+      items.push(...page.objects.map((obj) => this.toMeta(obj.key, obj)));
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    return items;
   }
 
   async delete(key: string): Promise<StoredItemMeta | null> {
