@@ -136,8 +136,12 @@ function describeSkip(jackpot: JackpotProgress): Guidance["skip"] {
   };
 }
 
+/**
+ * 抽選画面。本抽選の画面の状態が届くまでは準備中にする。画面を移った直後は、ホストの画面のパスが先に変わり、前の画面(説明など)の状態が残っている。
+ * ここでボタンを出すと、押した指示は前の画面の段階を指すので、ホストに捨てられる。
+ */
 function describeJackpotDraw(jackpot: JackpotProgress | null): Guidance {
-  if (!jackpot) return { game: "jackpot", now: "ジャックポット: 抽選画面を準備中", main: null };
+  if (jackpot?.page !== "main-draw") return { game: "jackpot", now: "ジャックポット: 抽選画面を準備中", main: null };
   return { ...describeJackpotDrawMain(jackpot), skip: describeSkip(jackpot) };
 }
 

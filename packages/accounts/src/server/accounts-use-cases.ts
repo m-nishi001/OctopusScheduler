@@ -1,6 +1,6 @@
 import { utf8ByteLength } from "@octopus/infrastructures/interfaces";
 import type { IKeyValueStorage, ILock, IPasswordHasher, ISecretProvider } from "@octopus/infrastructures/interfaces";
-import type { LoginResult, Member, RosterUsage } from "./accounts-api-contract";
+import type { LoginResult, Member, RosterUsage, SessionInfo } from "./accounts-api-contract";
 import { deleteMemberPhotos } from "./member-photos";
 import {
   addMemberToRoster,
@@ -28,6 +28,8 @@ const SESSION_KEY_PREFIX = "accounts-session/";
  * セッショントークンも同じ保存先に平文であるので、ハッシュにしても守れる範囲は増えない。
  */
 const LOGIN_KEY_PREFIX = "accounts-login-key/";
+/** この保存先(環境)を見分けるID。端末側が、環境が作り直されたことに気づくために使う。 */
+const INSTANCE_ID_KEY = "octopus-instance-id";
 /** セッションの有効期間(固定)。 */
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MIN_PASSWORD_LENGTH = 8;
@@ -66,6 +68,8 @@ const AUTH_LOCK_KEY = "accounts-auth";
  * 昇格や無効化が割り込んで、消したはずのキーが残らないように)。ロックは再入できないので、中で別のロックは取らない。
  */
 const ROSTER_LOCK_KEY = "accounts-roster";
+/** 環境の識別IDの初回の生成。 */
+const INSTANCE_LOCK_KEY = "accounts-instance";
 /** 1人のメンバーのセッション一覧の更新。 */
 const sessionsLockKey = (memberId: string): string => `accounts-sessions-${memberId}`;
 
@@ -351,6 +355,22 @@ async function createBootstrapAdmin(deps: AccountsAuthDeps, password: string): P
   });
 }
 
+/**
+ * 環境の識別IDを返す。無ければ作って保存する(書き込みは保存先につき1回だけ)。
+ * 読むだけで済むときはロックを取らない。同時に作ろうとしても1つに定まるよう、ロックの中で確認し直す。
+ */
+export async function ensureInstanceId(deps: AccountsUseCaseDeps): Promise<string> {
+  const stored = await deps.storage.get(INSTANCE_ID_KEY);
+  if (stored) return stored;
+  return withLock(deps, INSTANCE_LOCK_KEY, async () => {
+    const current = await deps.storage.get(INSTANCE_ID_KEY);
+    if (current) return current;
+    const created = deps.generateId();
+    await deps.storage.set(INSTANCE_ID_KEY, created);
+    return created;
+  });
+}
+
 /** ID/パスワードを検証し、セッショントークンを発行する。失敗理由は区別しない。 */
 export async function login(
   deps: AccountsAuthDeps,
@@ -380,8 +400,9 @@ export async function login(
   }
 
   await clearAttempts(deps, target.key);
+  const instanceId = await ensureInstanceId(deps);
   const token = await issueSession(deps, member.id);
-  return { token, member };
+  return { token, member, instanceId };
 }
 
 /** 保存されている受付QRのキー。無い・形が違う(以前のハッシュ保存を含む)ときは、未発行として null。 */
@@ -458,8 +479,9 @@ export async function loginWithKey(deps: AccountsAuthDeps, args: { id: string; k
   }
 
   await clearAttempts(deps, target.key);
+  const instanceId = await ensureInstanceId(deps);
   const token = await issueSession(deps, member.id);
-  return { token, member };
+  return { token, member, instanceId };
 }
 
 /**
@@ -539,4 +561,16 @@ export async function getSession(
   if (!session || session.expiresAt <= deps.now()) return null;
   const members = await readMembers(deps.storage);
   return members.find((m) => m.id === session.memberId) ?? null;
+}
+
+/**
+ * クライアントが自分のセッションを確かめるときの応答。{@link getSession} に環境の識別IDを添える。
+ * {@link getSession} は保護されたAPIのたびに呼ぶので、識別IDの読み出しはこちらに分ける。
+ */
+export async function getSessionInfo(
+  deps: AccountsUseCaseDeps & Pick<AccountsAuthDeps, "now">,
+  token: string
+): Promise<SessionInfo | null> {
+  const member = await getSession(deps, token);
+  return member ? { member, instanceId: await ensureInstanceId(deps) } : null;
 }

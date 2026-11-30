@@ -45,7 +45,7 @@ import {
   addMember,
   deleteMember,
   getRosterUsage,
-  getSession,
+  getSessionInfo,
   InvalidCredentialsError,
   issueLoginKeys,
   listAccounts,
@@ -176,7 +176,7 @@ _accounts_logout = async (args: LogoutArgs): Promise<string> => {
 };
 
 _accounts_getSession = async (args: GetSessionArgs): Promise<string> => {
-  return respond(() => getSession(resolveDeps(), args.token));
+  return respond(() => getSessionInfo(resolveDeps(), args.token));
 };
 
 // 認可ポリシー。名簿(id/name)の取得とログイン系は誰でも、それ以外の変更・管理者向け一覧は管理者のみ。

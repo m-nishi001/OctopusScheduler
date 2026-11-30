@@ -150,6 +150,21 @@ describe("describeProgress: 全ての状態で「いま」と「押すと起き�
       expect(draw(null).main).toBeNull();
     });
 
+    it.each(["description", "demo-draw", "finale"] as const)("抽選画面に移っても、状態が %s の画面のままなら準備中で、ボタンも「飛ばす」も出さない", (page) => {
+      for (const stage of JACKPOT_STAGES) {
+        const g = draw({ page, stage, member: "太郎", memberId: "m1" });
+        expect(g.now, stage).toContain("準備中");
+        expect(g.main, stage).toBeNull();
+        expect(g.skip ?? null, stage).toBeNull();
+      }
+    });
+
+    it("デモ抽選の画面は、公開状態がどれでも(届く前でも)「次へ」を出す", () => {
+      for (const jackpot of [null, { page: "description", stage: "waiting", canStop: false, busy: false, member: null, memberId: null, prize: null } as const]) {
+        expect(at({ hostPath: "/execute/jackpot-demo-draw", jackpot }).main).toMatchObject({ label: "次へ", action: { kind: "advance" } });
+      }
+    });
+
     it("止められる場面では主ボタンが「止める」になる(メンバー/景品で予告が変わる)", () => {
       const member = draw({ stage: "member", canStop: true });
       expect(member.main).toMatchObject({ label: "止める", action: { kind: "advance" } });

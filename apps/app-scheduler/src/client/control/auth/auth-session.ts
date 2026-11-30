@@ -25,7 +25,8 @@ function restoreSession(): Promise<void> {
       const token = getSessionToken();
       if (!token) return;
       try {
-        const member = await container.resolve(AccountsRepository).getSession(token, { retries: 0 });
+        const session = await container.resolve(AccountsRepository).getSession(token, { retries: 0 });
+        const member = session?.member ?? null;
         currentMember.value = member;
         if (!member) setSessionToken(null);
       } catch (e) {

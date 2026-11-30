@@ -113,11 +113,11 @@ test.describe("受付QRでのログイン", () => {
     const token = (await d.page.evaluate(() => localStorage.getItem("octopus-session-token")))!;
     const session = async () => {
       const res = await d.page.request.post("/rpc", { data: { name: "accounts_getSession", args: { token } } });
-      return (await res.json()).data as { id: string } | null;
+      return (await res.json()).data as { member: { id: string } } | null;
     };
 
     await adminRpc(request, "accounts_revokeLoginKeys", { ids: [id] });
-    expect((await session())?.id).toBe(id);
+    expect((await session())?.member.id).toBe(id);
 
     await issueLoginKey(request, id);
     await adminRpc(request, "accounts_revokeLoginKeys", { ids: [id], revokeSessions: true });

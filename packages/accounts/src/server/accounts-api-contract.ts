@@ -145,9 +145,15 @@ export interface LoginArgs {
   password: string;
 }
 
-export interface LoginResult {
-  token: string;
+/** 有効なセッションの中身。 */
+export interface SessionInfo {
   member: Member;
+  /** この環境(サーバーの保存先)の識別ID。作り直すと変わる。 */
+  instanceId: string;
+}
+
+export interface LoginResult extends SessionInfo {
+  token: string;
 }
 
 export interface IssueLoginKeysArgs {
@@ -207,8 +213,8 @@ export interface AccountsApi {
   /** 受付QRのキーでログインする。失敗理由は区別しない(パスワードログインと同じ失敗カウンタ・ロックを共有)。 */
   loginWithKey(args: LoginWithKeyArgs, options?: ApiCallOptions): Promise<LoginResult>;
   logout(args: LogoutArgs, options?: ApiCallOptions): Promise<void>;
-  /** トークンが有効ならそのメンバー、無効/期限切れなら null。 */
-  getSession(args: GetSessionArgs, options?: ApiCallOptions): Promise<Member | null>;
+  /** トークンが有効ならそのメンバーと環境の識別ID、無効/期限切れなら null。 */
+  getSession(args: GetSessionArgs, options?: ApiCallOptions): Promise<SessionInfo | null>;
 }
 
 /** `AccountsApi` をDI解決するためのトークン。 */

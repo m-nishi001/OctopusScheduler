@@ -40,7 +40,9 @@ describe("ensureRole", () => {
   });
 
   it("通信エラーのあと、再試行して成功すると役割が返る", async () => {
-    repo.getSession.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ id: "a", isAdmin: true });
+    repo.getSession
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({ member: { id: "a", isAdmin: true }, instanceId: "instance-1" });
     const { ensureRole } = await load();
     expect(await ensureRole()).toBe("unverified");
     expect(await ensureRole()).toBe("admin");
