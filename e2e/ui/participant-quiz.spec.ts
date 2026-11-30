@@ -170,6 +170,7 @@ test.describe("クイズ（参加者ポータル）", () => {
     await next.click();
     await expect(host.page.getByText("おめでとうございます")).toBeVisible();
     await expect(host.page.getByText("太郎 さん")).toBeVisible();
+    await expect(host.page.getByText("太郎 さん"), "白いダイアログの上で、当選者名が読める文字色").toHaveCSS("color", "rgb(17, 24, 39)");
     await expectQuizStep(admin.page, "prizeOpen");
     await next.click();
     await expect.poll(() => route(host.page)).toBe(`/session/host/${sessionId}`);
