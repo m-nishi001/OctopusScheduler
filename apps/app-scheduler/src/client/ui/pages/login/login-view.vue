@@ -9,17 +9,21 @@
             <UiField label="パスワード" required :error="error">
                 <input v-model="password" type="password" autocomplete="current-password" />
             </UiField>
-            <UiButton variant="primary" type="submit" :loading="busy" :disabled="!id.trim() || !password">
+            <UiButton variant="primary" type="submit" :loading="busy" :disabled="clearing || !id.trim() || !password">
                 ログイン
             </UiButton>
+            <DeviceCacheFooter :disabled="busy || qrBusy || clearing" @clearing="clearing = $event" />
         </form>
+        <FeedbackHost />
     </div>
 </template>
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { UiButton, UiField } from '@octopus/ui-kit';
+import { DeviceResetError } from '@octopus/client-common/storage/app-indexeddb-manager';
+import { FeedbackHost, UiButton, UiField } from '@octopus/ui-kit';
+import DeviceCacheFooter from './device-cache-footer.vue';
 import { roleOf, useAuthSession } from '../../../control/auth/auth-session';
 import { resolveLoginRedirect } from '../../../control/router/auth-guard';
 
@@ -32,6 +36,7 @@ const password = ref('');
 const error = ref('');
 const busy = ref(false);
 const qrBusy = ref(false);
+const clearing = ref(false);
 
 /** ログイン後の遷移。戻り先は役割ごとに許可されたパスだけ(オープンリダイレクト対策を含む)。 */
 async function goAfterLogin(member: Parameters<typeof roleOf>[0], redirect: unknown) {
@@ -65,8 +70,8 @@ onMounted(async () => {
         await router.replace({ path: '/login', query: typeof redirect === 'string' ? { redirect } : {} });
         const member = await signInWithKey(qrId, qrKey);
         await goAfterLogin(member, redirect);
-    } catch {
-        error.value = 'QRコードでログインできませんでした。受付でお知らせください。ID とパスワードでもログインできます。';
+    } catch (e) {
+        error.value = e instanceof DeviceResetError ? e.message : 'QRコードでログインできませんでした。受付でお知らせください。ID とパスワードでもログインできます。';
     } finally {
         qrBusy.value = false;
     }

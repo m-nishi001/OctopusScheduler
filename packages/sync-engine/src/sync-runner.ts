@@ -12,6 +12,7 @@ import {
   IConcurrencyPolicyToken,
   type IConcurrencyPolicy,
 } from "@octopus/infrastructures/interfaces";
+import { readSyncGuard } from "@octopus/client-common/storage/app-indexeddb-manager";
 import type { SyncTarget } from "./sync-target";
 import { resolveSyncAction } from "./conflict-resolution";
 import type { SyncAction } from "./conflict-resolution";
@@ -95,12 +96,16 @@ export class SyncRunner {
   ): Promise<void> {
     let action: SyncAction | undefined;
     try {
+      // すべての同期がここを通る。端末のデータの消去が終わっていなければ、送りも取り込みもしない。
+      const guard = await readSyncGuard(target.id);
+      if (guard.mode === "blocked") throw new Error("この端末の古いデータを消し終えていないため、同期を止めています。ログインし直してください。");
       const [local, remote] = await Promise.all([
         target.getLocal(),
         target.getRemote(),
       ]);
-      action = resolveSyncAction(local, remote);
+      action = resolveSyncAction(local, remote, { preferRemote: guard.mode === "prefer-remote" });
       let result: SyncResultKind;
+      let applied = true;
       switch (action) {
         case "push":
           await target.push(local!);
@@ -108,13 +113,16 @@ export class SyncRunner {
           break;
         case "pull":
           // false は、判定のあとにローカルが編集されていて書かなかったこと(その編集は次の同期で送られる)
-          result = (await target.pull(remote!, local)) === false ? "skipped" : "pulled";
+          applied = (await target.pull(remote!, local)) !== false;
+          result = applied ? "pulled" : "skipped";
           break;
         case "skip":
           result = "skipped";
           break;
       }
       await target.afterSync?.();
+      // サーバー側を正とするのは、最初の同期が成功するまで。取り込みを書かなかったときは続ける。
+      if (guard.mode === "prefer-remote" && applied) await guard.complete();
       summary.results.push({ id: target.id, kind: target.kind, result });
     } catch (e) {
       summary.results.push({

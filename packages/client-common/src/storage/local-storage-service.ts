@@ -26,6 +26,9 @@ export class LocalStorageService {
     this.lfInstance = localforage.createInstance({
       name: dbName,
       storeName: storeName,
+      // ブラウザでは IndexedDB に固定する(localStorage へ黙って切り替わると、端末のデータの消去が届かない)。
+      // IndexedDB の無い環境(テストの jsdom)では、localforage の既定に任せる。
+      ...(typeof indexedDB === "undefined" ? {} : { driver: localforage.INDEXEDDB }),
     });
   }
 
