@@ -26,8 +26,7 @@ async function setup() {
   const creds = (j: JoinResult) => ({ sessionId: meta.id, deviceId: j.deviceId, token: j.token });
   /** ログイン済みの参加者(ポータル入室)。同じメンバーでも、呼ぶたびに別の端末になる(保存情報を渡さないため)。 */
   const portal = (id: string, name = id) => svc.joinPortal(hub.deps, {}, { id, name });
-  const openEntry = (resume = false) =>
-    svc.openRound(hub.deps, { ...creds(host), key: KEY, options: ENTRY, mode: "open", resume });
+  const openEntry = () => svc.openRound(hub.deps, { ...creds(host), key: KEY, options: ENTRY, mode: "open" });
   const enter = (who: JoinResult) => svc.submitAnswer(hub.deps, { ...creds(who), key: KEY, no: 1 });
   const answers = async () => (await svc.getAnswers(hub.deps, { ...creds(host), key: KEY })).answers;
   return { hub, meta, host, admin, creds, portal, openEntry, enter, answers };
@@ -77,7 +76,7 @@ describe("オープン型ラウンド(運営が締め切るまで開き続ける
 });
 
 describe("受付の再開(途中参加を受け付け直す)", () => {
-  it("締め切ったあと resume で再開すると、回答を残したまま新しい人もエントリーできる", async () => {
+  it("締め切ったあと同じ受付を開くと、回答を残したまま再開し、新しい人もエントリーできる", async () => {
     const { hub, openEntry, portal, enter, answers, admin, creds } = await setup();
     await openEntry();
     await enter(await portal("alice"));
@@ -86,7 +85,8 @@ describe("受付の再開(途中参加を受け付け直す)", () => {
     expect(await code(enter(bob))).toBe("ROUND_CLOSED");
 
     hub.clock.advance(60_000);
-    const reopened = await openEntry(true);
+    const reopened = await openEntry();
+    expect(reopened.open).toBe(true);
     expect(reopened.deadlineMs).toBe(hub.clock.now() + MAX_OPEN_ROUND_MS);
     expect((await enter(bob)).duplicate).toBe(false);
     expect((await answers()).map((a) => a.memberId)).toEqual(["alice", "bob"]);
@@ -94,30 +94,21 @@ describe("受付の再開(途中参加を受け付け直す)", () => {
     expect(summary).toMatchObject({ open: true, answerCount: 2 });
   });
 
-  it("resume を付けずに開き直すと、従来どおり新しいラウンドとして回答が消える", async () => {
-    const { hub, openEntry, portal, enter, answers, admin, creds } = await setup();
-    await openEntry();
-    await enter(await portal("alice"));
-    await svc.closeRound(hub.deps, { ...creds(admin), key: KEY });
-    await openEntry(false);
-    expect(await answers()).toEqual([]);
-  });
-
-  it("受付中に resume を付けて呼んでも何も変わらない(ホストのリロードの再送を安全に扱う)", async () => {
+  it("受付中にもう一度開いても何も変わらない(ホストのリロードの再送を安全に扱う)", async () => {
     const { hub, openEntry, portal, enter, answers } = await setup();
     const first = await openEntry();
     await enter(await portal("alice"));
     hub.clock.advance(5_000);
-    const again = await openEntry(true);
+    const again = await openEntry();
     expect(again.deadlineMs).toBe(first.deadlineMs);
     expect(await answers()).toHaveLength(1);
   });
 
-  it("別のラウンド(別の key)を resume で開いても、新しいラウンドとして始まる", async () => {
+  it("別のラウンド(別の key)を開くと、新しいラウンドとして始まる", async () => {
     const { hub, host, openEntry, portal, enter, answers, creds } = await setup();
     await openEntry();
     await enter(await portal("alice"));
-    await svc.openRound(hub.deps, { ...creds(host), key: "entry:event-2", options: ENTRY, mode: "open", resume: true });
+    await svc.openRound(hub.deps, { ...creds(host), key: "entry:event-2", options: ENTRY, mode: "open" });
     expect(await answers().catch(() => "gone")).toBe("gone");
   });
 });

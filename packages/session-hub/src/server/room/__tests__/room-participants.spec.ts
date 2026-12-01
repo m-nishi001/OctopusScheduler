@@ -29,6 +29,7 @@ function recordingStorage() {
       puts.push(key);
       data.set(key, value);
     },
+    delete: async (key) => data.delete(key),
     setAlarm: async () => undefined,
     getAlarm: async () => null,
   };

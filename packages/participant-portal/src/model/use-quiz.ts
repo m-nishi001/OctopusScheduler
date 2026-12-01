@@ -123,18 +123,38 @@ export function useQuiz(session: PortalSession, options: QuizOptions): QuizState
     return sessionId && roundKey && memberId ? `octopus.quiz.answer:${memberId}:${sessionId}:${roundKey}` : null;
   };
 
-  // 問題（ラウンド）が変わったら、保存してある自分の回答を読み直す。
+  /**
+   * 保存してある自分の回答。受付中は、その受付(締切)で答えたものだけ有効にする。
+   * 同じ roundKey でもやり直された受付は締切が変わるので、破棄された回の回答は消す。
+   * 締切後の画面は締切を公開しないので、保存してある回答をそのまま使う。
+   */
+  const readSaved = (key: string): number | null => {
+    const [no, deadline] = (storage.get(key) ?? "").split("@");
+    if (!no) return null;
+    const current = quiz.value?.deadlineMs ?? null;
+    if (current !== null && Number(deadline) !== current) {
+      storage.set(key, "");
+      return null;
+    }
+    return Number(no);
+  };
+
+  function restoreAnswer(): void {
+    const key = storageKey();
+    myAnswer.value = key ? readSaved(key) : null;
+  }
+
+  // 問題（ラウンド）や受付（締切）が変わったら、保存してある自分の回答を読み直す。
   // 文字列で比較する（配列を返すと、更新のたびに「変わった」と判定されて回答済みの表示が消えてしまう）。
   const stopWatchRound = watch(
     () => `${String(options.memberId())}|${String(session.state.value.session?.id)}|${String(quiz.value?.roundKey)}`,
     () => {
       message.value = "";
-      const key = storageKey();
-      const saved = key ? storage.get(key) : null;
-      myAnswer.value = saved ? Number(saved) : null;
+      restoreAnswer();
     },
     { immediate: true }
   );
+  const stopWatchDeadline = watch(() => quiz.value?.deadlineMs, restoreAnswer);
 
   const isOpen = computed(() => quiz.value?.phase === "answering" && (remainingSec.value ?? 0) > 0);
   const canAnswer = computed(() => isOpen.value && !answering.value);
@@ -168,11 +188,12 @@ export function useQuiz(session: PortalSession, options: QuizOptions): QuizState
     // サーバーは同じ選択の再送を何も変えずに受け流す)
     answering.value = true;
     message.value = "";
+    const deadlineMs = quiz.value?.deadlineMs;
     try {
       const result = await session.answer(key, no);
       myAnswer.value = result.no;
       const saveKey = storageKey();
-      if (saveKey) storage.set(saveKey, String(result.no));
+      if (saveKey) storage.set(saveKey, `${result.no}@${deadlineMs}`);
       // 送った番号と違う回答が返るのは、送信中に締め切られたとき(採用済みの回答のまま変わらない)
       if (result.no !== no) message.value = `受付は終了しました(あなたの回答: ${optionLabel(result.no)})`;
     } catch (error) {
@@ -193,6 +214,7 @@ export function useQuiz(session: PortalSession, options: QuizOptions): QuizState
     stopClock();
     stopWatchClock();
     stopWatchRound();
+    stopWatchDeadline();
   });
 
   return { quiz, remainingSec, myAnswer, canAnswer, answerStatus, isClosed, rankingHidden, answering, message, optionLabel, correctLabel, verdictText, answer };

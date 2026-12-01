@@ -32,9 +32,9 @@ export async function portalEnv(options: { publish?: boolean } = {}) {
     /** ホストが「イベント発生中」を公開する/取り下げる(本番ではホストの event.start / event.end が行う)。 */
     publishEvent: (event: PortalEvent | null) => setSlice("event", event),
     /** ホストがエントリー受付を開始する（回答ラウンドを開き、イベントに受付中の印を付けて公開する）。 */
-    openEntry: async (event: PortalEvent, resume = false): Promise<PortalEvent> => {
+    openEntry: async (event: PortalEvent): Promise<PortalEvent> => {
       const key = event.entry?.key ?? entryRoundKey(event.id);
-      await host.conn.openEntryRound(key, [...ENTRY_OPTIONS], resume);
+      await host.conn.openEntryRound(key, [...ENTRY_OPTIONS]);
       const next = { ...event, entry: { key, open: true } };
       await setSlice("event", next);
       return next;

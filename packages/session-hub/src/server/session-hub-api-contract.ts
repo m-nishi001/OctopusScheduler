@@ -6,6 +6,8 @@
 import type { ApiCallOptions } from "@octopus/infrastructures/interfaces";
 import type {
   CloseRoundArgs,
+  DiscardRoundArgs,
+  DiscardRoundResult,
   GetAnswersArgs,
   GetAnswersResult,
   ListParticipantsArgs,
@@ -57,6 +59,7 @@ export const SESSION_HUB_ENDPOINTS = [
   "publishState",
   "openRound",
   "closeRound",
+  "discardRound",
   "submitAnswer",
   "removeAnswer",
   "getAnswers",
@@ -89,6 +92,7 @@ export interface SessionHubApi {
   publishState(args: PublishStateArgs, options?: ApiCallOptions): Promise<PublishStateResult>;
   openRound(args: OpenRoundArgs, options?: ApiCallOptions): Promise<OpenRoundResult>;
   closeRound(args: CloseRoundArgs, options?: ApiCallOptions): Promise<RoundSummary>;
+  discardRound(args: DiscardRoundArgs, options?: ApiCallOptions): Promise<DiscardRoundResult>;
   submitAnswer(args: SubmitAnswerArgs, options?: ApiCallOptions): Promise<SubmitAnswerResult>;
   /** ホスト/管理(管理者): そのメンバーの回答(エントリー)を取り消す。ジャックポットに当選済みのメンバーは JACKPOT_CONFLICT で拒否する。 */
   removeAnswer(args: RemoveAnswerArgs, options?: ApiCallOptions): Promise<RemoveAnswerResult>;

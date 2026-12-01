@@ -5,7 +5,7 @@ import { useAnswerWindow } from './use-answer-window';
 function createDeps(remainingMs = 3000) {
   return {
     gateway: {
-      open: vi.fn().mockResolvedValue({ key: 'q1:live', deadlineMs: 1_000_000 + remainingMs, remainingMs }),
+      open: vi.fn().mockResolvedValue({ key: 'q1:live', open: true, deadlineMs: 1_000_000 + remainingMs, remainingMs }),
       close: vi.fn().mockResolvedValue(undefined),
     },
   };
@@ -37,6 +37,28 @@ describe('useAnswerWindow', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(timeLeft.value).toBe(2);
     expect(phase.value).toBe('answering');
+  });
+
+  it('a round that the server reports as already closed is shown closed: no countdown, no reopen, no second close', async () => {
+    vi.useFakeTimers();
+    const deps = createDeps();
+    deps.gateway.open.mockResolvedValue({ key: 'q1:live', open: false, deadlineMs: 1_000_000, remainingMs: 0 });
+    const onOpened = vi.fn();
+    const onFinish = vi.fn();
+    const { timeLeft, phase, start, emergencyStop } = useAnswerWindow(deps);
+    await start({ quizId: 'q1', timeLimit: 20, options: OPTIONS, scope: 'live', onOpened, onFinish });
+
+    expect(phase.value).toBe('closed');
+    expect(timeLeft.value).toBe(0);
+    expect(onOpened).not.toHaveBeenCalled();
+    expect(onFinish).toHaveBeenCalledOnce();
+
+    emergencyStop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(timeLeft.value).toBe(0);
+    expect(onFinish).toHaveBeenCalledOnce();
+    expect(deps.gateway.close).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('a host reload mid-question resumes with the remaining time, not the full time limit', async () => {
@@ -176,10 +198,10 @@ describe('useAnswerWindow', () => {
 
     it('受付を開く通信の間に離れた場合、通信が終わってもタイマーを作らず、締めない', async () => {
       vi.useFakeTimers();
-      let release!: (round: { key: string; deadlineMs: number; remainingMs: number }) => void;
+      let release!: (round: { key: string; open: boolean; deadlineMs: number; remainingMs: number }) => void;
       const deps = {
         gateway: {
-          open: vi.fn(() => new Promise<{ key: string; deadlineMs: number; remainingMs: number }>((resolve) => (release = resolve))),
+          open: vi.fn(() => new Promise<{ key: string; open: boolean; deadlineMs: number; remainingMs: number }>((resolve) => (release = resolve))),
           close: vi.fn().mockResolvedValue(undefined),
         },
       };
@@ -188,7 +210,7 @@ describe('useAnswerWindow', () => {
       const starting = window.start({ quizId: 'q1', timeLimit: 2, options: OPTIONS, scope: 'live' });
 
       scope.stop(); // 通信の返事を待つ間に画面を離れる
-      release({ key: 'q1:live', deadlineMs: 0, remainingMs: 2000 });
+      release({ key: 'q1:live', open: true, deadlineMs: 0, remainingMs: 2000 });
       await starting;
       await vi.advanceTimersByTimeAsync(10_000);
 

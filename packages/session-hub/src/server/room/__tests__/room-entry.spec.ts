@@ -28,8 +28,7 @@ async function scene() {
   const admin = await room.call<JoinResult>("joinOperator", { sessionId: SID, role: "admin", label: "A" }, "admin2");
   const creds = (j: JoinResult) => ({ sessionId: SID, deviceId: j.deviceId, token: j.token });
   const portal = (memberId: string) => room.call<JoinResult>("joinPortal", { label: memberId }, memberId);
-  const open = (resume = false) =>
-    room.call<OpenRoundResult>("openRound", { ...creds(host), key: KEY, options: ENTRY, mode: "open", resume });
+  const open = () => room.call<OpenRoundResult>("openRound", { ...creds(host), key: KEY, options: ENTRY, mode: "open" });
   const enter = (who: JoinResult) => room.call<SubmitAnswerResult>("submitAnswer", { ...creds(who), key: KEY, no: 1 });
   const answers = () => room.call<GetAnswersResult>("getAnswers", { ...creds(host), key: KEY });
   return { room, host, admin, creds, portal, open, enter, answers };
@@ -49,7 +48,7 @@ describe("SessionRoomCore: エントリー受付(オープン型ラウンド)", 
     await room.call("closeRound", { ...creds(admin), key: KEY });
     await expect(enter(await portal("carol"))).rejects.toThrow(/ROUND_CLOSED/);
 
-    await open(true);
+    await open();
     await enter(await portal("carol"));
     const list = (await answers()).answers;
     expect(list.map((a) => a.memberId)).toEqual(["alice", "bob", "carol"]);

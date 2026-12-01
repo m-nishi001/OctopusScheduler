@@ -92,6 +92,7 @@ export function createFakeHubApi(
     publishState: (args) => run("publishState", args, () => service.publishState(hub.deps, args)),
     openRound: (args) => run("openRound", args, () => service.openRound(hub.deps, args)),
     closeRound: (args) => run("closeRound", args, () => service.closeRound(hub.deps, args)),
+    discardRound: (args) => run("discardRound", args, () => service.discardRound(hub.deps, args)),
     submitAnswer: (args) => run("submitAnswer", args, () => service.submitAnswer(hub.deps, args)),
     removeAnswer: (args) => run("removeAnswer", args, async () => {
       operator();

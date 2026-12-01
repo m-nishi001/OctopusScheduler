@@ -129,7 +129,7 @@ export function registerEventHost(agent: HostAgent, options: EventHostOptions = 
     const key = event.entry?.key ?? entryRoundKey(event.id);
     try {
       // 以前に受付を始めたイベントなら、エントリー済みの人を残したまま再開する
-      await agent.connection.openEntryRound(key, [...ENTRY_OPTIONS], event.entry !== undefined);
+      await agent.connection.openEntryRound(key, [...ENTRY_OPTIONS]);
     } catch (error) {
       console.error("エントリー受付を開始できませんでした", error);
       return;

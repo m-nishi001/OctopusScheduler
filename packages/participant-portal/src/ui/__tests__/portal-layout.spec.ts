@@ -357,7 +357,7 @@ describe("参加者ポータル: エントリー", () => {
     const late = await mountPortal(participantDevice(env.hub, ALICE), "/p/event");
     expect(has(late, "entry-closed")).toBe(true);
 
-    await env.openEntry(closed, true);
+    await env.openEntry(closed);
     await tick(5000);
     await flushPromises();
     expect(has(late, "entry-open")).toBe(true);

@@ -328,4 +328,81 @@ test.describe("クイズ（参加者ポータル）", () => {
     await publish(request, sessionId, false);
     for (const d of [admin, host, phone]) await d.context.close();
   });
+
+  test("締め切った問題は、ホストの再読み込みや出し直しでも回答が残る。「やり直す」を確認したときだけ破棄する", async ({ browser, request }) => {
+    test.setTimeout(180_000);
+    const { admin, host, sessionId } = await scene(browser, request, "出し直し会場", "qz7", 90);
+    const phone = await login(browser, ids[0]);
+    const advanced = (name: string) => admin.page.getByTestId("advanced").getByRole("button", { name, exact: true });
+    const answerCount = admin.page.getByTestId("quiz-state");
+
+    await admin.page.getByTestId("quiz-select").selectOption("qz7");
+    await admin.page.getByTestId("start-quiz").click();
+    await expectQuizConsole(admin.page, "intro");
+    await openAdvanced(admin.page);
+    await advanced("出題").click();
+    await expect(phone.page.getByTestId("quiz-timer")).toBeVisible();
+    await expect(admin.page.getByTestId("redo-button")).toHaveCount(0); // 受付中は出さない
+    await phone.page.getByRole("button", { name: /ぶどう/ }).click();
+    await expect(phone.page.getByTestId("quiz-answered")).toContainText("3. ぶどう");
+    await expect(answerCount).toContainText("回答 1 人");
+    await nextButton(admin.page).click(); // 受付を締め切る
+    await expectQuizStep(admin.page, "closed");
+
+    const expectClosedScreen = async () => {
+      await expectQuizStep(admin.page, "closed");
+      await expect(host.page.getByText("受付を終了しました")).toBeVisible();
+      await expect(host.page.locator(".timer-pill .time")).toHaveText("0"); // カウントダウンはやり直さない
+      await expect(host.page.getByRole("button", { name: "今すぐ受付停止" })).toHaveCount(0);
+      await expect(answerCount).toContainText("回答 1 人");
+      await expect(admin.page.getByTestId("now")).toContainText("受付終了");
+    };
+
+    // ホストの再読み込み
+    await host.page.reload();
+    await expectClosedScreen();
+
+    // 別の画面へ移ってから、同じ問題を「出題」し直す
+    await advanced("正解").click();
+    await expectQuizConsole(admin.page, "answer");
+    await advanced("出題").click();
+    await expectQuizConsole(admin.page, "play");
+    await expectClosedScreen();
+    await expect(phone.page.getByTestId("quiz-closed-answer")).toContainText("3. ぶどう");
+
+    // そのまま正解・結果へ進め、回答は順位の集計に使われる
+    await nextButton(admin.page).click();
+    await expectQuizConsole(admin.page, "answer");
+    await expect(phone.page.getByTestId("quiz-verdict")).toContainText("残念");
+    await advanced("出題").click();
+    await expectQuizConsole(admin.page, "play");
+    await expectClosedScreen();
+
+    // 「やり直す」→ キャンセル: 何も変わらない
+    const dialog = admin.page.getByRole("dialog");
+    await admin.page.getByTestId("redo-button").click();
+    await expect(dialog).toContainText("回答が破棄されます。続けますか?");
+    await dialog.getByRole("button", { name: "キャンセル" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz7/play");
+    await expect(answerCount).toContainText("回答 1 人");
+
+    // 「やり直す」→ 確定: 回答を破棄してエントリー画面へ。「次へ」で、回答の無い新しい受付が始まる
+    await admin.page.getByTestId("redo-button").click();
+    await dialog.getByRole("button", { name: "やり直す" }).click();
+    await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz7/entry");
+    await expectQuizConsole(admin.page, "entry");
+    await nextButton(admin.page).click();
+    await expect.poll(() => route(host.page)).toBe("/execute/quiz/qz7/play");
+    await expect(admin.page.getByTestId("now")).toContainText("回答受付中");
+    await expect(answerCount).toContainText("回答 0 人");
+    await expect(phone.page.getByTestId("quiz-timer")).toBeVisible();
+    await expect(phone.page.getByTestId("quiz-answered")).toHaveCount(0); // 破棄した回の「回答済み」は残らない
+    await phone.page.getByRole("button", { name: /みかん/ }).click();
+    await expect(phone.page.getByTestId("quiz-answered")).toContainText("2. みかん");
+    await expect(answerCount).toContainText("回答 1 人");
+
+    await publish(request, sessionId, false);
+    for (const d of [admin, host, phone]) await d.context.close();
+  });
 });

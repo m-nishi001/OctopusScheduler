@@ -30,6 +30,7 @@ import type { PresenceStore, StoredHead } from "../engine/session-repo";
 import { MAX_ROUND_ANSWERS_DO } from "../../shared/session-types";
 import type {
   CloseRoundArgs,
+  DiscardRoundArgs,
   GetAnswersArgs,
   RemoveAnswerArgs,
   ListParticipantsArgs,
@@ -148,6 +149,11 @@ export class SessionRoomCore {
       case "closeRound": {
         const result = await engine.closeRound(deps, args as CloseRoundArgs);
         await this.broadcast();
+        return result;
+      }
+      case "discardRound": {
+        const result = await engine.discardRound(deps, args as DiscardRoundArgs);
+        if (result.discarded) await this.broadcast();
         return result;
       }
       case "submitAnswer": {

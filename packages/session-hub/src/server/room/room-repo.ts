@@ -91,6 +91,14 @@ export function createRoomRepo(storage: RoomStorage): RoomRepo {
       version++;
       await flush();
     },
+    async discardRound() {
+      await storage.delete("round");
+      await storage.delete("answers");
+      roundCache = null;
+      answersCache = null;
+      // 破棄の前の未保存の回答は、書き戻さない(ラウンドの控えが無いので flush は何も書かない)
+      persistedVersion = ++version;
+    },
     async listAnswers(key) {
       const stored = await loadAnswers();
       return stored && stored.key === key ? stored.answers : [];

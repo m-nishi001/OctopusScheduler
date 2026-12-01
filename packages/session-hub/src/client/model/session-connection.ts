@@ -18,6 +18,7 @@ import type {
   RemoveAnswerResult,
   ListParticipantsResult,
   OpenRoundResult,
+  DiscardRoundResult,
   RoundOption,
   RoundSummary,
   SubmitAnswerResult,
@@ -528,7 +529,7 @@ export class SessionConnection implements TransportSource {
     });
   }
 
-  /** ホスト: 時間を競う一斉回答の受付を開始する(同じラウンドが受付中なら続きとして扱われる)。 */
+  /** ホスト: 時間を競う一斉回答の受付を開始する(同じラウンドが受付中なら続き、締切済みなら締切済みのまま返る。回答は消えない)。 */
   async openRound(key: string, options: RoundOption[], durationMs: number): Promise<OpenRoundResult> {
     const c = this.requireCreds();
     return this.withNetworkRetry(() =>
@@ -538,12 +539,12 @@ export class SessionConnection implements TransportSource {
 
   /**
    * ホスト: 運営が締め切るまで開き続ける受付(エントリーなど)を開始する。
-   * 同じ key が受付中なら続きとして扱い、締切済みで resume なら回答を残したまま再開する。
+   * 同じ key が受付中なら続きとして扱い、締切済みなら回答を残したまま再開する。
    */
-  async openEntryRound(key: string, options: RoundOption[], resume = false): Promise<OpenRoundResult> {
+  async openEntryRound(key: string, options: RoundOption[]): Promise<OpenRoundResult> {
     const c = this.requireCreds();
     return this.withNetworkRetry(() =>
-      this.opts.api.openRound({ sessionId: c.sessionId, deviceId: c.deviceId, token: c.token, key, options, mode: "open", resume })
+      this.opts.api.openRound({ sessionId: c.sessionId, deviceId: c.deviceId, token: c.token, key, options, mode: "open" })
     );
   }
 
@@ -552,6 +553,14 @@ export class SessionConnection implements TransportSource {
     const c = this.requireCreds();
     return this.withNetworkRetry(() =>
       this.opts.api.closeRound({ sessionId: c.sessionId, deviceId: c.deviceId, token: c.token, key })
+    );
+  }
+
+  /** ホスト/管理: 締め切った回答を破棄する(やり直し)。受付中は拒否される。該当が無くても成功する。 */
+  async discardRound(key: string): Promise<DiscardRoundResult> {
+    const c = this.requireCreds();
+    return this.withNetworkRetry(() =>
+      this.opts.api.discardRound({ sessionId: c.sessionId, deviceId: c.deviceId, token: c.token, key })
     );
   }
 

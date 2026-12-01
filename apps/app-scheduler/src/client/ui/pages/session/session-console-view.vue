@@ -47,6 +47,12 @@
                         <p class="console__hint" data-testid="skip-winner-hint">押すと: {{ guidance.skip.hint }}</p>
                         <p v-if="guidance.skip.reason" class="console__sub is-warn" role="status" data-testid="skip-winner-reason">{{ guidance.skip.reason }}</p>
                     </div>
+                    <div v-if="guidance.redo" class="console__skip">
+                        <UiButton variant="danger" :disabled="busyMain || !canSend" data-testid="redo-button" @click="runRedo">
+                            {{ guidance.redo.label }}
+                        </UiButton>
+                        <p class="console__hint" data-testid="redo-hint">押すと: {{ guidance.redo.hint }}</p>
+                    </div>
                     <div v-if="guidance.back" class="console__back">
                         <UiButton class="console__back-button" :disabled="busyMain || !canSend" data-testid="back-button" @click="runBack">
                             ← {{ guidance.back.label }}
@@ -240,6 +246,7 @@ import ConnectionBanner from './components/connection-banner.vue';
 import MediaPanel from './components/media-panel.vue';
 import { describeHostPresence } from './connection-labels';
 import { describeProgress } from './console-guidance';
+import type { QuizProgress } from './console-guidance';
 import { enterTriggers, resolveConsoleKey } from './console-keys';
 import { useBusy } from '@octopus/composables/use-busy';
 
@@ -310,11 +317,7 @@ const STAGE_LABELS: Record<JackpotStage, string> = {
     ended: '抽選終了',
 };
 const phaseLabel = computed(() => STAGE_LABELS[jackpot.value?.stage ?? 'waiting']);
-interface QuizState {
-    page: string;
-    phase: string;
-    title?: string;
-}
+type QuizState = QuizProgress;
 const quizState = computed(() => (state.value.roomState?.data?.quiz as QuizState | undefined) ?? null);
 const quizStepText = computed(() => JSON.stringify(readPublishedNextStep(state.value.roomState?.data, 'quiz') ?? null));
 const roundSummary = computed(() => state.value.round);
@@ -455,6 +458,24 @@ async function runSkip() {
     if (!ok) return;
     await runMainOrBack('main', async () => {
         await connection.issue('jackpot', 'skipWinner', { memberId: skip.memberId, expectedPath: hostPath.value });
+    });
+}
+
+/** 副ボタン「やり直す」。確認のあと、締め切った回答を破棄して、ホストをエントリー画面へ戻す。 */
+async function runRedo() {
+    const redo = guidance.value.redo;
+    if (!redo) return;
+    const ok = await confirm({
+        title: 'この問題をやり直しますか?',
+        message: '回答が破棄されます。続けますか?',
+        confirmLabel: 'やり直す',
+        danger: true,
+    });
+    // 確認している間に、ホストが別の問題へ移っていたら何もしない
+    if (!ok || guidance.value.redo?.roundKey !== redo.roundKey) return;
+    await runMainOrBack('main', async () => {
+        await connection.discardRound(redo.roundKey);
+        await connection.issue('session', 'navigate', { path: redo.path });
     });
 }
 

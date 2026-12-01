@@ -248,3 +248,38 @@ describe("describeProgress: 全ての状態で「いま」と「押すと起き�
   });
 
 });
+
+describe("describeProgress: 「やり直す」(回答を破棄して出題し直す)", () => {
+  const quiz = (page: string, phase: string, over: Partial<GuidanceInput> = {}, roundKey: string | null = "q1:live") =>
+    at({ hostPath: `/execute/quiz/q1/${page}`, quiz: { page, phase, title: "果物", quizId: "q1", roundKey }, ...over });
+
+  it.each([
+    ["play", "closed"],
+    ["answer", "closed"],
+    ["result", "closed"],
+  ])("受付が終わったあと(%s)に出せる。破棄する回と、戻る先(エントリー画面)を持つ", (page, phase) => {
+    expect(quiz(page, phase).redo).toMatchObject({ label: "やり直す", roundKey: "q1:live", path: "/quiz/q1/entry" });
+  });
+
+  it("デモ(リハーサル)なら、戻る先もデモのまま", () => {
+    expect(quiz("play", "closed", { demo: true }).redo!.path).toBe("/quiz/q1/entry?demo=1");
+  });
+
+  it.each([
+    ["受付中", "play", "answering", "q1:live"],
+    ["準備中", "play", "idle", null],
+    ["イントロ", "intro", "idle", null],
+    ["エントリー", "entry", "idle", null],
+    ["回のキーが無い", "answer", "closed", null],
+  ] as const)("%s では出さない", (_name, page, phase, roundKey) => {
+    expect(quiz(page, phase, {}, roundKey).redo ?? null).toBeNull();
+  });
+
+  it("ホストの画面を移った直後で、公開されている状態が前の画面のものなら出さない", () => {
+    expect(at({ hostPath: "/execute/quiz/q2/play", quiz: { page: "play", phase: "closed", quizId: "q1", roundKey: "q1:live" } }).redo ?? null).toBeNull();
+  });
+
+  it("ホスト不在なら出さない", () => {
+    expect(quiz("play", "closed", { hostOnline: false }).redo ?? null).toBeNull();
+  });
+});
