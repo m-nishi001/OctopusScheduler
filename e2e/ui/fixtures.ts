@@ -325,6 +325,8 @@ export function sampleQuiz(id: string, timeLimit = 60) {
     correctNo: 2,
     timeLimit,
     bgm: null,
+    // 景品が無いクイズでは景品のダイアログが出ないので、名前だけの景品を持たせる
+    settings: { correctBgm: null, prizeImage: null, prizeName: "テスト景品", prizeBgm: null, introBgm: null, rankingBgm: null },
   };
 }
 

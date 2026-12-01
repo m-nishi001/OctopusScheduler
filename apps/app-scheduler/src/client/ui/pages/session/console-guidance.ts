@@ -105,7 +105,7 @@ function describeQuiz(input: GuidanceInput, page: string): Guidance {
       return {
         game: "quiz",
         now: `クイズ${title}: 結果発表中`,
-        main: advance("次へ", "順位の発表が終わったあと押すと、当選者がいれば景品を、いなければロビーに戻ります"),
+        main: advance("次へ", "順位の発表が終わったあと押すと、当選者がいて景品が設定されていれば景品を、それ以外はロビーに戻ります"),
       };
   }
 }

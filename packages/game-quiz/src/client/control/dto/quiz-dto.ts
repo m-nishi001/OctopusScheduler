@@ -28,6 +28,8 @@ export interface QuizDto {
 }
 
 export interface AddQuizDto {
+  /** 追加の画面を開いた時点で決める(保存をやり直しても、同じクイズになる)。 */
+  id: string;
   title: string;
   question: string;
   correctNo?: number;

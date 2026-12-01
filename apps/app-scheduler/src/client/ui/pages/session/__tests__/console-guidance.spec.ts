@@ -36,6 +36,10 @@ describe("describeProgress: 全ての状態で「いま」と「押すと起き�
       expect(g.main!.hint).toContain(hint);
     });
 
+    it("結果発表の予告: 景品を出すのは、当選者がいて景品が設定されているときだけ", () => {
+      expect(quiz("result").main!.hint).toContain("当選者がいて景品が設定されていれば景品を、それ以外はロビーに戻ります");
+    });
+
     it("出題: 回答受付中は主ボタンが「受付を締め切る」になり、回答数が出る", () => {
       const g = at({ hostPath: "/execute/quiz/q1/play", quiz: { page: "play", phase: "answering", title: "果物" }, answerCount: 3 });
       expect(g.now).toContain("回答受付中");

@@ -11,7 +11,7 @@ import { parseMemberStopSec, parsePrizeStopSec, DEFAULT_MEMBER_STOP_SEC, DEFAULT
 import { parseKakuhenPlan, AUTO_KAKUHEN_PLAN, type KakuhenPlan } from "@model/draw/kakuhen-plan";
 import { parseDemoDrawSettings, DEFAULT_DEMO_DRAW } from "@model/screen-config/demo-draw-setting";
 import { nextScreen, SCREEN_PATH } from "@model/screen-flow";
-import { DrawConflictError, NoEligibleMembersError } from "@model/errors";
+import { DrawConflictError, NoAvailablePrizesError, NoEligibleMembersError } from "@model/errors";
 import type { MemberDto } from "@control/member/dto/member-dto";
 import type { DrawResultDto } from "@control/draw/dto/draw-result-dto";
 import type { DrawMemberResponse } from "@control/draw/dto/draw-member-response";
@@ -95,6 +95,8 @@ export function useDrawOrchestrator() {
   const rehearsal = ref(false);
   /** 画面に出す知らせ(別の端末で結果がリセットされた、など)。 */
   const notice = ref<string | null>(null);
+  /** 抽選を始められない理由(景品が無い)。画面に出し続ける。直してから開き直す。 */
+  const setupError = ref<string | null>(null);
   const kakuhenOverlayVisible = ref(false);
 
   const ctx: DrawContext = {
@@ -485,7 +487,8 @@ export function useDrawOrchestrator() {
       }
     } catch (e) {
       console.error("[DrawOrchestrator] failed to load draw data", e);
-      alertError(e);
+      if (e instanceof NoAvailablePrizesError) setupError.value = e.message;
+      else alertError(e);
       return;
     }
     if (disposed) return;
@@ -531,6 +534,7 @@ export function useDrawOrchestrator() {
     demoRound,
     demoRoundTotal,
     notice,
+    setupError,
     advance,
     kakuhenOverlayVisible,
     currentMemberRes,

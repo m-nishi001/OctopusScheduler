@@ -8,7 +8,7 @@ import { PrizeDrawService } from "../../model/draw/prize-draw-service";
 import { PrizeReservationService } from "../../model/draw/prize-reservation-service";
 import { WeightedSelector } from "../../model/draw/weighted-selector";
 import { MathRandomProvider } from "../../model/common/math-random-provider";
-import { DrawConflictError, NoEligibleMembersError } from "../../model/errors";
+import { DrawConflictError, NoAvailablePrizesError, NoEligibleMembersError } from "../../model/errors";
 import type { DrawStore } from "./draw-store";
 
 const roster = ["alice", "bob", "carol", "dave"].map((id) => ({ id, name: id }));
@@ -430,6 +430,23 @@ describe("DrawApplicationService", () => {
       await expect(draw(service)).rejects.toThrow("エントリー者の一覧を取得できませんでした");
       expect(await store.results()).toEqual([]);
     });
+  });
+});
+
+describe("景品が無いときの抽選の準備", () => {
+  it.each([
+    ["景品が0件", []],
+    ["当選対象の景品が0件", prizeList.map((p) => ({ ...p, drawable: false }))],
+  ])("%s: 保存先に予定を作らない。景品が届いたあとの準備で、予定が作られる", async (_name, none) => {
+    const { service, store, prizes } = setup();
+    const ensurePlan = vi.spyOn(store, "ensurePlan");
+    await expect(service.initializeStateIfNeeded(none)).rejects.toThrow(NoAvailablePrizesError);
+    expect(ensurePlan).not.toHaveBeenCalled();
+    expect(await store.plan()).toBeNull();
+
+    const plan = await service.initializeStateIfNeeded(prizes);
+    expect(plan.reservedPrizeIds).toEqual(["p1", "p2"]);
+    expect(ensurePlan).toHaveBeenCalledOnce();
   });
 });
 

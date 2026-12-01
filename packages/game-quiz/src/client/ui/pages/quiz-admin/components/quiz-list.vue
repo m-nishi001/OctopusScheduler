@@ -33,14 +33,15 @@
         <TableImportDialog v-model="importOpen" :on-preview="quizIo.onPreviewImport" allow-replace
             media-label="素材フォルダ" media-hint="CSVの画像・BGMの列のファイル名と同じファイルが入ったフォルダ。ZIPなら不要です" />
 
-        <QuizModal v-if="showModal" :isEditing="isEditing" :currentQuiz="currentQuiz" @save="handleSave"
-            @close="closeModal" />
+        <QuizModal v-if="showModal" :isEditing="isEditing" :currentQuiz="currentQuiz" :saving="saving !== null"
+            @save="handleSave" @close="closeModal" />
     </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
 import { eventBus } from '@octopus/client-common/events/event-bus';
+import { useBusy } from '@octopus/composables/use-busy';
 import { useRouter } from 'vue-router';
 import { container } from 'tsyringe';
 import { DataTable, TableImportDialog, TableIoToolbar, UiButton, UiToolbar, toast, useConfirm, type DataTableColumn } from '@octopus/ui-kit';
@@ -185,34 +186,35 @@ const deleteByIds = async (ids: string[], message: string) => {
 const deleteOne = (quiz: QuizDto) => deleteByIds([quiz.id], `「${quiz.title || quiz.id.substring(0, 8)}」を削除しますか?`);
 const deleteSelected = () => deleteByIds([...selectedIds.value], `選択した${selectedIds.value.length}件のクイズを削除しますか?`);
 
-const handleSave = async (edited: QuizDto) => {
+// 保存は同時に1つだけ(連打や Enter の重ね押しで、二重に追加しない)
+const { busy: saving, run: runSave } = useBusy<'save'>((error) => {
+    console.error('保存エラー:', error);
+    toast.error('保存に失敗しました');
+});
+
+const handleSave = (edited: QuizDto) => runSave('save', async () => {
     const quiz = normalizeCorrectNo(edited);
-    try {
-        if (isEditing.value) {
-            // 更新
-            await updateQuizUseCase.execute(quiz);
-            quizzes.value[editingIndex.value] = { ...quiz };
-        } else {
-            // 追加
-            const addDto: AddQuizDto = {
-                title: quiz.title,
-                question: quiz.question,
-                correctNo: quiz.correctNo,
-                timeLimit: quiz.timeLimit,
-                options: quiz.options,
-                bgm: quiz.bgm,
-                settings: quiz.settings,
-            };
-            const id = await addQuizUseCase.execute(addDto);
-            const newQuiz = { ...quiz, id };
-            quizzes.value.push(newQuiz);
-        }
-        closeModal();
-    } catch (error) {
-        console.error('保存エラー:', error);
-        toast.error('保存に失敗しました');
+    if (isEditing.value) {
+        // 更新
+        await updateQuizUseCase.execute(quiz);
+        quizzes.value[editingIndex.value] = { ...quiz };
+    } else {
+        // 追加
+        const addDto: AddQuizDto = {
+            id: quiz.id,
+            title: quiz.title,
+            question: quiz.question,
+            correctNo: quiz.correctNo,
+            timeLimit: quiz.timeLimit,
+            options: quiz.options,
+            bgm: quiz.bgm,
+            settings: quiz.settings,
+        };
+        await addQuizUseCase.execute(addDto);
+        quizzes.value.push({ ...quiz });
     }
-};
+    closeModal();
+});
 
 const closeModal = () => {
     showModal.value = false;

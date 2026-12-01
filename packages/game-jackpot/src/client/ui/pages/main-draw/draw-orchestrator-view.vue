@@ -1,6 +1,6 @@
 <template>
     <MainLayout>
-        <Loader v-if="phase === 'idle'" label="準備中..." />
+        <Loader v-if="phase === 'idle' && !setupError" label="準備中..." />
         <div class="orchestrator container mx-auto p-6 jp-stage-host">
 
             <DrawResultDialog v-if="showPrizeWinningDialog && selectedPrize" title="景品当選" :prize="selectedPrize"
@@ -11,6 +11,7 @@
             <p v-if="isDemoDraw" class="draw-badge" data-testid="demo-draw-badge">デモ抽選<template v-if="demoRound > 0"> {{ demoRound }}/{{ demoRoundTotal }}回目</template>(練習です。結果は記録・公開されません)</p>
             <p v-else-if="rehearsal" class="draw-badge" data-testid="rehearsal-badge">リハーサル（結果は保存されません）</p>
             <p v-if="notice" class="draw-notice" role="alert" data-testid="draw-notice">{{ notice }}</p>
+            <p v-if="setupError" class="draw-setup-error" role="alert" data-testid="draw-setup-error">{{ setupError }}</p>
 
             <div class="rich-layout">
                 <section class="member-area-fullscreen jp-stage" v-if="phase === 'member'">
@@ -91,6 +92,17 @@ export default {
 
 .orchestrator {
     max-width: 1024px;
+}
+
+.draw-setup-error {
+    margin: 30vh auto 0;
+    max-width: 32em;
+    padding: 20px 28px;
+    border-radius: 12px;
+    background: #b42318;
+    color: #fff;
+    font-size: 1.25rem;
+    text-align: center;
 }
 
 .btn-primary {
