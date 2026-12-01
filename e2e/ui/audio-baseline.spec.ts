@@ -63,15 +63,15 @@ const durationOf = (notes: Parameters<typeof makeWav>[0]) => {
 };
 const DUR = { A: durationOf(TUNES.opening), B: durationOf(TUNES.ending), C: durationOf(TUNES.fanfare) };
 
-const SCREENS_HEADER = "画面,BGM,メンバー抽選BGM,メンバー結果BGM,景品抽選BGM,デモ抽選,デモ回数,メンバー停止秒,景品停止秒,参加者の停止,確変の決め方,確変の回";
+const SCREENS_HEADER = "画面,BGM,メンバー抽選BGM,メンバー結果BGM,景品抽選BGM,デモ抽選,デモ回数,メンバー停止秒,景品停止秒,参加者の停止,確変の決め方,確変の回,景品名表示";
 const PAGES_HEADER = "画面,種類,文字,画像,効果,秒数,行数,効果音,名前";
-const screenRow = (screen: string, bgm: string) => `${screen},${bgm}${",".repeat(10)}`;
+const screenRow = (screen: string, bgm: string) => `${screen},${bgm}${",".repeat(11)}`;
 
 /** 画面(オープニング・説明・最終結果・エンディング)の BGM を設定して取り込む。 */
 async function importScreens(page: Page, bgms: { opening: string; description: string; result: string; ending: string; demo?: string }, files: Record<string, Buffer>) {
   const zip = zipSync({
     "screens.csv": strToU8(
-      [SCREENS_HEADER, screenRow("オープニング", bgms.opening), screenRow("説明", bgms.description), screenRow("最終結果", bgms.result), screenRow("エンディング", bgms.ending), ...(bgms.demo ? [`デモ抽選,${bgms.demo},,,,あり,1,,,,,`] : [])].join("\r\n") + "\r\n"
+      [SCREENS_HEADER, screenRow("オープニング", bgms.opening), screenRow("説明", bgms.description), screenRow("最終結果", bgms.result), screenRow("エンディング", bgms.ending), ...(bgms.demo ? [`デモ抽選,${bgms.demo},,,,あり,1,,,,,,`] : [])].join("\r\n") + "\r\n"
     ),
     "pages.csv": strToU8([PAGES_HEADER, "オープニング,テキスト,ようこそ,,静止,0.6,,,", "説明,テキスト,説明です,,,,,,", "エンディング,テキスト,おわり,,静止,0.6,,,"].join("\r\n") + "\r\n"),
     ...Object.fromEntries(Object.entries(files).map(([name, body]) => [`media/${name}`, body])),
