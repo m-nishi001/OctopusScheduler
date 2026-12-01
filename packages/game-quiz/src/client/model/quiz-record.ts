@@ -1,7 +1,7 @@
 /**
  * クイズの一覧のレコードの読み方と書き換え。依存を持たない純粋関数だけで、画面の保存先とコマンドラインのツールが共用する。
  */
-import { putItem, sameValue, StaleEditError } from "@octopus/sync-engine/put-item";
+import { putItem, replaceAtVersion } from "@octopus/sync-engine/put-item";
 import { deriveMedia } from "@octopus/table-io";
 import { quizMediaNames } from "../../server/quiz-api-contract";
 import type { QuizMediaInfo, QuizRecord, QuizRecordEntry } from "../../server/quiz-api-contract";
@@ -60,10 +60,7 @@ export function putQuiz(
   return changeQuizRecord(record, () => result.map((item) => item.entry), added);
 }
 
-/**
- * 取り込み: 一覧の全体を置き換える。プレビューで読んだ版のままのときだけ適用する。
- * 版が違っても、すでに同じ内容(保存の応答が失われたあとの押し直し)なら何もしない。
- */
+/** 取り込み: 一覧の全体を置き換える。プレビューで読んだ版のままのときだけ適用する({@link replaceAtVersion})。 */
 export function replaceQuizzes(
   record: QuizRecord,
   version: number,
@@ -71,14 +68,5 @@ export function replaceQuizzes(
   next: readonly QuizRecordEntry[],
   added: ReadonlyMap<string, QuizMediaInfo> = new Map()
 ): QuizRecord {
-  const stale = () => new StaleEditError("他の人が更新しました。上書きはしていません。プレビューし直してください");
-  if (version === previewVersion) return changeQuizRecord(record, () => [...next], added);
-  let applied: QuizRecord;
-  try {
-    applied = changeQuizRecord(record, () => [...next], added);
-  } catch {
-    throw stale();
-  }
-  if (!sameValue(applied, record)) throw stale();
-  return record;
+  return replaceAtVersion(record, version, previewVersion, (current) => changeQuizRecord(current, () => [...next], added));
 }

@@ -4,7 +4,7 @@ import { makeWav, TUNES } from "../../scripts/seed-content.js";
 import { AUDIO_BASELINE, baselineRow } from "./helpers/audio-baseline";
 import { seedServerAsset, silentWav, uid } from "./helpers/media";
 import { activeSounds, allStarts, installSoundTrace, soundTrace, type SoundEvent } from "./helpers/sound-trace";
-import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, publishPortal, route, seedJackpot, test, readServerQuizRecord, saveServerQuizRecord } from "./fixtures";
+import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, publishPortal, route, seedJackpot, test, readServerJackpotRecord, saveServerJackpotRecord, readServerQuizRecord, saveServerQuizRecord } from "./fixtures";
 import { expectQuizConsole, expectQuizStep } from "./helpers/quiz-console";
 
 /**
@@ -20,21 +20,17 @@ import { expectQuizConsole, expectQuizStep } from "./helpers/quiz-console";
 const stamp = Date.now();
 const sessionIds: string[] = [];
 /** このファイルが書き換えるサーバー上のデータ(ジャックポット・クイズの設定)。ほかの spec は「何も設定されていない」ことを前提にするので、終わったら元に戻す。 */
-const RECORDS = [{ get: "jackpotGame_getRecord", save: "jackpotGame_saveRecord", empty: { schemaVersion: 2, prizes: [], screens: [], media: {} } }] as const;
-const originals = new Map<string, string | null>();
+let originalJackpot: unknown;
 let originalQuizzes: unknown;
 
 test.beforeAll(async ({ request }) => {
-  for (const r of RECORDS) originals.set(r.get, (await adminRpc<{ json: string | null }>(request, r.get, {})).json);
+  originalJackpot = (await readServerJackpotRecord(request)).data;
   originalQuizzes = (await readServerQuizRecord(request)).data;
 });
 test.afterAll(async ({ request }) => {
   for (const sessionId of sessionIds) await adminRpc(request, "sessionHub_closeSession", { sessionId }).catch(() => undefined);
-  for (const r of RECORDS) {
-    const before = originals.get(r.get);
-    const data = before ? (JSON.parse(before) as { data: unknown }).data : r.empty;
-    await adminRpc(request, r.save, { json: JSON.stringify({ updatedAt: Date.now(), data }) });
-  }
+  const jackpot = originalJackpot as { media?: Record<string, unknown> };
+  await saveServerJackpotRecord(request, Object.keys(jackpot.media ?? {}).length ? { schemaVersion: 2, prizes: [], screens: [], media: {} } : jackpot);
   // 素材は元に戻せない(外れたファイルは消える)ので、このファイルが書き換える前の一覧に素材があったら空にする
   const quizzes = originalQuizzes as { media?: Record<string, unknown> };
   await saveServerQuizRecord(request, Object.keys(quizzes.media ?? {}).length ? { quizzes: [], media: {} } : quizzes);
@@ -221,12 +217,12 @@ test(`${baselineRow("V1").id} 場内BGMを鳴らす → ${baselineRow("V3").id} 
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
   await installSoundTrace(host.context);
-  await host.page.goto(`/#/session/host/${sessionId}`);
-  await expect(host.page.locator(".host-view__title")).toBeVisible();
   await seedJackpot(host.page, {
     prizes: [{ id: "ab-vp1", name: "景品", order: 1, rank: 3, animation: "roulette" }],
     screens: [{ screenName: "opening", settingName: "opening-screen-settings", settingValue: JSON.stringify({ bgm: "", items: [{ kind: "テキスト", text: "ようこそ", effect: "静止", seconds: 0.6 }] }) }],
   });
+  await host.page.goto(`/#/session/host/${sessionId}`);
+  await expect(host.page.locator(".host-view__title")).toBeVisible();
   await publishPortal(request, sessionId);
   await admin.page.getByTestId("media-reload").click();
 

@@ -16,7 +16,7 @@ import type { EncodedImage, PreparedPhoto } from "../photo/photo-prepare";
 import { uploadMemberPhotos } from "../photo/photo-upload";
 import type { MemberPhotoUploader } from "../photo/photo-upload";
 import { photoFileKey, ROSTER_TABLE } from "./roster-table";
-import type { RosterMember, RosterTable } from "./roster-table";
+import type { RosterMember, RosterSnapshot, RosterTable } from "./roster-table";
 
 /** 取込に必要な名簿の窓口(AccountsRepository がそのまま満たす)。管理者を守るには `isAdmin` を含む一覧(`listAccounts`)を返すこと。 */
 export interface RosterImportRepository extends MemberPhotoUploader {
@@ -123,7 +123,7 @@ export async function previewRosterImport<E extends RosterMember = RosterMember>
     else changedFiles.add(key);
   }
 
-  const current = await table.current(members, sameFile);
+  const { rows: current, afterApply } = await table.load(members, sameFile);
   const plan = planImport(current, parsed.rows, table.adapter({ files: new Set(images.keys()), currentUserId: deps.currentUserId, idRequired: deps.idRequired }), input.mode, changedFiles);
 
   const seenFiles = new Set<string>();
@@ -134,15 +134,14 @@ export async function previewRosterImport<E extends RosterMember = RosterMember>
     if (byId.get(e.id)?.photo) media.replaced++;
     else media.added++;
   }
-  return { ok: true, plan, media, apply: (onProgress) => applyRosterImport(plan, { changedFiles, existing: byId }, images, deps, table, onProgress) };
+  return { ok: true, plan, media, apply: (onProgress) => applyRosterImport(plan, { changedFiles, existing: byId, afterApply }, images, deps, onProgress) };
 }
 
 async function applyRosterImport<E extends RosterMember>(
   plan: ImportPlan<E>,
-  { changedFiles, existing }: { changedFiles: ReadonlySet<string>; existing: ReadonlyMap<string, Member> },
+  { changedFiles, existing, afterApply }: { changedFiles: ReadonlySet<string>; existing: ReadonlyMap<string, Member>; afterApply: RosterSnapshot<E>["afterApply"] },
   images: ReadonlyMap<string, Blob>,
   deps: RosterImportDeps,
-  table: RosterTable<E>,
   onProgress: (message: string) => void = () => undefined
 ): Promise<RosterImportStats> {
   if (!plan.ok) throw new Error("エラーの行があるため取り込めません");
@@ -222,7 +221,7 @@ async function applyRosterImport<E extends RosterMember>(
   const deleteIds = plan.deletes.map((e) => e.id);
   onProgress("名簿を更新しています");
   if (upserts.length > 0 || deleteIds.length > 0) await deps.repo.applyRoster({ upserts, deleteIds });
-  await table.afterApply?.(applied);
+  await afterApply?.(applied);
   const finished = now();
 
   const failedAdds = failed.filter((e) => !existing.has(e.id)).length;

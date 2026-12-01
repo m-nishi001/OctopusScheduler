@@ -1,9 +1,10 @@
 import "reflect-metadata";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { LocalStorageService } from "@octopus/client-common/storage/local-storage-service";
+import { hashBlob } from "@octopus/sync-engine";
 import { readZip } from "@octopus/table-io";
 import { installMediaTestEnv } from "../../testing/media-test-utils";
-import { JackpotRepository } from "../../model/jackpot-repository";
+import { clearJackpotDevice, makeJackpotServer } from "../../testing/jackpot-server";
+import type { JackpotRepository } from "../../model/jackpot-repository";
 import type { Prize } from "../../../server/jackpot-api-contract";
 import { exportPrizes as exportFrom, previewPrizeImport, prizeTableIo } from "./prize-table-io";
 
@@ -26,18 +27,24 @@ const prize = (id: string, extra: Partial<Prize> = {}): Prize => ({ id, name: `�
 describe("景品の書き出し・取込", () => {
   let repo: JackpotRepository;
   const exportPrizes = (r: JackpotRepository, options: { includeMedia: boolean }) =>
-    exportFrom({ readRecord: () => r.readRecord(), applyPrizeImport: (...a) => r.applyPrizeImport(...a), blobOf: async (name) => created.get(name) ?? null }, options);
+    exportFrom({ readRecord: () => r.readRecord(), readLatest: () => r.readLatest(), applyPrizeImport: (...a) => r.applyPrizeImport(...a), blobOf: async (name) => created.get(name) ?? null }, options);
 
   beforeEach(async () => {
     created.clear();
-    await new LocalStorageService("jackpot-game", "JackpotData").clear();
-    await new LocalStorageService("jackpot-game-blobs", "Blobs").clear();
-    repo = new JackpotRepository({} as never, {} as never);
+    await clearJackpotDevice();
+    repo = makeJackpotServer().open();
   });
+
+  /** サーバーに景品を足す(準備用)。 */
+  async function addPrizes(list: Prize[], added: ReadonlyMap<string, Blob> = new Map()) {
+    const { version, data } = await repo.readLatest();
+    const imported = await Promise.all([...added].map(async ([name, blob]) => [name, { blob, hash: await hashBlob(blob) }] as const));
+    await repo.applyPrizeImport(version, [...data.prizes, ...list], new Map(imported));
+  }
 
   /** 10件の景品が同じ画像を使う一覧を作る。 */
   async function seedShared() {
-    await repo.addPrizes(
+    await addPrizes(
       Array.from({ length: 10 }, (_, i) => prize(`p${i + 1}`, { order: i + 1, image: "shared.png", bgm1: i % 2 ? "even.wav" : undefined })),
       new Map([["shared.png", file("shared.png", "IMG")], ["even.wav", file("even.wav", "WAV", "audio/wav")]])
     );
@@ -66,7 +73,7 @@ describe("景品の書き出し・取込", () => {
   });
 
   it("新しい行と素材を取り込むと、レコードの書き込みは1回で、素材は1つ。追加は末尾に並ぶ", async () => {
-    await repo.addPrizes([prize("old", { order: 4 })]);
+    await addPrizes([prize("old", { order: 4 })]);
     const rows = Array.from({ length: 10 }, (_, i) => `,新${i},5,スロット,pic.png`).join("\n");
     const apply = vi.spyOn(repo, "applyPrizeImport");
     const preview = await previewPrizeImport({ table: csvFile(`ID,名前,景品ランク,アニメーション,抽選画像\n${rows}\n`), media: [file("pic.png", "ONE")], mode: "upsert" }, { repo });
@@ -90,7 +97,7 @@ describe("景品の書き出し・取込", () => {
   });
 
   it("置き換えは、ファイルに無い景品を消し、ファイルの行の順が並び順になり、使われなくなった素材は索引から消える", async () => {
-    await repo.addPrizes([prize("keep", { order: 1, image: "keep.png" }), prize("drop", { order: 2, image: "drop.png" }), prize("x", { order: 3 })], new Map([["keep.png", file("keep.png", "K")], ["drop.png", file("drop.png", "D")]]));
+    await addPrizes([prize("keep", { order: 1, image: "keep.png" }), prize("drop", { order: 2, image: "drop.png" }), prize("x", { order: 3 })], new Map([["keep.png", file("keep.png", "K")], ["drop.png", file("drop.png", "D")]]));
     const preview = await previewPrizeImport({ table: csvFile("ID,名前\nx,景品x\nkeep,景品keep\n"), media: [], mode: "replace" }, { repo });
     expect(preview).toMatchObject({ ok: true, counts: { unchanged: 2, delete: 1 } });
     if (!preview.ok) return;

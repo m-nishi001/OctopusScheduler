@@ -8,8 +8,8 @@ import { DEFAULT_ELIGIBLE } from "@model/member/eligibility";
 import type { MemberDto } from "@control/member/dto/member-dto";
 
 export interface MemberFormInput {
-  /** 既存の共有マスタメンバーに紐付ける場合に指定する。新規作成時は省略する。 */
-  id?: string;
+  /** 追加するメンバーの id(既存の共有メンバーに紐付けるならその id、新規はダイアログを開いた時点で決めた id)。 */
+  id: string;
   name: string;
   /** メンバー抽選の当選しやすさ(1〜10)。省略時は既定値。 */
   weight?: number;
@@ -17,7 +17,7 @@ export interface MemberFormInput {
   eligible?: boolean;
 }
 
-/** メンバーの管理画面の状態と操作(一覧・選択・削除・アカウントの名簿からの取り込み)。 */
+/** メンバーの管理画面の状態と操作(一覧・選択・追加・更新・設定を初期値に戻す)。保存の失敗は例外。 */
 export function useMembers(
   memberRepoArg?: MemberRepository,
   memberServiceArg?: MemberService,
@@ -29,11 +29,10 @@ export function useMembers(
     directoryRepoArg || container.resolve(AccountsRepository);
   const photos = container.resolve(MemberPhotoCache);
 
-  const members = ref<any[]>([]);
+  const members = ref<MemberDto[]>([]);
   /** 共有マスタに登録済みだが、まだこのゲームに紐付けていないメンバー。 */
   const availableDirectoryMembers = ref<DirectoryMember[]>([]);
   const selectedMembers = ref<string[]>([]);
-  const deleting = ref(false);
 
   /** 写真が読み込めるたびに進める(一覧の再描画のきっかけ)。 */
   const photoTick = ref(0);
@@ -78,48 +77,26 @@ export function useMembers(
     }
   };
 
-  const addMember = async (input: MemberFormInput): Promise<MemberDto> => {
-    const newMember: MemberDto = {
-      id: input.id || "",
+  const addMember = async (input: MemberFormInput): Promise<void> => {
+    await memberService.addMember({
+      id: input.id,
       name: input.name,
       weight: input.weight,
       eligible: input.eligible ?? DEFAULT_ELIGIBLE,
-    };
-    const addedMember = await memberService.saveMember(newMember);
-    members.value.push(addedMember);
-    return addedMember;
+    });
   };
 
-  const updateMember = async (original: any, input: MemberFormInput) => {
-    const updated: any = { ...original, name: input.name, weight: input.weight, eligible: input.eligible ?? original.eligible };
-    await memberRepo.updateMembers([{ id: updated.id, updateFn: () => updated }]);
-    await fetchMembers();
+  /** `seen` は編集を始めたときに表示していた内容。 */
+  const updateMember = async (seen: MemberDto, input: MemberFormInput): Promise<void> => {
+    await memberService.updateMember(seen, { ...seen, name: input.name, weight: input.weight, eligible: input.eligible ?? seen.eligible });
   };
 
-  const deleteMember = async (id: string) => {
-    deleting.value = true;
-    try {
-      await memberService.deleteMember(id);
-      await fetchMembers();
-    } catch (error) {
-      console.error("Failed to delete member:", error);
-    } finally {
-      deleting.value = false;
-    }
-  };
-
-  const deleteSelectedMembers = async () => {
-    if (!selectedMembers.value.length) return;
-    deleting.value = true;
-    try {
-      await memberService.deleteMembers(selectedMembers.value);
-      await fetchMembers();
-      selectedMembers.value = [];
-    } catch (error) {
-      console.error("Failed to delete members:", error);
-    } finally {
-      deleting.value = false;
-    }
+  /** 表示していた人の設定を初期値に戻し、選択から外す。 */
+  const resetMembers = async (rows: readonly MemberDto[]): Promise<void> => {
+    if (!rows.length) return;
+    await memberService.resetMembers(rows);
+    const done = new Set(rows.map((row) => row.id));
+    selectedMembers.value = selectedMembers.value.filter((id) => !done.has(id));
   };
 
   return {
@@ -127,12 +104,10 @@ export function useMembers(
     availableDirectoryMembers,
     selectedMembers,
     isAllSelected,
-    deleting,
     getMemberImageSrc,
     fetchMembers,
     addMember,
     updateMember,
-    deleteMember,
-    deleteSelectedMembers,
+    resetMembers,
   };
 }

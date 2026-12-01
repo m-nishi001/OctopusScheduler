@@ -1,9 +1,9 @@
 import "reflect-metadata";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { LocalStorageService } from "@octopus/client-common/storage/local-storage-service";
 import { readZip } from "@octopus/table-io";
 import { installMediaTestEnv } from "../../testing/media-test-utils";
-import { JackpotRepository } from "../../model/jackpot-repository";
+import { clearJackpotDevice, makeJackpotServer } from "../../testing/jackpot-server";
+import type { JackpotRepository } from "../../model/jackpot-repository";
 import type { ScreenSettingRecord } from "../../../server/jackpot-api-contract";
 import { exportScreens as exportFrom, previewScreenImport, screenTableIo } from "./screen-table-io";
 
@@ -26,17 +26,17 @@ const setting = (screenName: string, settingName: string, value: unknown): Scree
 describe("画面設定の書き出し・取込", () => {
   let repo: JackpotRepository;
   const exportScreens = (r: JackpotRepository, options: { includeMedia: boolean }) =>
-    exportFrom({ readRecord: () => r.readRecord(), updateScreenSettings: (...a) => r.updateScreenSettings(...a), blobOf: async (name) => created.get(name) ?? null }, options);
+    exportFrom({ readRecord: () => r.readRecord(), readLatest: () => r.readLatest(), importScreenSettings: (...a) => r.importScreenSettings(...a), blobOf: async (name) => created.get(name) ?? null }, options);
 
   beforeEach(async () => {
     created.clear();
-    await new LocalStorageService("jackpot-game", "JackpotData").clear();
-    await new LocalStorageService("jackpot-game-blobs", "Blobs").clear();
-    repo = new JackpotRepository({} as never, {} as never);
+    await clearJackpotDevice();
+    repo = makeJackpotServer().open();
   });
 
   async function seed() {
-    await repo.updateScreenSettings(
+    await repo.importScreenSettings(
+      (await repo.readLatest()).version,
       [
         setting("opening", "opening-screen-settings", {
           bgm: "o.mp3",
@@ -74,10 +74,9 @@ describe("画面設定の書き出し・取込", () => {
     await seed();
     const out = await exportScreens(repo, { includeMedia: true });
     const before = readZip(out.bytes).csvs;
-    await new LocalStorageService("jackpot-game", "JackpotData").clear();
-    await new LocalStorageService("jackpot-game-blobs", "Blobs").clear();
-    const fresh = new JackpotRepository({} as never, {} as never);
-    const update = vi.spyOn(fresh, "updateScreenSettings");
+    await clearJackpotDevice();
+    const fresh = makeJackpotServer().open();
+    const update = vi.spyOn(fresh, "importScreenSettings");
     const preview = await previewScreenImport({ table: zipFile(out.bytes), media: [], mode: "upsert" }, { repo: fresh });
     expect(preview).toMatchObject({ ok: true, counts: { add: 6, update: 0, unchanged: 0, error: 0 }, media: { added: 3, replaced: 0 } });
     if (!preview.ok) return;
@@ -88,7 +87,7 @@ describe("画面設定の書き出し・取込", () => {
     expect(record.screens.map((s) => s.screenName).sort()).toEqual(["demo", "main", "opening", "result"]);
     expect(JSON.parse(record.screens.find((s) => s.screenName === "main")!.settingValue).participantStop).toBe(false);
     expect(Object.keys(record.media).sort()).toEqual(["o.mp3", "pic.png", "se.wav"]);
-    const back = await exportFrom({ readRecord: () => fresh.readRecord(), updateScreenSettings: (...a) => fresh.updateScreenSettings(...a), blobOf: async (n) => created.get(n) ?? null }, { includeMedia: false });
+    const back = await exportFrom({ readRecord: () => fresh.readRecord(), readLatest: () => fresh.readLatest(), importScreenSettings: (...a) => fresh.importScreenSettings(...a), blobOf: async (n) => created.get(n) ?? null }, { includeMedia: false });
     const after = readZip(back.bytes).csvs;
     for (const name of ["screens.csv", "pages.csv"]) {
       expect(new TextDecoder().decode(after.get(name)!).replace(/^\uFEFF/, "")).toBe(new TextDecoder().decode(before.get(name)!).replace(/^\uFEFF/, ""));
@@ -155,7 +154,7 @@ describe("画面設定の書き出し・取込", () => {
   });
 
   it("確変の回の数が確変対応ありの景品の数と違えば、取り込めるが、その行に注意が出る", async () => {
-    await repo.addPrizes([{ id: "p1", name: "A", order: 1, rank: 3, kakuhen: true }]);
+    await repo.savePrize("p1", { name: "A", rank: 3, kakuhen: true }, undefined);
     const preview = await previewScreenImport({ table: csvFile("画面,確変の決め方,確変の回\n本抽選,回を指定,\"3, 7\"\n"), media: [], mode: "upsert" }, { repo });
     if (!preview.ok) throw new Error("preview");
     expect(preview.counts.error).toBe(0);

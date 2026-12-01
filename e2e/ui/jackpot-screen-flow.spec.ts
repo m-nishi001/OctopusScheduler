@@ -47,8 +47,6 @@ async function scene(browser: Browser, request: APIRequestContext, label: string
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
-  await host.page.goto(`/#/session/host/${sessionId}`);
-  await expect(host.page.locator(".host-view__title")).toContainText(label.slice(0, 4));
   await seedJackpot(host.page, {
     prizes: PRIZES,
     screens: [
@@ -57,6 +55,8 @@ async function scene(browser: Browser, request: APIRequestContext, label: string
       demoDrawSetting(demo.enabled, demo.rounds ?? 1),
     ],
   });
+  await host.page.goto(`/#/session/host/${sessionId}`);
+  await expect(host.page.locator(".host-view__title")).toContainText(label.slice(0, 4));
   await publishPortal(request, sessionId);
   await admin.page.getByTestId("start-jackpot").click();
   await expect(admin.page.getByTestId("pool-state")).toContainText("参加者全員(自動)");

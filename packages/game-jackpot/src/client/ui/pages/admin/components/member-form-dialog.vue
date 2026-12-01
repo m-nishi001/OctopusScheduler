@@ -40,11 +40,15 @@
         </div>
 
         <p class="hint">顔写真は、設定の「メンバー」(共通の名簿)で設定します。</p>
+
+        <UiNotice v-if="failure" :message="failure.message" :action-label="failure.stale ? '最新を読み込む' : undefined"
+          data-testid="member-save-error" @action="$emit('reload')" />
   </UiDialog>
 </template>
 
 <script setup lang="ts">
-import { UiDialog } from '@octopus/ui-kit';
+import { UiDialog, UiNotice } from '@octopus/ui-kit';
+import type { SaveFailure } from '@octopus/composables/use-save';
 import { ref, computed, watch } from 'vue';
 import { DEFAULT_WEIGHT, MAX_WEIGHT, MIN_WEIGHT, resolveWeight } from '@model/draw/weighted-selector';
 import { DEFAULT_ELIGIBLE } from '@model/member/eligibility';
@@ -55,17 +59,21 @@ const props = defineProps({
   mode: { type: String as () => 'add' | 'edit', required: true },
   member: { type: Object, default: null },
   existingDirectoryMembers: { type: Array as () => DirectoryMember[], default: () => [] },
+  /** 新規に追加するメンバーの id(ダイアログを開いた時点で決まる)。 */
+  newId: { type: String, required: true },
+  saving: { type: Boolean, default: false },
+  failure: { type: Object as () => SaveFailure | null, default: null },
 });
 
 const emit = defineEmits<{
   submit: [input: MemberFormInput];
   cancel: [];
+  reload: [];
 }>();
 
 const name = ref('');
 const weight = ref<number>(DEFAULT_WEIGHT);
 const eligible = ref<boolean>(DEFAULT_ELIGIBLE);
-const saving = ref(false);
 const attachMode = ref<'new' | 'existing'>('new');
 const selectedExistingId = ref('');
 
@@ -82,7 +90,7 @@ watch(selectedExistingId, (id) => {
 });
 
 const canSubmit = computed(() => {
-  if (saving.value) return false;
+  if (props.saving) return false;
   if (!Number.isInteger(weight.value) || weight.value < MIN_WEIGHT || weight.value > MAX_WEIGHT) return false;
   if (props.mode === 'add' && attachMode.value === 'existing') {
     return !!selectedExistingId.value;
@@ -100,19 +108,15 @@ if (props.mode === 'edit' && props.member) {
   loadFromMember(props.member);
 }
 
-const submit = async () => {
+const submit = () => {
   if (!canSubmit.value) return;
-  saving.value = true;
-  try {
-    emit('submit', {
-      id: props.mode === 'add' && attachMode.value === 'existing' ? selectedExistingId.value : undefined,
-      name: name.value,
-      weight: weight.value,
-      eligible: eligible.value,
-    });
-  } finally {
-    saving.value = false;
-  }
+  const existing = props.mode === 'add' && attachMode.value === 'existing' ? selectedExistingId.value : undefined;
+  emit('submit', {
+    id: props.member?.id ?? existing ?? props.newId,
+    name: name.value,
+    weight: weight.value,
+    eligible: eligible.value,
+  });
 };
 
 </script>

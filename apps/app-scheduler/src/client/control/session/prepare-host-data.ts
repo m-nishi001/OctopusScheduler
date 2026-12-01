@@ -34,7 +34,7 @@ let inFlight: Promise<PrepareResult> | null = null;
  *
  * 投影する端末は、設定(賞品・クイズ・画面・素材)を作った端末とは限らない。ホストとして
  * セッションに入った時点で取り込んでおけば、管理端末の遠隔操作ですぐ本番画面を開ける。
- * クイズは pull だけ(サーバーが正)。ジャックポットは「新しい方が勝つ」同期で、ホスト側に変更が無ければ取り込むだけになる。
+ * クイズもジャックポットも pull だけ(サーバーが正)。
  * あわせて、音楽・スクリーンの素材の先読みを始める(待たない)。
  * 同時に何度呼ばれても1回分にまとめる。
  */
@@ -43,11 +43,9 @@ export function prepareHostData(): Promise<PrepareResult> {
   inFlight = (async () => {
     prefetchMedia();
     const errors: string[] = [];
-    const run = async (label: string, fn: () => Promise<{ results: { result: string }[] }>): Promise<void> => {
+    const run = async (label: string, fn: () => Promise<void>): Promise<void> => {
       try {
-        const summary = await fn();
-        const failed = summary.results.filter((r) => r.result === "failed").length;
-        if (failed > 0) errors.push(`${label}: ${failed}件の取り込みに失敗しました`);
+        await fn();
       } catch (e) {
         errors.push(`${label}: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -55,13 +53,10 @@ export function prepareHostData(): Promise<PrepareResult> {
     await Promise.all([
       // ジャックポットのパッケージは必要になったときに読み込む(ホストのデータ準備でだけ使うため)。
       run("ジャックポット", async () => {
-        const { JackpotSyncService } = await import("@octopus/game-jackpot");
-        return container.resolve(JackpotSyncService).syncAll();
+        const { PullJackpotUseCase } = await import("@octopus/game-jackpot");
+        await container.resolve(PullJackpotUseCase).execute();
       }),
-      run("クイズ", async () => {
-        await container.resolve(PullQuizzesUseCase).execute();
-        return { results: [] };
-      }),
+      run("クイズ", () => container.resolve(PullQuizzesUseCase).execute()),
     ]);
     return { ok: errors.length === 0, errors };
   })().finally(() => {

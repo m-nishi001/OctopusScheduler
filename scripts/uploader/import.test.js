@@ -52,7 +52,7 @@ async function runCli(worker, dir, { args = ["--yes"], env, answers, interactive
   return { code, out: lines.join("\n"), questions, sleeps };
 }
 
-const WRITES = /^(PUT \/blobs\/|accounts_applyRoster|accounts_putMemberPhoto|octopusScheduler_(save|import)|jackpotGame_(save|addJson)|quizGame_save)/;
+const WRITES = /^(PUT \/blobs\/|accounts_applyRoster|accounts_putMemberPhoto|octopusScheduler_(save|import)|jackpotGame_save|quizGame_save)/;
 
 const resultLine = (out, category) => out.slice(out.indexOf("結果:")).split("\n").find((l) => l.startsWith(`  ${category} `)) ?? "";
 
@@ -128,7 +128,7 @@ test("ID が空の行があれば、その種類はエラーで何も書かな�
   for (const category of ["events", "members", "jackpot-members", "prizes", "quizzes"]) {
     assert.match(resultLine(result.out, category), /失敗.*行目: ID が空です/, result.out);
   }
-  for (const name of ["octopusScheduler_importScheduleEvents", "accounts_applyRoster", "accounts_putMemberPhoto", "jackpotGame_addJson", "quizGame_saveRecord"]) {
+  for (const name of ["octopusScheduler_importScheduleEvents", "accounts_applyRoster", "accounts_putMemberPhoto", "jackpotGame_saveMemberExtras", "quizGame_saveRecord"]) {
     assert.equal(worker.callsOf(name).length, 0, name);
   }
 });
@@ -159,7 +159,7 @@ test("写真の送信が失敗したら members は失敗になり、名簿は�
 
 test("拡張設定の保存だけが失敗しても、再実行で反映される", async (t) => {
   const { worker, dir } = await setup(t);
-  worker.setIntercept((c) => (c.name === "jackpotGame_addJson" ? { status: 400, body: "{}" } : undefined));
+  worker.setIntercept((c) => (c.name === "jackpotGame_saveMemberExtras" ? { status: 400, body: "{}" } : undefined));
   const args = ["--yes", "--only", "members,jackpot-members"];
   const first = await runCli(worker, dir, { args });
   assert.equal(first.code, 1);

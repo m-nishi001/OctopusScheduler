@@ -12,23 +12,33 @@ import { mapPool } from "./pool/promise-pool";
 import { StaleEditError } from "./put-item";
 
 const RECORD_KEY = "record";
-/** 同じ保存先への読み書きを順番に並べるための待ち行列(保存先ごと)。 */
+/** 同じデータベースの控えの読み書きを順番に並べるための待ち行列(データベースごと)。 */
 const queues = new Map<string, Promise<unknown>>();
+
+/** ファイルを参照しないレコードの、置き場。 */
+export const NO_BLOBS: { local: HashedBlobLocal; remote: HashedBlobRemote } = {
+  local: { has: async () => true, get: async () => null, put: async () => undefined },
+  remote: { exists: async () => [], put: async () => undefined, get: async () => null },
+};
 
 /** この端末の控え。版が大きいときだけ書くので、遅れて返った読み込みが、直後の保存を巻き戻さない。 */
 export class VersionedRecordCache<T> {
-  private readonly storage: LocalStorageService;
-  private readonly queueKey: string;
+  private opened: LocalStorageService | null = null;
 
-  constructor(dbName: string, storeName: string) {
-    this.storage = new LocalStorageService(dbName, storeName);
-    this.queueKey = `${dbName}/${storeName}`;
+  constructor(
+    private readonly dbName: string,
+    private readonly storeName: string
+  ) {}
+
+  /** 最初に使うときに開く(同じデータベースの複数のストアを同時に初めて開くと、IndexedDB の版の更新が重なるので、順番の中で開く)。 */
+  private get storage(): LocalStorageService {
+    return (this.opened ??= new LocalStorageService(this.dbName, this.storeName));
   }
 
   private enqueue<R>(task: () => Promise<R>): Promise<R> {
-    const run = (queues.get(this.queueKey) ?? Promise.resolve()).then(task, task);
+    const run = (queues.get(this.dbName) ?? Promise.resolve()).then(task, task);
     queues.set(
-      this.queueKey,
+      this.dbName,
       run.catch(() => undefined)
     );
     return run;

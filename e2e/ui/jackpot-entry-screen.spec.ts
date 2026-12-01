@@ -1,4 +1,4 @@
-import { adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, openEventTab, route, seedJackpot, seedStore, test, type Device, issueLoginKey } from "./fixtures";
+import { adminRpc, createSession, expect, loginByQr, newDevice, nextButton, openAdvanced, openEventTab, route, seedJackpot, saveServerMemberExtras, test, type Device, issueLoginKey } from "./fixtures";
 
 /**
  * ジャックポットのエントリー画面。クイズと共通のエントリー画面で、抽選の対象が「エントリーした人のみ」のときだけオープニングの次に挟まる。
@@ -33,25 +33,14 @@ test("自動ではオープニングの次は説明(エントリー画面を挟�
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
+  // 抽選対象はメンバーごとの明示フラグ: 管理者(あとで管理者にする人)は ON、一般の「参加者04」は OFF(ホストが準備する前にサーバーへ入れる)
+  await saveServerMemberExtras(request, [
+    { memberId: ids.admin, eligible: true },
+    { memberId: ids.off, eligible: false },
+  ]);
+  await seedJackpot(host.page, { prizes: PRIZES });
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toBeVisible();
-  await seedJackpot(host.page, { prizes: PRIZES });
-  // 抽選対象はメンバーごとの明示フラグ: 管理者(あとで管理者にする人)は ON、一般の「参加者04」は OFF
-  await seedStore(host.page, "jackpot-game", "MemberExtraData", [
-    {
-      id: "record",
-      value: {
-        data: {
-          schemaVersion: 1,
-          extras: [
-            { memberId: ids.admin, eligible: true },
-            { memberId: ids.off, eligible: false },
-          ],
-        },
-        updatedAt: Date.now(),
-      },
-    },
-  ]);
   await adminRpc(request, "sessionHub_setPortalSession", { sessionId, published: true });
   const devices: Device[] = [admin, host];
 

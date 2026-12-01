@@ -2,9 +2,8 @@ import { injectable, inject } from "tsyringe";
 import { MemberRepository } from "../../model/member/member-repository";
 import type { MemberDto } from "./dto/member-dto";
 import { fromMember, toMember } from "./dto/member-dto";
-import type { Member } from "../../model/member/member";
 
-/** 抽選の対象メンバーの取得・登録・更新・削除。 */
+/** 抽選の対象メンバーの取得・追加・更新と、ジャックポット固有の設定を初期値に戻す操作。 */
 @injectable()
 export class MemberService {
   constructor(@inject(MemberRepository) private readonly repo: MemberRepository) {}
@@ -14,32 +13,18 @@ export class MemberService {
     return members.map(fromMember);
   }
 
+  /** `member.id` は画面を開いた時点で決めた id(失敗したあとの押し直しが二重にならない)。 */
   async addMember(member: MemberDto): Promise<MemberDto> {
-    const addedMembers = await this.repo.addMembers([toMember(member)]);
-    return fromMember(addedMembers[0]);
+    return fromMember(await this.repo.addMember(toMember(member)));
   }
 
-  async updateMember(id: string, member: MemberDto): Promise<void> {
-    const updateOps = [{ id, updateFn: (_: any) => toMember(member) }];
-    await this.repo.updateMembers(updateOps);
+  /** `seen`(画面に表示していた内容)から `next` に変えた項目だけを保存する。 */
+  updateMember(seen: MemberDto, next: MemberDto): Promise<void> {
+    return this.repo.updateMember(toMember(seen), toMember(next));
   }
 
-  async saveMember(member: MemberDto): Promise<Member> {
-    const memberToSave = { ...member };
-    const addedMembers = await this.repo.addMembers([toMember(memberToSave)]);
-    return addedMembers[0];
-  }
-
-  /** 当選しやすさを id をキーにまとめて設定する(名簿にいない id は飛ばし、その id を返す)。 */
-  async importExtras(rows: { id: string; weight?: number; eligible?: boolean }[]): Promise<{ updated: number; unknown: string[] }> {
-    return this.repo.setExtras(rows);
-  }
-
-  async deleteMember(id: string): Promise<void> {
-    await this.repo.deleteMembers([id]);
-  }
-
-  async deleteMembers(ids: string[]): Promise<void> {
-    await this.repo.deleteMembers(ids);
+  /** 表示していた人の設定を初期値に戻す(名簿からは消さない)。 */
+  resetMembers(seen: readonly MemberDto[]): Promise<void> {
+    return this.repo.resetMembers(seen.map(toMember));
   }
 }

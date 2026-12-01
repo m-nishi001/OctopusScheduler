@@ -6,15 +6,15 @@ import { AssetRepository } from "@model/asset/asset-repository";
 import { AssetSource } from "../media/asset-source";
 import { prepareHostData } from "./prepare-host-data";
 
-vi.mock("@octopus/game-jackpot", () => ({ JackpotSyncService: class JackpotSyncService {} }));
-import { JackpotSyncService } from "@octopus/game-jackpot";
+vi.mock("@octopus/game-jackpot", () => ({ PullJackpotUseCase: class PullJackpotUseCase {} }));
+import { PullJackpotUseCase } from "@octopus/game-jackpot";
 
-const emptySync = { syncAll: vi.fn(async () => ({ results: [] })) };
+const jackpotPull = { execute: vi.fn(async () => undefined) };
 
 beforeEach(() => {
   container.clearInstances();
   container.registerInstance(PullQuizzesUseCase, { execute: vi.fn(async () => undefined) } as never);
-  container.registerInstance(JackpotSyncService, emptySync as never);
+  container.registerInstance(PullJackpotUseCase, jackpotPull as never);
 });
 afterEach(() => vi.restoreAllMocks());
 

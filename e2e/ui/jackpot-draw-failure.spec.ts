@@ -28,8 +28,6 @@ test("参加者がいなくて抽選に失敗しても、ホストは固まら�
     if (m.type() === "error") pageErrors.push(m.text());
   });
   host.page.on("pageerror", (e) => pageErrors.push(String(e)));
-  await host.page.goto(`/#/session/host/${sessionId}`);
-  await expect(host.page.locator(".host-view__title")).toBeVisible();
 
   await seedJackpot(host.page, {
     prizes: [
@@ -37,6 +35,8 @@ test("参加者がいなくて抽選に失敗しても、ホストは固まら�
       { id: "jp-fail-prize-2", name: "一等", order: 2, rank: 3, animation: "roulette" },
     ],
   });
+  await host.page.goto(`/#/session/host/${sessionId}`);
+  await expect(host.page.locator(".host-view__title")).toBeVisible();
 
   // ジャックポットを始める(参加者は誰もポータルに入っていない。抽選の対象は参加者全員(自動)なので、オープニングの次は説明) → 抽選画面
   await admin.page.getByTestId("start-jackpot").click();

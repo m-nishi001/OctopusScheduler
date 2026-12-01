@@ -97,9 +97,9 @@ test("メンバー抽選のコマと結果の画面に、名簿の写真が出�
   host.page.on("request", (r) => {
     if (r.url().endsWith("/rpc") && r.postDataJSON()?.name === "accounts_getMemberPhotos") photoRequests.push(Date.now() - startedAt);
   });
+  await seedJackpot(host.page, { prizes: PRIZES });
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toContainText("写真抽選会場");
-  await seedJackpot(host.page, { prizes: PRIZES });
   await adminRpc(request, "sessionHub_setPortalSession", { sessionId, published: true });
 
   await openAdvanced(admin.page);

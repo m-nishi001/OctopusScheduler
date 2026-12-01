@@ -145,7 +145,7 @@ export async function route(page: Page): Promise<string> {
 }
 
 /** 同期の対象(アプリの `SyncTarget` の id)の全部。 */
-const SYNC_TARGET_IDS = ["asset", "jackpot", "member-extras"];
+const SYNC_TARGET_IDS = ["asset"];
 const META_DB = "octopus-app-meta";
 const META_STORE = "meta";
 
@@ -266,14 +266,6 @@ async function seedStoreOnce(
 }
 
 /**
- * 一覧全体を1件のレコード `{ data, updatedAt }` で持つストア(MemberExtraData など)に、一覧を入れる。
- * 更新日時は「いま」なので、サーバーより新しいものとして同期で送られる。
- */
-export async function seedRecord(page: Page, dbName: string, storeName: string, data: unknown[]): Promise<void> {
-  await seedStore(page, dbName, storeName, [{ id: "record", value: { data, updatedAt: Date.now() } }]);
-}
-
-/**
  * サーバーのファイル置き場に1件上げる(管理者として)。送り方は実行環境ごとに違う(アプリの api-client と同じ)。
  * Cloudflare はバイナリの `PUT /blobs/<module>/<hash>`、GAS は /rpc に base64 のデータURL。
  */
@@ -291,19 +283,61 @@ export async function putServerBlob(
   if (res.status() !== 204) throw new Error(`PUT ${path}: ${res.status()} ${await res.text()}`);
 }
 
-/** サーバーのクイズのレコード(`{ version, data }`)。まだ無ければ版 0。 */
-export async function readServerQuizRecord<T = { quizzes: unknown[]; media: Record<string, unknown> }>(
-  request: APIRequestContext
-): Promise<{ version: number; data: T }> {
-  const { json } = await adminRpc<{ json: string | null }>(request, "quizGame_getRecord", {});
-  return json ? JSON.parse(json) : { version: 0, data: { quizzes: [], media: {} } };
+/** サーバーの版付きのレコード(`{ version, data }`)を読む。まだ無ければ版 0 と `empty`。 */
+async function readServerRecord<T>(request: APIRequestContext, getName: string, empty: unknown): Promise<{ version: number; data: T }> {
+  const { json } = await adminRpc<{ json: string | null }>(request, getName, {});
+  return json ? JSON.parse(json) : { version: 0, data: empty as T };
 }
 
-/** サーバーのクイズのレコードを、いまの版を元に入れ替える。 */
-export async function saveServerQuizRecord(request: APIRequestContext, data: unknown): Promise<void> {
-  const { version } = await readServerQuizRecord(request);
-  const { result } = await adminRpc<{ result: string }>(request, "quizGame_saveRecord", { baseVersion: version, json: JSON.stringify(data) });
-  if (result !== "saved") throw new Error(`quizGame_saveRecord: ${result}`);
+/** サーバーの版付きのレコードを、いまの版を元に入れ替える。 */
+async function saveServerRecord(request: APIRequestContext, names: { get: string; save: string }, data: unknown): Promise<void> {
+  const { version } = await readServerRecord(request, names.get, null);
+  const { result } = await adminRpc<{ result: string }>(request, names.save, { baseVersion: version, json: JSON.stringify(data) });
+  if (result !== "saved") throw new Error(`${names.save}: ${result}`);
+}
+
+/** サーバーのクイズのレコード。 */
+export const readServerQuizRecord = <T = { quizzes: unknown[]; media: Record<string, unknown> }>(request: APIRequestContext) =>
+  readServerRecord<T>(request, "quizGame_getRecord", { quizzes: [], media: {} });
+
+export const saveServerQuizRecord = (request: APIRequestContext, data: unknown) =>
+  saveServerRecord(request, { get: "quizGame_getRecord", save: "quizGame_saveRecord" }, data);
+
+const EMPTY_JACKPOT = { schemaVersion: 2, prizes: [], screens: [], media: {} };
+
+/** サーバーのジャックポットの景品と画面設定のレコード。 */
+export const readServerJackpotRecord = <T = { prizes: unknown[]; screens: unknown[]; media: Record<string, unknown> }>(request: APIRequestContext) =>
+  readServerRecord<T>(request, "jackpotGame_getRecord", EMPTY_JACKPOT);
+
+export const saveServerJackpotRecord = (request: APIRequestContext, data: unknown) =>
+  saveServerRecord(request, { get: "jackpotGame_getRecord", save: "jackpotGame_saveRecord" }, data);
+
+export interface ServerMemberExtra {
+  memberId: string;
+  weight?: number;
+  eligible?: boolean;
+}
+
+/** サーバーのメンバーの当選しやすさ・抽選対象。 */
+export const readServerMemberExtras = async (request: APIRequestContext): Promise<ServerMemberExtra[]> =>
+  (await readServerRecord<{ extras: ServerMemberExtra[] }>(request, "jackpotGame_getMemberExtras", { extras: [] })).data.extras;
+
+export const saveServerMemberExtras = (request: APIRequestContext, extras: ServerMemberExtra[]) =>
+  saveServerRecord(request, { get: "jackpotGame_getMemberExtras", save: "jackpotGame_saveMemberExtras" }, { schemaVersion: 1, extras });
+
+/** サーバーに画像を上げて、レコードの素材の索引にする。 */
+async function putServerImages(
+  request: APIRequestContext,
+  route: { module: string; gasPut: string },
+  images: ReadonlyArray<{ name: string; mime: string; body: Buffer }>
+): Promise<Record<string, { hash: string; mime: string; size: number }>> {
+  const media: Record<string, { hash: string; mime: string; size: number }> = {};
+  for (const img of images) {
+    const hash = createHash("sha256").update(img.body).digest("hex").slice(0, 32);
+    media[img.name] = { hash, mime: img.mime, size: img.body.length };
+    await putServerBlob(request, route, { hash, mime: img.mime, body: img.body });
+  }
+  return media;
 }
 
 /**
@@ -311,12 +345,7 @@ export async function saveServerQuizRecord(request: APIRequestContext, data: unk
  * `images` はクイズが名前で参照する画像で、ファイルも上げる。
  */
 export async function seedQuizzes(page: Page, quizzes: unknown[], images: Array<{ name: string; mime: string; body: Buffer }> = []): Promise<void> {
-  const media: Record<string, { hash: string; mime: string; size: number }> = {};
-  for (const img of images) {
-    const hash = createHash("sha256").update(img.body).digest("hex").slice(0, 32);
-    media[img.name] = { hash, mime: img.mime, size: img.body.length };
-    await putServerBlob(page.request, { module: "quiz-game", gasPut: "quizGame_putBlob" }, { hash, mime: img.mime, body: img.body });
-  }
+  const media = await putServerImages(page.request, { module: "quiz-game", gasPut: "quizGame_putBlob" }, images);
   await saveServerQuizRecord(page.request, { quizzes, media });
 }
 
@@ -331,7 +360,8 @@ export const demoDrawSetting = (enabled: boolean, rounds = 1) => ({
 });
 
 /**
- * ジャックポットの景品と画面設定(`{ schemaVersion, prizes, screens, media }` の1件のレコード)に、素材を持たない景品・画面設定を入れる。
+ * サーバーのジャックポットの景品と画面設定を、素材を持たない景品・画面設定(と渡した画像)に入れ替える。
+ * 正はサーバー。画面は、控えが無ければ開くときに取り込み、あれば pull(管理画面の表示・ホストの準備)で取り込むので、その前に呼ぶ。
  * 画面設定にデモ抽選が無ければ、`demoDraw`(既定 false)で入れる。説明から本抽選へ直行する従来の流れのテストを、そのまま動かすため。
  */
 export async function seedJackpot(
@@ -340,17 +370,16 @@ export async function seedJackpot(
 ): Promise<void> {
   const screens = [...(record.screens ?? [])] as Array<{ settingName?: string }>;
   if (!screens.some((s) => s.settingName === "demo-screen-settings")) screens.push(demoDrawSetting(record.demoDraw ?? false));
-  // 景品の画像: 素材の索引(名前 → ハッシュ)と、この端末のファイルの置き場(ハッシュ → 中身)の両方に入れる
-  const media: Record<string, { hash: string; mime: string; size: number }> = {};
-  const blobs: Array<{ id: string; value: unknown }> = [];
-  for (const img of record.images ?? []) {
-    const hash = createHash("sha256").update(img.body).digest("hex").slice(0, 32);
-    media[img.name] = { hash, mime: img.mime, size: img.body.length };
-    blobs.push({ id: hash, value: { $blob: img.body.toString("base64"), type: img.mime } });
-  }
-  const data = { schemaVersion: 2, prizes: record.prizes ?? [], screens, media };
-  if (blobs.length > 0) await seedStore(page, "jackpot-game-blobs", "Blobs", blobs);
-  await seedStore(page, "jackpot-game", "JackpotData", [{ id: "record", value: { data, updatedAt: Date.now() } }]);
+  const media = await putServerImages(page.request, { module: "jackpot-game", gasPut: "jackpotGame_putBlob" }, record.images ?? []);
+  await saveServerJackpotRecord(page.request, { schemaVersion: 2, prizes: record.prizes ?? [], screens, media });
+}
+
+/** この端末の控えが、サーバーのいまのジャックポットのレコードになる(ホストの準備などの pull が届く)まで待つ。 */
+export async function expectJackpotPulled(page: Page, request: APIRequestContext): Promise<void> {
+  const { version } = await readServerJackpotRecord(request);
+  await expect
+    .poll(async () => (await readStoreValue<{ version: number }>(page, "jackpot-game", "JackpotData", "record"))?.version ?? 0, { timeout: 60_000 })
+    .toBeGreaterThanOrEqual(version);
 }
 
 /** E2E用のクイズ(正解は2番)。 */

@@ -1,8 +1,7 @@
 <template>
   <PageShell title="管理画面" :tabs="tabs" :active-key="activeKey" @select="router.push(`${BASE}/${$event}`)">
     <template #actions>
-      <HeaderActions show-backup :backup-busy="downloadingBackup" :sync-status="status" :sync-error="lastError" :sync-log="log" :sync-kind-labels="SYNC_KIND_LABELS"
-        @backup="onDownloadBackup" @home="router.push('/home')">
+      <HeaderActions show-backup :backup-busy="downloadingBackup" @backup="onDownloadBackup" @home="router.push('/home')">
         <UiButton icon="play" size="sm" @click="startDemo">デモ実行</UiButton>
       </HeaderActions>
     </template>
@@ -12,6 +11,8 @@
       <!-- 画面設定の全画面をまとめて書き出す・取り込む(取り込んだら、開いている画面の入力欄も読み直す) -->
       <TableIoToolbar :count="rowCount" :on-export="screenIo.onExport" media-label="素材も含める" @import="importOpen = true" />
     </template>
+    <UiNotice v-if="pullFailed" class="jackpot-pull-failed" message="最新を取得できていません(端末の控えを表示中)" action-label="再試行"
+      data-testid="pull-failed" @action="retryPull" />
     <router-view :key="reloadKey" />
     <TableImportDialog v-model="importOpen" :on-preview="screenIo.onPreviewImport" media-label="素材フォルダ"
       media-hint="screens.csv・pages.csv の BGM・画像・効果音の列のファイル名と同じファイルが入ったフォルダ。ZIPなら不要です。ファイルに出てくる画面だけを、まるごと置き換えます" />
@@ -23,18 +24,19 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { container } from 'tsyringe';
 import { eventBus } from '@octopus/client-common/events/event-bus';
-import { HeaderActions, PageShell, TableImportDialog, TableIoToolbar, UiButton, toast } from '@octopus/ui-kit';
+import { HeaderActions, PageShell, TableImportDialog, TableIoToolbar, UiButton, UiNotice, toast } from '@octopus/ui-kit';
+import { usePull } from '@octopus/composables/use-pull';
 import { JackpotRepository } from '@model/jackpot-repository';
 import { screenTableIo } from '../../../../control/screen-table/screen-table-io';
 import { screensToTables } from '../../../../control/screen-table/screen-table';
 import { DEMO_QUERY_KEY, setDemoDrawScreen, setJackpotScope } from '@model/jackpot-session';
-import { SYNC_KIND_LABELS, useBackgroundSync } from '../../../composables/use-background-sync';
+import { PullJackpotUseCase } from '../../../../control/use-cases/pull-jackpot-use-case';
 import { exportLocalBackup } from '../../../../control/backup/backup-util';
 
 const BASE = '/jackpot-admin';
 const router = useRouter();
 const route = useRoute();
-const { status, lastError, log } = useBackgroundSync();
+const { failed: pullFailed, retry: retryPull } = usePull(() => container.resolve(PullJackpotUseCase).execute());
 
 // 管理画面は常に本番(live)スコープ。デモ実行後に戻ってきた場合もここで戻す。
 setJackpotScope('live');
@@ -54,9 +56,10 @@ const screenIo = screenTableIo({
   afterImport: async () => { reloadKey.value++; await refreshCount(); },
   warn: (message) => toast.error(message),
 });
-onMounted(() => { void refreshCount(); eventBus.on('syncPulled', refreshCount); });
+const onRecordsChanged = () => { void refreshCount(); };
+onMounted(() => { void refreshCount(); eventBus.on('records:changed', onRecordsChanged); });
 watch(() => route.path, () => { void refreshCount(); });
-onBeforeUnmount(() => eventBus.off('syncPulled', refreshCount));
+onBeforeUnmount(() => eventBus.off('records:changed', onRecordsChanged));
 
 const tabs = [
   { key: 'members', label: 'メンバー' },
@@ -98,6 +101,8 @@ async function onDownloadBackup() {
 </script>
 
 <style scoped>
+.jackpot-pull-failed { margin-bottom: var(--ui-space-3, 12px); }
+
 .sub-link {
   color: var(--ui-text-muted, #cfd6dd);
   text-decoration: none;

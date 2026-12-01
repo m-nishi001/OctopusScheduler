@@ -27,9 +27,9 @@ function fakes(extras: Record<string, { weight?: number; eligible?: boolean }> =
       return { upserted: args.upserts.length, deleted: args.deleteIds.length };
     },
   };
-  const setExtras = vi.fn(async (_rows: { id: string; weight?: number; eligible?: boolean }[]) => ({ updated: 0, unknown: [] as string[] }));
-  const port = { readExtras: async () => new Map(Object.entries(extras)), setExtras };
-  return { repo, roster, setExtras, table: jackpotMemberTable(port) };
+  const importExtras = vi.fn(async (_previewVersion: number, _rows: { id: string; weight?: number; eligible?: boolean }[]) => ({ updated: 0, unknown: [] as string[] }));
+  const port = { readLatestExtras: async () => ({ version: 7, data: new Map(Object.entries(extras)) }), importExtras };
+  return { repo, roster, importExtras, table: jackpotMemberTable(port) };
 }
 
 const preview = async (csv: string, env: ReturnType<typeof fakes>) => {
@@ -50,7 +50,7 @@ describe("jackpotMemberTable", () => {
     expect(p.plan.counts).toEqual({ add: 0, update: 0, unchanged: 3, delete: 0, error: 0 });
     await p.apply();
     expect(env.roster).toEqual([]);
-    expect(env.setExtras).not.toHaveBeenCalled();
+    expect(env.importExtras).not.toHaveBeenCalled();
   });
 
   it("当選しやすさだけの変更は、名簿に書かず、拡張設定を1回で書く。空のセルはいまのまま", async () => {
@@ -59,8 +59,8 @@ describe("jackpotMemberTable", () => {
     expect(p.plan.counts).toMatchObject({ update: 1, unchanged: 1, add: 0, error: 0 });
     await p.apply();
     expect(env.roster).toEqual([]);
-    expect(env.setExtras).toHaveBeenCalledTimes(1);
-    expect(env.setExtras).toHaveBeenCalledWith([{ id: "m1", weight: 7, eligible: true }]);
+    expect(env.importExtras).toHaveBeenCalledTimes(1);
+    expect(env.importExtras).toHaveBeenCalledWith(7, [{ id: "m1", weight: 7, eligible: true }]);
   });
 
   it("名前を変えると名簿に書く(削除はしない)。名簿にいない ID は、名前があれば名簿に追加し、拡張設定も設定する", async () => {
@@ -69,8 +69,8 @@ describe("jackpotMemberTable", () => {
     expect(p.plan.counts).toMatchObject({ update: 1, add: 1 });
     await p.apply();
     expect(env.roster).toEqual([{ upserts: [{ id: "m1", name: "アリス改", photo: undefined }, { id: "new1", name: "新人", photo: undefined }], deleteIds: [] }]);
-    expect(env.setExtras).toHaveBeenCalledTimes(1);
-    expect(env.setExtras.mock.calls[0][0]).toContainEqual({ id: "new1", weight: 2, eligible: undefined });
+    expect(env.importExtras).toHaveBeenCalledTimes(1);
+    expect(env.importExtras.mock.calls[0][1]).toContainEqual({ id: "new1", weight: 2, eligible: undefined });
   });
 
   it("名簿にいない ID で名前が無い行・範囲外の当選しやすさ(0・11)はエラーで、取り込めない", async () => {
@@ -81,7 +81,7 @@ describe("jackpotMemberTable", () => {
     expect(p.plan.rows[3].message).toContain("重複");
     await expect(p.apply()).rejects.toThrow();
     expect(env.roster).toEqual([]);
-    expect(env.setExtras).not.toHaveBeenCalled();
+    expect(env.importExtras).not.toHaveBeenCalled();
   });
 
   it("抽選対象の列: あり/なしで設定し、空はいまのまま、ほかの書き方はエラー。管理者でも対象にできる", async () => {
@@ -90,8 +90,8 @@ describe("jackpotMemberTable", () => {
     expect(p.plan.counts).toMatchObject({ update: 2, unchanged: 1, error: 0 });
     await p.apply();
     expect(env.roster).toEqual([]);
-    expect(env.setExtras).toHaveBeenCalledTimes(1);
-    expect(env.setExtras).toHaveBeenCalledWith([
+    expect(env.importExtras).toHaveBeenCalledTimes(1);
+    expect(env.importExtras).toHaveBeenCalledWith(7, [
       { id: "m1", weight: undefined, eligible: false },
       { id: "admin", weight: undefined, eligible: true },
     ]);
@@ -125,6 +125,6 @@ describe("jackpotMemberTable", () => {
     expect(p.plan.rows[0].status).toBe("update");
     await p.apply();
     expect(env.roster).toEqual([]);
-    expect(env.setExtras).toHaveBeenCalledWith([{ id: "m1", weight: 6, eligible: true }]);
+    expect(env.importExtras).toHaveBeenCalledWith(7, [{ id: "m1", weight: 6, eligible: true }]);
   });
 });

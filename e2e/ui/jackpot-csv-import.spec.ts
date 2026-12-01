@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { unzipSync } from "fflate";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { makeBadgePng, makeWav, TUNES } from "../../scripts/seed-content.js";
-import { adminRpc, expect, newDevice, test } from "./fixtures";
+import { adminRpc, expect, newDevice, readServerMemberExtras, test } from "./fixtures";
 
 /**
  * ジャックポットの景品・メンバーの CSV 一括取込・書き出し(素材つき)。
@@ -52,7 +52,7 @@ const myPrizes = (r: JackpotRecord) => r.prizes.filter((p) => mine(p.id));
 const blobExists = async (request: APIRequestContext, endpoint: string, hash: string) =>
   (await adminRpc<{ existing: string[] }>(request, endpoint, { hashes: [hash] })).existing.length === 1;
 
-/** 景品一覧を開き、サーバーの件数と同じになる(最初の同期が済む)まで待つ。済む前に取り込むと、古い一覧を元にしてしまう。 */
+/** 景品一覧を開き、サーバーの件数と同じになる(サーバーの内容を取り込む)まで待つ。 */
 async function openPrizeList(page: Page, request: APIRequestContext) {
   await page.goto("/#/execute/jackpot-admin/prizes");
   const total = (await serverRecord(request)).prizes.length;
@@ -248,12 +248,6 @@ test.describe("景品の CSV 取込・書き出し", () => {
 
 const MEMBER_IDS = ["csv-jpm-1", "csv-jpm-2"];
 const NEW_MEMBER = "csv-jpm-new";
-type ExtraRow = { memberId: string; weight?: number; eligible?: boolean };
-const serverExtras = async (request: APIRequestContext): Promise<ExtraRow[]> => {
-  const { json } = await adminRpc<{ json: string | null }>(request, "jackpotGame_getJson", "member-extras.json");
-  return json ? JSON.parse(json).data.extras ?? [] : [];
-};
-
 test.describe("メンバーの CSV 取込・書き出し", () => {
   test.beforeAll(async ({ request }) => {
     for (const [i, id] of MEMBER_IDS.entries()) await adminRpc(request, "accounts_addMember", { id, name: `CSVメンバー${i + 1}` });
@@ -289,11 +283,11 @@ test.describe("メンバーの CSV 取込・書き出し", () => {
     await expect(row(MEMBER_IDS[0])).toContainText("8");
     await expect(row(MEMBER_IDS[1])).toContainText("5");
     await expect(row(NEW_MEMBER)).toContainText("4");
-    // 拡張設定はサーバーへも同期される
+    // 拡張設定はサーバーに保存されている
     await expect
-      .poll(async () => (await serverExtras(request)).find((e) => e.memberId === MEMBER_IDS[0])?.weight, { timeout: 60_000 })
+      .poll(async () => (await readServerMemberExtras(request)).find((e) => e.memberId === MEMBER_IDS[0])?.weight, { timeout: 60_000 })
       .toBe(8);
-    const extras = await serverExtras(request);
+    const extras = await readServerMemberExtras(request);
     expect(extras.find((e) => e.memberId === MEMBER_IDS[1])).toMatchObject({ weight: 5 });
     // 抽選対象: なし → 外れる、空 → いまのまま(既定の対象)、あり → 対象
     expect(extras.find((e) => e.memberId === MEMBER_IDS[0])).toMatchObject({ eligible: false });
