@@ -32,6 +32,7 @@ export class StartQuizUseCase {
       options: quiz.options,
       bgm: quiz.bgm,
       settings: quiz.settings,
+      unloaded: quiz.unloaded,
     };
   }
 }

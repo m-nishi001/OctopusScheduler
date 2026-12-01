@@ -30,6 +30,13 @@ describe("readImportFiles", () => {
     expect(r.value.files.get("a.png")).toBe(folder);
   });
 
+  it("ZIP の中の動画は、動画の種類を持つ Blob になる", async () => {
+    const zip = buildZip("t.csv", "ID\n1\n", [["movie.mp4", new Uint8Array([1])]]);
+    const r = await readImportFiles(new File([zip as BlobPart], "t.zip"), []);
+    if (!r.ok) throw new Error("read");
+    expect(r.value.files.get("movie.mp4")!.type).toBe("video/mp4");
+  });
+
   it("壊れた ZIP と、CSV の無い ZIP はエラー文を返す", async () => {
     expect(await readImportFiles(new File(["nope"], "x.zip"), [])).toEqual({ ok: false, errors: ["ZIP を開けません"] });
     const noCsv = buildZip("x.txt", "", []);

@@ -1,16 +1,12 @@
 import { computed, shallowRef, onUnmounted } from "vue";
 import type { QuizResultStep } from "../../model/quiz-host-state";
 import { useQuizSound } from "./use-quiz-sound";
+import { hasPrize } from "../../model/quiz";
+import type { QuizDto } from "../../control/dto/quiz-dto";
 
 /** 結果発表のあとの景品ダイアログの進行。景品の BGM を鳴らしてダイアログを出し、Enter で閉じて戻る。 */
 export function usePrizeOrchestrator(options: {
-  getSettings: () =>
-    | {
-        prizeBgm: Blob | null;
-        prizeImage: Blob | null;
-        prizeName: string | null;
-      }
-    | undefined;
+  getQuiz: () => Pick<QuizDto, "settings" | "unloaded"> | null | undefined;
   onNavigateHome: () => void;
 }) {
   const current = shallowRef<QuizResultStep>({ kind: "ranking" });
@@ -25,10 +21,11 @@ export function usePrizeOrchestrator(options: {
   };
 
   const showPrizeDialog = async () => {
-    if (current.value.kind !== "ranking") return;
+    const quiz = options.getQuiz();
+    if (current.value.kind !== "ranking" || !hasPrize(quiz)) return;
     const opening: QuizResultStep = { kind: "prizeOpening" };
     current.value = opening;
-    const settings = options.getSettings();
+    const settings = quiz?.settings;
     if (settings?.prizeBgm) {
       await sound.play("quiz:prize", settings.prizeBgm); // 失敗しても例外にならない(ダイアログは出す)
     }

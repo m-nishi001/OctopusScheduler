@@ -241,7 +241,7 @@ import MediaPanel from './components/media-panel.vue';
 import { describeHostPresence } from './connection-labels';
 import { describeProgress } from './console-guidance';
 import { enterTriggers, resolveConsoleKey } from './console-keys';
-import { useBusy } from './use-busy';
+import { useBusy } from '@octopus/composables/use-busy';
 
 const props = defineProps<{ connection?: SessionConnection }>();
 

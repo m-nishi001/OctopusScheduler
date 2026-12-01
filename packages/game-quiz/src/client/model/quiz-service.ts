@@ -15,8 +15,8 @@ export class QuizService {
     return await this.quizRepo.getAllQuizzes();
   }
 
-  async addQuiz(quiz: Omit<Quiz, "id">): Promise<string> {
-    return await this.quizRepo.addQuiz(quiz);
+  async addQuiz(quiz: Quiz): Promise<void> {
+    return await this.quizRepo.saveQuiz(quiz);
   }
 
   async updateQuiz(quiz: Quiz): Promise<void> {

@@ -89,12 +89,6 @@ export class QuizRepository {
     await this.commit((all) => (all.some((e) => e.id === entry.id) ? all.map((e) => (e.id === entry.id ? entry : e)) : [...all, entry]), staged);
   }
 
-  async addQuiz(quiz: Omit<Quiz, "id">): Promise<string> {
-    const id = crypto.randomUUID();
-    await this.saveQuiz(new Quiz({ ...quiz, id }));
-    return id;
-  }
-
   async deleteQuizzes(ids: readonly string[]): Promise<void> {
     const gone = new Set(ids);
     await this.commit((all) => all.filter((e) => !gone.has(e.id)));

@@ -18,6 +18,17 @@ export type QuizFileSlot = "bgm" | Exclude<keyof QuizSettings, "prizeName">;
  */
 export type UnloadedFiles = Partial<Record<QuizFileSlot, string>>;
 
+/**
+ * 景品が設定されているか(景品名・景品画像・景品BGMのどれかがある)。無ければ、当選者がいても景品のダイアログは出さない。
+ * 端末にまだ届いていないファイル(`unloaded`)も、設定されていると数える。
+ */
+export function hasPrize(
+  quiz: { settings?: Partial<Pick<QuizSettings, "prizeName" | "prizeImage" | "prizeBgm">>; unloaded?: UnloadedFiles } | null | undefined
+): boolean {
+  const s = quiz?.settings;
+  return !!(s?.prizeName?.trim() || s?.prizeImage || s?.prizeBgm || quiz?.unloaded?.prizeImage || quiz?.unloaded?.prizeBgm);
+}
+
 /** クイズ1問(問題・選択肢・正解・制限時間・BGM・設定)。選択肢の画像と BGM は Blob で持つ。 */
 export class Quiz {
   id: string;

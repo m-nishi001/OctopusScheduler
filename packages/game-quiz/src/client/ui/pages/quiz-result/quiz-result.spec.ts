@@ -23,7 +23,7 @@ afterEach(() => vi.useRealTimers());
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const winnerAnswers = [{ userId: "p1", displayName: "太郎", optionNo: 1, serverTimestampMs: 1_700_000_001_000 }];
 
-async function scene(answers: typeof winnerAnswers | []) {
+async function scene(answers: typeof winnerAnswers | [], settings: Record<string, unknown> = { prizeName: "景品" }, unloaded?: Record<string, string>) {
   const hub = makeHub();
   const meta = await svc.createSession(hub.deps, { name: "x" }, "a");
   const hostDevice = makeDevice(hub, { memberId: "a" });
@@ -32,7 +32,7 @@ async function scene(answers: typeof winnerAnswers | []) {
   agent.setReturnPathSource(takeReturnPath);
   container.register(HostAgent, { useValue: agent });
   container.register(StartQuizUseCase, {
-    useValue: { execute: async () => ({ id: "q1", title: "第1問", correctNo: 1, settings: { prizeName: "景品" } }) } as unknown as StartQuizUseCase,
+    useValue: { execute: async () => ({ id: "q1", title: "第1問", correctNo: 1, settings, unloaded }) } as unknown as StartQuizUseCase,
   });
   container.register(QuizRoundGateway, {
     useValue: {
@@ -89,6 +89,20 @@ describe("クイズの順位発表の画面: 管理端末の「次へ」", () =>
     await pressTwice(publishedStep());
     expect(takeReturnPath).toHaveBeenCalledTimes(1);
     expect(router.currentRoute.value.path).toBe("/slides");
+  });
+
+  it("景品が設定されていなければ、当選者がいても景品を出さずに、開始前の画面へ戻る", async () => {
+    const { wrapper, router, publishedStep, pressTwice, takeReturnPath } = await scene(winnerAnswers, { prizeName: "", prizeImage: null, prizeBgm: null });
+    await pressTwice(publishedStep());
+    expect(wrapper.text()).not.toContain("おめでとうございます");
+    expect(takeReturnPath).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.path).toBe("/slides");
+  });
+
+  it("景品の画像がまだ端末に届いていなくても、景品があるクイズは景品のダイアログを出す", async () => {
+    const { wrapper, publishedStep, pressTwice } = await scene(winnerAnswers, { prizeName: "", prizeImage: null, prizeBgm: null }, { prizeImage: "gift.png" });
+    await pressTwice(publishedStep());
+    expect(wrapper.text()).toContain("おめでとうございます");
   });
 
   it("当選者がいないときに2回届いた「次へ」でも、戻り先を取り出すのは1回だけで、開始前の画面へ戻る", async () => {

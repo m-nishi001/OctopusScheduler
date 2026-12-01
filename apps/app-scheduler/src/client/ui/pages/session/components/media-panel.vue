@@ -115,7 +115,7 @@ import { COMMAND_MAX_INTERVAL_SEC, COMMAND_MIN_INTERVAL_SEC, DEFAULT_FADE_SEC, M
 import { listFolders, mergeCatalog, readMediaSlice, toCatalog, type CatalogItem } from '../../../../model/media/media-catalog';
 import { describeNowPlaying, readPlaybackSlice, readSessionPath, screenFromPath } from '../../../../model/media/now-playing';
 import type { ScreenSpec } from '../../../../model/media/screen-spec';
-import { useBusy } from '../use-busy';
+import { useBusy } from '@octopus/composables/use-busy';
 
 /**
  * 管理端末の「音楽・スクリーン」。ホストへ `media` の指示(再生・停止・表示・消す)を送る。
