@@ -85,7 +85,7 @@ export interface ConnectionOptions {
   transport: SessionTransport;
   now?: () => number;
   newRequestId?: () => string;
-  /** ホストで、これより古いコマンドは適用しない。 */
+  /** ホスト(副ホストを含む)で、これより古いコマンドは適用しない。 */
   maxCommandAgeMs?: number;
   /** issue の通信失敗時の再送回数。 */
   issueRetries?: number;
@@ -98,6 +98,9 @@ const RECENT_COMMANDS_LIMIT = 30;
 const PUBLISH_RETRY_BASE_MS = 1_000;
 const PUBLISH_RETRY_MAX_MS = 10_000;
 const FATAL_CODES: ReadonlySet<HubErrorCode> = new Set(["SESSION_CLOSED", "SESSION_NOT_FOUND", "DEVICE_UNAUTHORIZED"]);
+
+/** 届いたコマンドを自分の画面に適用する役割(主ホストと副ホスト)。適用済みの seq はリロードを跨いで保持する。 */
+const appliesCommands = (role: DeviceRole): boolean => role === "host" || role === "mirror";
 
 const defaultRequestId = (): string =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
@@ -247,7 +250,10 @@ export class SessionConnection implements TransportSource {
     const role = result.role;
     // ホストが新規入室したときは、過去のコマンドを再生しない(現在の head から始める)。
     // リロード復帰で適用済み seq が残っている場合はそこから続ける。
-    const startSeq = role === "host" ? storedAppliedSeq ?? result.head.seq : result.head.seq;
+    const startSeq = appliesCommands(role) ? storedAppliedSeq ?? result.head.seq : result.head.seq;
+    // 1つのタブは、主ホストか副ホストのどちらか一方。前の役割の入室情報は消す(リロードで前の役割に戻らないように)
+    if (role === "host") clearCredentials(this.opts.store, "mirror");
+    if (role === "mirror") clearCredentials(this.opts.store, "host");
     this.creds = {
       sessionId: result.session.id,
       deviceId: result.deviceId,
@@ -345,7 +351,7 @@ export class SessionConnection implements TransportSource {
     if (result.resync) {
       // 取りこぼし: 溜まっていた分は適用せず、現在の head と状態に追従する。
       this.sinceSeq = result.head.seq;
-    } else if (c.role === "host") {
+    } else if (appliesCommands(c.role)) {
       for (const cmd of [...result.commands].sort((a, b) => a.seq - b.seq)) {
         if (cmd.seq <= this.sinceSeq) continue;
         const age = result.serverTimeMs - cmd.atMs;
@@ -443,7 +449,7 @@ export class SessionConnection implements TransportSource {
   }
 
   private persistApplied(): void {
-    if (!this.creds || this.creds.role !== "host") return;
+    if (!this.creds || !appliesCommands(this.creds.role)) return;
     if (this.creds.appliedSeq === this.sinceSeq) return;
     this.creds = { ...this.creds, appliedSeq: this.sinceSeq };
     saveCredentials(this.opts.store, this.creds);

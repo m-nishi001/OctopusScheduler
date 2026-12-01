@@ -20,7 +20,7 @@ const MAX_REQUEST_ID_LENGTH = 64;
 /** 管理(または許可された参加者入力)からコマンドを発行する。 */
 export async function issueCommand(deps: EngineDeps, args: IssueCommandArgs): Promise<IssueCommandResult> {
   const { meta, device } = await authenticate(deps, args);
-  if (device.role === "host") {
+  if (device.role === "host" || device.role === "mirror") {
     throw hubError("FORBIDDEN", "ホスト端末はコマンドを発行できません");
   }
 

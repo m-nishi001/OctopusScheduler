@@ -8,8 +8,11 @@ import type { ClientInput } from "../../shared/session-types";
 import type { ListParticipantsResult } from "../../shared/protocol";
 import type { SessionConnection } from "./session-connection";
 
+/** 副ホストが主ホストと同じように適用するコマンドの名前空間(音楽とスクリーンの指示)。 */
+const MIRRORED_COMMAND_GAME = "media";
+
 /**
- * ホスト端末のアプリ全体で1つだけ動く「エージェント」。
+ * ホスト端末(主ホストと副ホスト)のアプリ全体で1つだけ動く「エージェント」。
  *
  * ホストは演出のため画面を次々に遷移するが、セッションとの接続(購読・コマンド適用・
  * 状態公開)はその間も途切れてはいけない。そのため接続は画面(ページ)ではなくこの
@@ -17,9 +20,15 @@ import type { SessionConnection } from "./session-connection";
  *
  * 公開する状態(RoomState)は名前空間ごとの「スライス」の集合。各機能(session / jackpot / quiz ...)
  * が自分のスライスだけを更新し、エージェントがまとめて1つの RoomState として公開する。
+ *
+ * 副ホスト(`isPrimary === false`)は読み取り専用のミラー。サーバーへの書き込みはすべて何もしない。画面は主ホストが公開した
+ * 状態に合わせて動かし、コマンドは音楽・スクリーン(`media`)だけを適用する(ほかは主ホストが処理して状態に反映する)。
  */
 export class HostAgent {
-  readonly router = new HostCommandRouter(() => void this.flush());
+  readonly router = new HostCommandRouter(
+    () => void this.flush(),
+    (command) => !this.mirroring || command.game === MIRRORED_COMMAND_GAME
+  );
 
   private readonly slices: Record<string, unknown> = {};
   private readonly clientInputs = new Map<string, ClientInput[]>();
@@ -38,20 +47,37 @@ export class HostAgent {
     });
   }
 
-  /** アプリ起動時に呼ぶ。保存済みのホスト入室情報があれば復帰する。 */
+  /** アプリ起動時に呼ぶ。保存済みのホスト(主・副)の入室情報があれば復帰する。 */
   restore(): boolean {
     if (this.connection.state.phase !== "idle") return true;
-    return this.connection.resume("host");
+    return this.connection.resume("host") || this.connection.resume("mirror");
   }
 
+  /** 会場に映すホスト(主ホストか副ホスト)として接続しているか。 */
   get active(): boolean {
     const { phase, role } = this.connection.state;
-    return role === "host" && phase !== "idle" && phase !== "ended" && phase !== "unauthorized" && phase !== "replaced";
+    return (role === "host" || role === "mirror") && phase !== "idle" && phase !== "ended" && phase !== "unauthorized" && phase !== "replaced";
+  }
+
+  /** 主ホストか。サーバーへの書き込みは主ホストだけが行う。 */
+  get isPrimary(): boolean {
+    return this.connection.state.role === "host";
+  }
+
+  /** 副ホストとして接続しているか。 */
+  get mirroring(): boolean {
+    return this.active && !this.isPrimary;
+  }
+
+  /** 書き込んでよい状態(主ホストとして接続中)か。 */
+  private get writable(): boolean {
+    return this.active && this.isPrimary;
   }
 
   /** いま発生中のイベントのID。イベントが無ければ null。クイズの回答ラウンドをイベントごとに分けるのに使う。 */
   get eventId(): string | null {
-    return readPortalEvent({ [PORTAL_EVENT_NS]: this.slices[PORTAL_EVENT_NS] })?.id ?? null;
+    const data = this.mirroring ? this.connection.state.roomState?.data : { [PORTAL_EVENT_NS]: this.slices[PORTAL_EVENT_NS] };
+    return readPortalEvent(data)?.id ?? null;
   }
 
   /**
@@ -94,7 +120,7 @@ export class HostAgent {
    * 結果そのものは R2 に置き、DO には `{ rev }` だけを載せる(参加者はそれを見て取り直す)。
    */
   async recordQuizResult(result: QuizRoundResult): Promise<void> {
-    if (!this.active) return;
+    if (!this.writable) return;
     this.publishResultsRev(await this.connection.putQuizResult(result));
   }
 
@@ -110,30 +136,31 @@ export class HostAgent {
 
   /** 確変の予定を、まだ無ければ保存する。返るのは保存されている予定。 */
   ensureJackpotPlan(plan: JackpotPlanInput): Promise<JackpotPlan> {
+    if (this.mirroring) return Promise.resolve({ ...plan, createdAtMs: Date.now() });
     return this.connection.ensureJackpotPlan(plan);
   }
 
   /** 抽選結果を未公開で確定する(参加者には見えないので通知しない)。矛盾すれば JACKPOT_CONFLICT。 */
   async commitJackpotDraw(draw: JackpotDrawInput): Promise<void> {
-    if (!this.active) return;
+    if (!this.writable) return;
     await this.connection.commitJackpotDraw(draw);
   }
 
   /** 確定済みの抽選を公開し、参加者へ知らせる。 */
   async revealJackpotDraw(drawId: string): Promise<void> {
-    if (!this.active) return;
+    if (!this.writable) return;
     this.publishResultsRev(await this.connection.revealJackpotDraw(drawId));
   }
 
   /** いまの当選者を以降の抽選から外し、同じ抽選の当選者を置き換える(未公開に戻る)。参加者へ知らせる。矛盾すれば JACKPOT_CONFLICT。 */
   async skipJackpotWinner(skip: JackpotSkipInput): Promise<void> {
-    if (!this.active) return;
+    if (!this.writable) return;
     this.publishResultsRev(await this.connection.skipJackpotWinner(skip));
   }
 
   /** 抽選の結果と確変の予定を消し、参加者へ知らせる。 */
   async resetJackpot(): Promise<void> {
-    if (!this.active) return;
+    if (!this.writable) return;
     this.publishResultsRev(await this.connection.resetJackpot());
   }
 
@@ -144,7 +171,7 @@ export class HostAgent {
   async restoreResultsRev(): Promise<void> {
     try {
       const { rev } = await this.connection.getResults();
-      if (rev > 0 && this.active) this.publishResultsRev(rev);
+      if (rev > 0 && this.writable) this.publishResultsRev(rev);
     } catch {
       // 結果が読めなくても、ホストの進行は止めない(次に結果を保存したときに公開される)
     }
@@ -162,7 +189,7 @@ export class HostAgent {
   }
 
   private flush(): Promise<void> {
-    if (!this.active) return Promise.resolve();
+    if (!this.writable) return Promise.resolve();
     const clientInput = [...this.clientInputs.values()].flat();
     const nextSteps = this.router.nextSteps();
     const data = Object.keys(nextSteps).length > 0 ? { ...this.slices, [NEXT_STEPS_KEY]: nextSteps } : { ...this.slices };

@@ -1,12 +1,13 @@
 /**
  * セッション(パーティールーム)の共有型・定数。クライアントとサーバの両方から使う。
  *
- * 端末は3種類の役割を持つ:
+ * 端末は4種類の役割を持つ:
  *   - host  : プロジェクターに接続された実行端末。コマンドを受けて演出を進め、状態(RoomState)を公開する
  *   - admin : 遠隔操作する管理端末。コマンドを発行する
+ *   - mirror: 副ホスト。別の部屋・別のスクリーンに、主ホストと同じ画面と音を出す読み取り専用の端末(何台でもよい)
  *   - client: 参加者の端末(スマホ等)。公開された状態を見て、許可された入力だけを送れる
  */
-export const DEVICE_ROLES = ["host", "admin", "client"] as const;
+export const DEVICE_ROLES = ["host", "mirror", "admin", "client"] as const;
 export type DeviceRole = (typeof DEVICE_ROLES)[number];
 /** 管理系ログイン(アカウント必須)で参加する役割。 */
 export type OperatorRole = Exclude<DeviceRole, "client">;

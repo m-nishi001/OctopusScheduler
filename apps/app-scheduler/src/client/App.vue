@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { watch } from 'vue';
 import HostAgentBadge from './ui/pages/session/components/host-agent-badge.vue';
+import HostAudioUnlock from './ui/pages/session/components/host-audio-unlock.vue';
 import { useAuthSession } from './control/auth/auth-session';
 import { startBackgroundSync, stopBackgroundSync } from './ui/composables/use-background-sync';
 
@@ -18,6 +19,7 @@ watch(
     <div>
         <router-view />
         <HostAgentBadge />
+        <HostAudioUnlock />
     </div>
 </template>
 

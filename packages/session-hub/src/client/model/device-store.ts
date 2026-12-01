@@ -1,3 +1,5 @@
+import type { DeviceRole } from "../../shared/session-types";
+
 /**
  * 端末の入室情報(sessionId/deviceId/token と、ホストが適用済みの seq)をリロードを跨いで保持する(タブを閉じるまで)。
  * スマホの誤リロードやタブの再読み込みから自動で復帰するためのもの。
@@ -65,13 +67,13 @@ export interface StoredCredentials {
   sessionId: string;
   deviceId: string;
   token: string;
-  role: "host" | "admin" | "client";
+  role: DeviceRole;
   label: string;
   /** ホストが適用済みの最後の seq。 */
   appliedSeq: number;
 }
 
-/** host/admin/client は同一ブラウザで別々に保持する(管理とホストを同じブラウザで試す場合がある)。 */
+/** 役割ごとに、同一ブラウザで別々に保持する(管理とホストを同じブラウザで試す場合がある)。 */
 export const credentialsKey = (role: StoredCredentials["role"]): string => `octopus.session.${role}`;
 
 /** この端末が持っている入室情報(端末ID・トークンなど)を役割ごとに読む。無い・壊れている場合は null。 */

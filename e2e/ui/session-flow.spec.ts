@@ -341,7 +341,7 @@ test.describe("ホスト・管理・参加者の通し", () => {
     await host.page.reload();
     await expect(host.page.getByTestId("host-badge")).toContainText("・接続中");
     // ホスト端末が増えていない(同じ端末として復帰)= 引き継ぎ確認が出ていない
-    await expect(host.page.getByText("ホストを引き継ぎますか")).toBeHidden();
+    await expect(host.page.getByText("主ホストが接続中です")).toBeHidden();
 
     await adminDev.page.getByRole("button", { name: "ロビー" }).click();
     await expect.poll(() => route(host.page)).toBe(`/session/host/${id}`);
@@ -423,8 +423,8 @@ test.describe("ホストの引き継ぎと終了", () => {
 
     const host2 = await newDevice(browser, { signedIn: true, projector: true });
     await host2.page.goto(`/#/session/host/${id}`);
-    await expect(host2.page.getByText("ホストを引き継ぎますか?")).toBeVisible();
-    await host2.page.getByRole("button", { name: "引き継ぐ" }).click();
+    await expect(host2.page.getByText("主ホストが接続中です")).toBeVisible();
+    await host2.page.getByRole("button", { name: "主ホストを引き継ぐ" }).click();
     await expect(host2.page.locator(".host-view__title")).toContainText("引き継ぎ会場");
 
     // 旧ホストには引き継がれた旨が出る
