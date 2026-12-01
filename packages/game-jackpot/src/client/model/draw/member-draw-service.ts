@@ -1,10 +1,11 @@
 import { WeightedSelector } from "./weighted-selector";
 import type { DrawResult } from "./draw-result";
 import type { Member } from "../member/member";
+import { eligibleOnly } from "../member/eligibility";
 import { injectable, inject } from "tsyringe";
 import { MathRandomProvider } from "../common/math-random-provider";
 
-/** メンバー抽選。当選済み・飛ばした(不在で外した)人を除いた候補から、メンバーの重みに応じて1人を選ぶ。 */
+/** メンバー抽選。抽選の対象でない人と、当選済み・飛ばした(不在で外した)人を除いた候補から、メンバーの重みに応じて1人を選ぶ。 */
 @injectable()
 export class MemberDrawService {
   private weightedSelector: WeightedSelector;
@@ -19,8 +20,8 @@ export class MemberDrawService {
   }
 
   /**
-   * 当選者を1人選ぶ。まだ当選しておらず、飛ばされてもいない(excludedMemberIds)人の中から、`weight`（当選しやすさ）に比例した確率で選ぶ
-   * （全員が無指定・同じ値なら均等）。ダミー（リールに流す他の人）は、飛ばされた人を除いて重みに関係なく選ぶ。
+   * 当選者を1人選ぶ。抽選の対象(eligible)で、まだ当選しておらず、飛ばされてもいない(excludedMemberIds)人の中から、`weight`（当選しやすさ）に比例した確率で選ぶ
+   * （全員が無指定・同じ値なら均等）。ダミー（リールに流す他の人）は、対象外と飛ばされた人を除いて重みに関係なく選ぶ(当選済みの人は含む)。
    * 候補がいなければ null。
    */
   drawMember(
@@ -29,7 +30,7 @@ export class MemberDrawService {
     dummyCount: number,
     excludedMemberIds: readonly string[]
   ): { winnerId: string | null; dummyIds: string[] } | null {
-    const present = members.filter((m) => !excludedMemberIds.includes(m.id));
+    const present = eligibleOnly(members).filter((m) => !excludedMemberIds.includes(m.id));
     const candidates = present.filter(
       (m) => !drawResults.some((dr) => dr.wonMember?.id === m.id)
     );

@@ -42,9 +42,7 @@ import { createHostPublisher } from "./host-publisher";
 import { performNext, performResume, type DrawOutcome, type NextCycleResult } from "./perform-draw";
 import { CycleSource } from "./cycle-source";
 import { MemberPhotoCache } from "@octopus/accounts";
-
-/** メンバー抽選の画面が並べて見せる人数(member-draw-animation.vue の visibleCount の既定)。先に写真を読む範囲。 */
-const MEMBER_REEL_VISIBLE = 10;
+import { reelCandidates } from "./member-draw/member-reel";
 
 // 本抽選画面の配線。画面の状態(ref)とサービスを集めて、進行(DrawFlowController)と
 // ステップ(buildCycle)につなぐだけにして、ロジックは単体テストできるモジュール側に置く。
@@ -77,6 +75,9 @@ export function useDrawOrchestrator() {
   const currentPrizeRes = ref<DrawPrizeResponse | null>(null);
   const currentPrizeCounts = ref<PrizeCounts | null>(null);
   const currentMemberRes = ref<DrawMemberResponse | null>(null);
+  /** 飛ばした(不在の)人。演出中の列が変わらないよう、サイクルを画面に反映するときにだけ取り込む。 */
+  const excludedMemberIds = ref<string[]>([]);
+  const reelMembers = computed(() => reelCandidates(members.value, excludedMemberIds.value, currentMemberRes.value?.winnerId ?? null));
   /** メンバー抽選の演出コンポーネントの鍵。当選者を飛ばして引き直すとき、前の当選者の状態が残らないよう作り直す。 */
   const memberAnimKey = ref(0);
   /** いまの当選者を飛ばしたとき、引き直せるほかの候補の人数(分かるときだけ)。管理端末に公開する。 */
@@ -189,12 +190,11 @@ export function useDrawOrchestrator() {
     return next;
   };
 
-  /** メンバー抽選の画面で使う写真(当選者・ダミー・並べて見せる先頭のメンバー)を先に読む。画面を作る時点で読み終わっている。 */
+  /** メンバー抽選の画面で使う写真(当選者・ダミー)を先に読む。画面を作る時点で読み終わっている。 */
   const preloadMemberImages = async (memberRes: DrawMemberResponse) => {
     const byId = new Map(members.value.map((m) => [m.id, m]));
     const shown = [memberRes.winnerId, ...memberRes.dummyIds].map((id) => (id ? byId.get(id) : undefined));
-    const lead = members.value.slice(0, MEMBER_REEL_VISIBLE);
-    await container.resolve(MemberPhotoCache).ensure([...shown, ...lead].map((m) => m?.photo));
+    await container.resolve(MemberPhotoCache).ensure(shown.map((m) => m?.photo));
   };
 
   /** 使わずに捨てる材料の後始末(ルーレットの画像の URL)。 */
@@ -278,6 +278,7 @@ export function useDrawOrchestrator() {
       leaveMemberWaiting();
       return prepared;
     }
+    excludedMemberIds.value = await drawService.store.excludedMemberIds();
     waitingFromPhase = null;
     demoDrawn++;
     demoRound.value = demoDrawn;
@@ -326,6 +327,7 @@ export function useDrawOrchestrator() {
     revealTracker.reset();
     const outcome = await performResume(performDeps, pending);
     await preloadMemberImages(outcome.memberRes);
+    excludedMemberIds.value = await drawService.store.excludedMemberIds();
     if (disposed) revokePreparedPrizes(outcome.prizeItems);
     throwIfCancelled(flow.signal);
     return applyOutcome(outcome);
@@ -348,6 +350,7 @@ export function useDrawOrchestrator() {
         throwIfCancelled(flow.signal);
         const skipped = await drawService.skipWinner(current.drawId);
         await preloadMemberImages(skipped.memberRes);
+        const excluded = await drawService.store.excludedMemberIds();
         throwIfCancelled(flow.signal);
         const prize = prizes.value.find((p) => p.id === skipped.result.wonPrize?.id);
         if (!prize) throw new Error("当選した景品が景品一覧に見つかりません");
@@ -361,6 +364,7 @@ export function useDrawOrchestrator() {
         void prizeLotteryBgm.stop();
         latestResult.value = { ...skipped.result, wonPrize: prize };
         startPrefetch(); // 先読みで確定済みの次の抽選は捨てずに拾い直す(prepareNextCycle)
+        excludedMemberIds.value = excluded;
         currentMemberRes.value = skipped.memberRes;
         spareMembers.value = skipped.spareMembers;
         updateSelectedPrize(skipped.result.isKakuhen ? kakuhenFinalPrize(prize) : prize);
@@ -567,7 +571,7 @@ export function useDrawOrchestrator() {
   return {
     prizes,
     preparedPrizes,
-    members,
+    members: reelMembers,
     latestResult,
     phase,
     memberAnimRef,

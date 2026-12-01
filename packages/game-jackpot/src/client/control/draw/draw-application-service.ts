@@ -9,6 +9,7 @@ import type { PrizeCounts } from "../../model/draw/half-remaining";
 import type { DrawResultDto } from "./dto/draw-result-dto";
 import { toDrawProgress, type DrawProgress } from "./dto/draw-progress";
 import type { Member } from "../../model/member/member";
+import { eligibleOnly } from "../../model/member/eligibility";
 import { CryptoIdGenerator } from "../../model/common/crypto-id-generator";
 import {
   DrawConflictError,
@@ -119,7 +120,7 @@ export class DrawApplicationService {
     // 飛ばした(不在の)人は、もう抽選の対象ではない。当選済みの人と違い、「対象の N 名全員」の数にも入れない
     const excluded = new Set(await this.store.excludedMemberIds());
     const won = new Set(results.map((r) => r.wonMember?.id).filter(Boolean));
-    const pool = allMembers.filter((m) => (eligible === null || eligible.has(m.id)) && !excluded.has(m.id));
+    const pool = eligibleOnly(allMembers).filter((m) => (eligible === null || eligible.has(m.id)) && !excluded.has(m.id));
     const remainingMembers = pool.filter((m) => !won.has(m.id)).length;
     return toDrawProgress(remainingPrizes, remainingMembers, results.length, pool.length);
   }
@@ -398,9 +399,9 @@ export class DrawApplicationService {
 
   /** 演出し直すときのリールのダミー。対象の一覧が取れなければ(見せ用なので)全メンバーから選ぶ。 */
   private async dummyMemberPool(allMembers: Member[]): Promise<Member[]> {
-    // 飛ばした人はリールに流さない(不在の人が、また回って見えないように)
+    // 抽選の対象でない人と飛ばした人は、リールに流さない(不在の人が、また回って見えないように)
     const excluded = await this.store.excludedMemberIds();
-    const present = allMembers.filter((m) => !excluded.includes(m.id));
+    const present = eligibleOnly(allMembers).filter((m) => !excluded.includes(m.id));
     try {
       const eligibleIds = await this.drawPool.getEligibleMemberIds();
       if (eligibleIds === null) return present;
