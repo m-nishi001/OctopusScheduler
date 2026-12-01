@@ -144,6 +144,12 @@ function cachedEncoder(): (file: Blob) => Promise<EncodedImage> {
   };
 }
 
+/** 整えられなかった写真の説明。原因(encodePhoto の例外)の後ろに、直し方を1文で続ける。 */
+const photoProblem = (err: unknown): string => {
+  const cause = err instanceof Error ? err.message.replace(/[。.\s]+$/, "") : "";
+  return `${cause || "この形式は使えません"}。JPEG に置き換えて、シートで出力し直してください`;
+};
+
 const rosterSummary = (s: RosterImportStats): string =>
   `追加 ${s.added} / 更新 ${s.updated} / 変更なし ${s.unchanged} / 削除 ${s.deleted}`;
 
@@ -164,8 +170,8 @@ async function importMembers(file: File, context: ImportContext): Promise<Import
     if (!image) continue;
     try {
       await encode(new Blob([image.bytes as BlobPart]));
-    } catch {
-      unusable.push(`${image.name}: この形式は使えません。JPEG に置き換えて、シートで出力し直してください`);
+    } catch (err) {
+      unusable.push(`${image.name}: ${photoProblem(err)}`);
     }
   }
   if (unusable.length > 0) throw new Error(unusable.join("\n"));

@@ -1,7 +1,7 @@
 /**
  * 確変（予約した景品を当てる回）をどの回で起こすかの計画。管理画面の「本抽選画面設定」で決める。
  *
- *   - auto : おまかせ。景品の数の真ん中あたりで、確変対応ONの景品の数だけ続けて確変にする（{@link PrizeReservationService.calculateKakuhenTimings}）。
+ *   - auto : おまかせ。確変対応ONの景品の数だけ、ランダムな回（重複なし・どの回も同じ確率）を確変にする（{@link PrizeReservationService.calculateKakuhenTimings}）。
  *   - none : なし。確変は起こさない。
  *   - fixed: 回を指定。指定した回で起こす。「何回目の抽選か」を1始まりで並べる（例: 3,7）。空なら確変なし。
  *

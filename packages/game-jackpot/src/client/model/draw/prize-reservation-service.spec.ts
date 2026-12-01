@@ -3,26 +3,41 @@ import { PrizeReservationService } from "./prize-reservation-service";
 import { MockRandom } from "./test-utils";
 
 describe("PrizeReservationService", () => {
-  /**
-   * calculateKakuhenTimings（おまかせ）は、確変の回数ぶんの連続した回を真ん中あたりに置き、景品の数を超えない。
-   * 回数を省くと2回（従来どおり）: 0・1で、2で[1,2]、3で[1,2]、5で[2,3]、10で[5,6]。
-   */
-  it("calculateKakuhenTimings keeps the previous behavior for 2 turns and generalizes to N consecutive turns", () => {
-    const s = new PrizeReservationService(new MockRandom([0]) as any);
-    expect(s.calculateKakuhenTimings(0)).toEqual([]);
-    expect(s.calculateKakuhenTimings(1)).toEqual([1]);
-    expect(s.calculateKakuhenTimings(3)).toEqual([1, 2]);
-    expect(s.calculateKakuhenTimings(4)).toEqual([2, 3]);
-    expect(s.calculateKakuhenTimings(5)).toEqual([2, 3]);
-    expect(s.calculateKakuhenTimings(9)).toEqual([4, 5]);
-    expect(s.calculateKakuhenTimings(10)).toEqual([5, 6]);
-    expect(s.calculateKakuhenTimings(10, undefined, 0)).toEqual([]);
-    expect(s.calculateKakuhenTimings(10, undefined, 1)).toEqual([5]);
-    expect(s.calculateKakuhenTimings(10, undefined, 3)).toEqual([4, 5, 6]);
-    expect(s.calculateKakuhenTimings(10, undefined, 4)).toEqual([4, 5, 6, 7]);
-    // 景品の数以上なら全部の回
-    expect(s.calculateKakuhenTimings(4, undefined, 4)).toEqual([1, 2, 3, 4]);
-    expect(s.calculateKakuhenTimings(4, undefined, 9)).toEqual([1, 2, 3, 4]);
+  /** calculateKakuhenTimings（おまかせ）は、1〜景品の数から、確変の回数ぶんを重複なく小さい順で返す。 */
+  it("calculateKakuhenTimings in auto mode returns distinct sorted turns within 1..totalPrizes", () => {
+    for (const values of [[0], [0.999999], [0.5], [0.13, 0.87, 0.41, 0.66, 0.02]]) {
+      const s = new PrizeReservationService(new MockRandom(values) as any);
+      for (const total of [0, 1, 2, 5, 10, 34]) {
+        for (const count of [0, 1, 2, 3, total, total + 5]) {
+          const turns = s.calculateKakuhenTimings(total, undefined, count);
+          expect(turns).toHaveLength(Math.min(count, total));
+          expect(new Set(turns).size).toBe(turns.length);
+          expect(turns).toEqual([...turns].sort((a, b) => a - b));
+          for (const t of turns) expect(Number.isInteger(t) && t >= 1 && t <= total, `${total}件の${t}回目`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("calculateKakuhenTimings in auto mode places turns according to the random values", () => {
+    const run = (values: number[]) => new PrizeReservationService(new MockRandom(values) as any).calculateKakuhenTimings(10);
+    expect(run([0])).toEqual([1, 2]); // 最初の回にも置ける
+    expect(run([0.999999, 0])).toEqual([2, 10]); // 最後の回にも置ける
+    expect(run([0.25, 0.75])).toEqual([3, 8]); // 離れた回にも置ける
+  });
+
+  /** 乱数の並びをすべて試すと、どの回の組も同じ回数だけ出る（偏りがない）。 */
+  it("calculateKakuhenTimings in auto mode picks every combination equally often", () => {
+    const seen = new Map<string, number>();
+    for (let a = 0; a < 5; a++) {
+      for (let b = 0; b < 4; b++) {
+        const s = new PrizeReservationService(new MockRandom([(a + 0.5) / 5, (b + 0.5) / 4]) as any);
+        const key = s.calculateKakuhenTimings(5).join(",");
+        seen.set(key, (seen.get(key) ?? 0) + 1);
+      }
+    }
+    expect(seen.size).toBe(10);
+    expect([...seen.values()].every((n) => n === 2)).toBe(true);
   });
 
   it("calculateKakuhenTimings in fixed mode uses the given turns (in range) and ignores the count", () => {
