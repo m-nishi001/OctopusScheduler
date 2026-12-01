@@ -140,6 +140,11 @@ export default defineComponent({
     justify-content: center;
 }
 
+/* 画面いっぱいの枠は余白が 12px しかないので、出現の動きで原寸を超えて拡大しない(共通のイージングは約3%超えて画面からはみ出す) */
+.dialog-content.jp-pop-in {
+    animation-timing-function: cubic-bezier(0.18, 1, 0.4, 1);
+}
+
 .dialog-title {
     flex: 0 0 auto;
     margin: 0 0 4px 0;
