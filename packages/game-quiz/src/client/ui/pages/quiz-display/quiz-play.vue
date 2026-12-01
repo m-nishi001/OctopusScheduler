@@ -165,8 +165,9 @@ onMounted(async () => {
         },
     });
 
-    if (disposed || !loaded.bgm) return;
-    if (disposed) return; // 読み込みの間に離れたら、鳴らさない(離れたあとの取りやめは、router のガードが行う)
+    // 受付が終わっていたら(締切済みの回を開いた場合を含む)鳴らさない。
+    // 読み込みの間に離れた場合も鳴らさない(離れたあとの取りやめは、router のガードが行う)
+    if (disposed || windowPhase.value !== 'answering' || !loaded.bgm) return;
     await quizSound.play(`quiz:${quizId}:play`, loaded.bgm);
 });
 

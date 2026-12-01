@@ -50,6 +50,7 @@ export function createRoomApi(
     publishState: (args) => run("publishState", args, () => room.call("publishState", args)),
     openRound: (args) => run("openRound", args, () => room.call("openRound", args)),
     closeRound: (args) => run("closeRound", args, () => room.call("closeRound", args)),
+    discardRound: (args) => run("discardRound", args, () => room.call("discardRound", args)),
     submitAnswer: (args) => run("submitAnswer", args, () => room.call("submitAnswer", args)),
     removeAnswer: (args) => run("removeAnswer", args, () => room.call("removeAnswer", args)),
     getAnswers: (args) => run("getAnswers", args, () => room.call("getAnswers", args)),

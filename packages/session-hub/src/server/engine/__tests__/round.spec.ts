@@ -89,16 +89,25 @@ describe("openRound", () => {
     expect(host.answerCount).toBe(1);
   });
 
-  it("締切後・締切済みの同じ key は新しいラウンドとして始まり、前の回答は破棄される", async () => {
-    const { hub, players, creds, open } = await setup();
-    await open("q1", 5000);
+  it.each([
+    ["制限時間が過ぎた", async (x: Awaited<ReturnType<typeof setup>>) => void x.hub.clock.advance(6000)],
+    ["手動で締め切った", async (x: Awaited<ReturnType<typeof setup>>) => void (await svc.closeRound(x.hub.deps, { ...x.creds(x.admin), key: "q1" }))],
+  ])("締切済み(%s)の同じ key を開いても、締切済みのままのラウンドが返り、回答も開始時刻も残る", async (_name, closeIt) => {
+    const x = await setup();
+    const { hub, meta, host, players, creds, open } = x;
+    const first = await open("q1", 5000);
+    expect(first.open).toBe(true);
+    hub.clock.advance(1000);
     await svc.submitAnswer(hub.deps, { ...creds(players[0]), key: "q1", no: 1 });
-    hub.clock.advance(6000);
-    await open("q1", 5000);
-    const round = (await hub.deps.repoFor(creds(players[0]).sessionId).getRound())!;
-    expect(round.answerCount).toBe(0);
-    // 新しいラウンドでは同じ端末がもう一度回答できる
-    await expect(svc.submitAnswer(hub.deps, { ...creds(players[0]), key: "q1", no: 3 })).resolves.toMatchObject({ no: 3, duplicate: false });
+    await closeIt(x);
+    const before = await svc.getAnswers(hub.deps, { ...creds(host), key: "q1" });
+
+    const again = await open("q1", 5000);
+    expect(again).toMatchObject({ key: "q1", open: false, deadlineMs: first.deadlineMs, serverNowMs: hub.clock.now() });
+    const after = await svc.getAnswers(hub.deps, { ...creds(host), key: "q1" });
+    expect(after.answers).toEqual(before.answers);
+    expect(after.round).toMatchObject({ open: false, answerCount: 1, openedAtMs: before.round.openedAtMs });
+    expect((await hub.deps.repoFor(meta.id).getRound())!.deadlineMs).toBe(first.deadlineMs);
   });
 
   it("別の key で始めると前のラウンドは置き換わる", async () => {
@@ -107,6 +116,65 @@ describe("openRound", () => {
     await open("q2");
     expect(await code(svc.submitAnswer(hub.deps, { ...creds(players[0]), key: "q1", no: 1 }))).toBe("ROUND_NOT_OPEN");
     await expect(svc.submitAnswer(hub.deps, { ...creds(players[0]), key: "q2", no: 1 })).resolves.toBeDefined();
+  });
+});
+
+describe("discardRound(やり直し)", () => {
+  async function closedWithAnswer() {
+    const x = await setup();
+    await x.open("q1");
+    await svc.submitAnswer(x.hub.deps, { ...x.creds(x.players[0]), key: "q1", no: 1 });
+    await svc.closeRound(x.hub.deps, { ...x.creds(x.admin), key: "q1" });
+    return x;
+  }
+
+  it.each(["host", "admin"] as const)("%s は締切済みのラウンドを破棄でき、次に開くと回答の無い新しいラウンドになる", async (who) => {
+    const x = await closedWithAnswer();
+    expect(await svc.discardRound(x.hub.deps, { ...x.creds(x[who]), key: "q1" })).toEqual({ discarded: true });
+    expect(await x.hub.deps.repoFor(x.meta.id).getRound()).toBeNull();
+    expect(await code(svc.getAnswers(x.hub.deps, { ...x.creds(x.host), key: "q1" }))).toBe("ROUND_NOT_OPEN");
+
+    x.hub.clock.advance(1000);
+    expect(await x.open("q1")).toMatchObject({ open: true });
+    expect((await svc.getAnswers(x.hub.deps, { ...x.creds(x.host), key: "q1" })).answers).toEqual([]);
+    await expect(svc.submitAnswer(x.hub.deps, { ...x.creds(x.players[0]), key: "q1", no: 3 })).resolves.toMatchObject({ no: 3, duplicate: false });
+  });
+
+  it("回答が何かたまりにも分かれていた回を破棄しても、次の回に前の回答が混ざらない(GAS の保存形式)", async () => {
+    const { hub, meta, host, admin, players, creds, open } = await setup(60);
+    const answer = (n: number, from = 0) =>
+      players.slice(from, from + n).reduce<Promise<unknown>>((p, who) => p.then(() => svc.submitAnswer(hub.deps, { ...creds(who), key: "q1", no: 1 })), Promise.resolve());
+    await open("q1");
+    await answer(60);
+    await svc.closeRound(hub.deps, { ...creds(admin), key: "q1" });
+    await svc.discardRound(hub.deps, { ...creds(admin), key: "q1" });
+    await open("q1");
+    await answer(26, 30);
+    const { answers, round } = await svc.getAnswers(hub.deps, { ...creds(host), key: "q1" });
+    expect(round.answerCount).toBe(26);
+    expect(answers).toHaveLength(26);
+    expect(await hub.deps.repoFor(meta.id).listAnswers("q1")).toHaveLength(26);
+  });
+
+  it("参加者は破棄できない", async () => {
+    const x = await closedWithAnswer();
+    expect(await code(svc.discardRound(x.hub.deps, { ...x.creds(x.players[0]), key: "q1" }))).toBe("FORBIDDEN");
+  });
+
+  it("受付中のラウンドは破棄できない(古い操作画面の押下で、集めている回答を消さない)", async () => {
+    const x = await setup();
+    await x.open("q1");
+    await svc.submitAnswer(x.hub.deps, { ...x.creds(x.players[0]), key: "q1", no: 1 });
+    expect(await code(svc.discardRound(x.hub.deps, { ...x.creds(x.admin), key: "q1" }))).toBe("INVALID_ARGUMENT");
+    expect((await svc.getAnswers(x.hub.deps, { ...x.creds(x.host), key: "q1" })).answers).toHaveLength(1);
+  });
+
+  it("別の key や、すでに破棄したラウンドには何もしない(再送しても安全)", async () => {
+    const x = await closedWithAnswer();
+    expect(await svc.discardRound(x.hub.deps, { ...x.creds(x.admin), key: "q2" })).toEqual({ discarded: false });
+    expect((await svc.getAnswers(x.hub.deps, { ...x.creds(x.host), key: "q1" })).answers).toHaveLength(1);
+    await svc.discardRound(x.hub.deps, { ...x.creds(x.admin), key: "q1" });
+    expect(await svc.discardRound(x.hub.deps, { ...x.creds(x.admin), key: "q1" })).toEqual({ discarded: false });
   });
 });
 

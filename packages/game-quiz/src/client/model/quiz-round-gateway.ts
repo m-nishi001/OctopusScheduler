@@ -8,9 +8,11 @@ import type { RankingAnswer } from "./ranking";
 
 export interface OpenedRound {
   key: string;
+  /** 受付中か。同じ回を締め切ったあとに開いた場合は false(締切済みのまま。回答は残っている)。 */
+  open: boolean;
   /** 締切(サーバ時刻 ms)。ホストはこれを公開し、参加者の残り時間もこれで揃える。 */
   deadlineMs: number;
-  /** 開始時点の残り時間(ms)。端末の時計に依存しないよう、サーバ時刻どうしの差で出す。 */
+  /** 開始時点の残り時間(ms)。締切済みなら 0。端末の時計に依存しないよう、サーバ時刻どうしの差で出す。 */
   remainingMs: number;
 }
 
@@ -57,7 +59,8 @@ export class QuizRoundGateway {
       options.map((o) => ({ no: o.no, text: o.text.slice(0, 100) })),
       Math.max(1, Math.round(timeLimitSec)) * 1000
     );
-    return { key, deadlineMs: result.deadlineMs, remainingMs: result.deadlineMs - result.serverNowMs };
+    const remainingMs = result.open ? result.deadlineMs - result.serverNowMs : 0;
+    return { key, open: result.open, deadlineMs: result.deadlineMs, remainingMs };
   }
 
   async close(quizId: string, scope: QuizSessionScope): Promise<void> {

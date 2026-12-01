@@ -7,6 +7,12 @@ vi.mock("../../../../control/auth/auth-session", () => ({
   useAuthSession: () => ({ currentMember: ref({ id: "admin2", name: "田中", isAdmin: true }) }),
 }));
 
+const confirmMock = vi.fn(async (_options: unknown) => true);
+vi.mock("@octopus/ui-kit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@octopus/ui-kit")>();
+  return { ...actual, useConfirm: () => ({ ...actual.useConfirm(), confirm: confirmMock }) };
+});
+
 import SessionConsoleView from "../session-console-view.vue";
 import { makeDevice, makeRouter, registerHostAgent, setupSessionEnv, settle } from "./session-test-kit";
 import type { SessionEnv } from "./session-test-kit";
@@ -19,6 +25,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_700_000_000_000);
   container.clearInstances();
+  confirmMock.mockReset();
+  confirmMock.mockResolvedValue(true);
   sessionStorage.clear();
   env = setupSessionEnv();
 });
@@ -288,5 +296,48 @@ describe("管理コンソールのクイズ操作", () => {
     const { wrapper } = await mountConsole(meta.id);
     expect(wrapper.find('[data-testid="now"]').text()).toContain("待機中");
     expect(wrapper.find('[data-testid="quiz-state"]').text()).toBe("");
+  });
+});
+
+describe("コントロール画面: クイズの「やり直す」", () => {
+  /** 1人が回答して締め切った出題画面を、ホストが映している状態。 */
+  async function closedQuestion() {
+    const { meta, agent, device } = await setupHosted();
+    const navigated: unknown[] = [];
+    agent.router.register("session", (c) => void navigated.push(c.payload), null);
+    registerQuizList([{ id: "q1", title: "果物", question: "?" }]);
+    await env.repo.setPortalSession(meta.id, true);
+    await device.conn.openRound("q1:live", OPTIONS, 30_000);
+    const player = makeDevice(env.hub, { memberId: "p1", memberName: "p1" });
+    await player.conn.joinPortal();
+    await player.conn.answer("q1:live", 2);
+    await device.conn.closeRound("q1:live");
+    await agent.publishSlice("session", { path: "/execute/quiz/q1/play" });
+    await agent.publishSlice("quiz", quizState({ phase: "closed" }));
+    const { wrapper } = await mountConsole(meta.id);
+    await settle(8000);
+    const answers = () => device.conn.getAnswers("q1:live").then((r) => r.answers.length, () => "discarded" as const);
+    return { wrapper, answers, navigated };
+  }
+
+  it("確認で「キャンセル」すると、回答は残り、画面も移らない", async () => {
+    const { wrapper, answers, navigated } = await closedQuestion();
+    confirmMock.mockResolvedValueOnce(false);
+    await wrapper.find('[data-testid="redo-button"]').trigger("click");
+    await settle(5000);
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(confirmMock.mock.calls[0][0]).toMatchObject({ message: "回答が破棄されます。続けますか?", danger: true });
+    expect(await answers()).toBe(1);
+    expect(navigated).toEqual([]);
+    wrapper.unmount();
+  });
+
+  it("確認で「やり直す」を選ぶと、回答を破棄して、ホストをエントリー画面へ戻す", async () => {
+    const { wrapper, answers, navigated } = await closedQuestion();
+    await wrapper.find('[data-testid="redo-button"]').trigger("click");
+    await settle(5000);
+    expect(await answers()).toBe("discarded");
+    expect(navigated).toEqual([{ path: "/quiz/q1/entry" }]);
+    wrapper.unmount();
   });
 });

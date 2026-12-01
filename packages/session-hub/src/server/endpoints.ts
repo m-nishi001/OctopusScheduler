@@ -20,6 +20,7 @@ import type { ICache, IKeyValueStorage, ILock, IUuidGenerator } from "@octopus/i
 import { secure, secureAdminWithMember, secureMember } from "@octopus/accounts/secure";
 import type {
   CloseRoundArgs,
+  DiscardRoundArgs,
   GetAnswersArgs,
   ListParticipantsArgs,
   OpenRoundArgs,
@@ -96,6 +97,7 @@ declare let _sessionHub_issueCommand: (args: IssueCommandArgs) => Promise<string
 declare let _sessionHub_publishState: (args: PublishStateArgs) => Promise<string>;
 declare let _sessionHub_openRound: (args: OpenRoundArgs) => Promise<string>;
 declare let _sessionHub_closeRound: (args: CloseRoundArgs) => Promise<string>;
+declare let _sessionHub_discardRound: (args: DiscardRoundArgs) => Promise<string>;
 declare let _sessionHub_submitAnswer: (args: SubmitAnswerArgs) => Promise<string>;
 declare let _sessionHub_removeAnswer: (args: RemoveAnswerArgs) => Promise<string>;
 declare let _sessionHub_getAnswers: (args: GetAnswersArgs) => Promise<string>;
@@ -153,6 +155,10 @@ _sessionHub_openRound = secure("public", async (args: OpenRoundArgs): Promise<st
 
 _sessionHub_closeRound = secure("public", async (args: CloseRoundArgs): Promise<string> => {
   return respond(() => backend().closeRound(args));
+});
+
+_sessionHub_discardRound = secure("public", async (args: DiscardRoundArgs): Promise<string> => {
+  return respond(() => backend().discardRound(args));
 });
 
 _sessionHub_submitAnswer = secure("public", async (args: SubmitAnswerArgs): Promise<string> => {
@@ -231,6 +237,7 @@ export const SESSION_HUB_HANDLERS: Record<SessionHubEndpointName, (args: any) =>
   publishState: _sessionHub_publishState,
   openRound: _sessionHub_openRound,
   closeRound: _sessionHub_closeRound,
+  discardRound: _sessionHub_discardRound,
   submitAnswer: _sessionHub_submitAnswer,
   removeAnswer: _sessionHub_removeAnswer,
   getAnswers: _sessionHub_getAnswers,

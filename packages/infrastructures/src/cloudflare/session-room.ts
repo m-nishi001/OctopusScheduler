@@ -40,6 +40,7 @@ export class SessionRoom {
     const storage: RoomStorage = {
       get: <T>(key: string) => ctx.storage.get<T>(key),
       put: (key, value) => ctx.storage.put(key, value),
+      delete: (key) => ctx.storage.delete(key),
       setAlarm: (at) => ctx.storage.setAlarm(at),
       getAlarm: () => ctx.storage.getAlarm(),
     };

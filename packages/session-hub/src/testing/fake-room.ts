@@ -106,6 +106,10 @@ export class FakeRoom {
         this.counts.storagePut++;
         this.store.set(key, structuredClone(value));
       },
+      delete: async (key) => {
+        if (this.failPuts) throw new Error("storage unavailable");
+        this.store.delete(key);
+      },
       setAlarm: async (at) => {
         if (this.failSetAlarm) throw new Error("setAlarm unavailable");
         this.alarmAt = at;

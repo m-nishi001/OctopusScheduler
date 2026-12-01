@@ -249,3 +249,34 @@ describe("DO: 回答ラウンド", () => {
     await expect(room.call("getAnswers", { ...creds(host), key: "q1" })).rejects.toThrow(/ROUND_NOT_OPEN/);
   });
 });
+
+describe("DO: 締切済みの回を開き直す / 破棄する", () => {
+  type Opened = { open: boolean };
+  async function closedRound() {
+    const x = await scene(1);
+    await x.open();
+    await x.answer(x.players[0], "q1", 2);
+    await x.room.call("closeRound", { ...creds(x.admin), key: "q1" });
+    const answers = () => x.room.call<{ answers: unknown[] }>("getAnswers", { ...creds(x.host), key: "q1" });
+    return { ...x, answers };
+  }
+
+  it("開き直しても締切済みのままで、回答は残る", async () => {
+    const { open, answers } = await closedRound();
+    expect(((await open()) as Opened).open).toBe(false);
+    expect((await answers()).answers).toHaveLength(1);
+  });
+
+  it("破棄すると全端末へ「回が無い」が配信され、保存からも消える。次に開くと回答の無い新しい回になる", async () => {
+    const { room, admin, wsHost, open, answers } = await closedRound();
+    expect(await room.call("discardRound", { ...creds(admin), key: "q1" })).toEqual({ discarded: true });
+    expect(wsHost.lastUpdate()?.round).toBeNull();
+    expect(room.store.has("round")).toBe(false);
+    expect(room.store.has("answers")).toBe(false);
+    await room.runAlarm(); // 破棄の前の回答の保存が残っていても、書き戻さない
+    expect(room.store.has("round")).toBe(false);
+    await expect(answers()).rejects.toThrow(/ROUND_NOT_OPEN/);
+    expect(((await open()) as Opened).open).toBe(true);
+    expect((await answers()).answers).toEqual([]);
+  });
+});

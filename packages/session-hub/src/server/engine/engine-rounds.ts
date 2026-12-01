@@ -10,6 +10,8 @@ import {
 } from "../../shared/session-types";
 import type {
   CloseRoundArgs,
+  DiscardRoundArgs,
+  DiscardRoundResult,
   GetAnswersArgs,
   GetAnswersResult,
   ListParticipantsArgs,
@@ -84,20 +86,21 @@ export async function openRound(deps: EngineDeps, args: OpenRoundArgs): Promise<
   const durationMs = openEnded ? MAX_OPEN_ROUND_MS : (args.durationMs as number);
   const existing = await deps.repo.getRound();
   if (existing && existing.key === args.key) {
-    // ホストのリロードなどで同じラウンドの開始が再送されても、回答を消さずに続きとして扱う。
-    if (isRoundOpen(existing, now)) return { key: existing.key, deadlineMs: existing.deadlineMs, serverNowMs: now };
-    // 締切済みでも resume なら、回答を残したまま受付を再開する(途中参加を受け付け直す)。
-    if (args.resume === true) {
-      const deadlineMs = now + durationMs;
-      await deps.repo.reopenRound(deadlineMs);
-      return { key: existing.key, deadlineMs, serverNowMs: now };
-    }
+    // 同じ key を開いても、集めた回答は決して消さない(やり直しは discardRound を明示的に呼ぶ)。
+    // 受付中: ホストの再読み込みなどの再送。そのまま続ける。
+    if (isRoundOpen(existing, now)) return { key: existing.key, open: true, deadlineMs: existing.deadlineMs, serverNowMs: now };
+    // 締切済みの timed: 締切済みのまま返す(結果はそのまま)。
+    if (!openEnded) return { key: existing.key, open: false, deadlineMs: existing.deadlineMs, serverNowMs: now };
+    // 締切済みの open(エントリーなど): 回答の一覧に足せるように受付を再開する。
+    const deadlineMs = now + durationMs;
+    await deps.repo.reopenRound(deadlineMs);
+    return { key: existing.key, open: true, deadlineMs, serverNowMs: now };
   }
   const round = { key: args.key, optionNos: [...nos].sort((a, b) => a - b), openedAtMs: now, deadlineMs: now + durationMs };
   await deps.repo.openRound(round);
   const head = (await deps.repo.getHead()) ?? EMPTY_HEAD(meta);
   if (!head.hasRound) await deps.repo.putHead({ ...head, hasRound: true });
-  return { key: round.key, deadlineMs: round.deadlineMs, serverNowMs: now };
+  return { key: round.key, open: true, deadlineMs: round.deadlineMs, serverNowMs: now };
 }
 
 /** ホストまたは管理端末が受付を締め切る(締切済みなら何もしない)。 */
@@ -109,6 +112,20 @@ export async function closeRound(deps: EngineDeps, args: CloseRoundArgs): Promis
   if (!round || round.key !== args.key) throw hubError("ROUND_NOT_OPEN", "該当する回答受付がありません");
   await deps.repo.closeRound(now);
   return toRoundSummary({ ...round, closedAtMs: round.closedAtMs ?? now }, now)!;
+}
+
+/**
+ * ホストまたは管理端末が、締め切ったラウンドを回答ごと破棄する(同じ問題のやり直し)。次に開くと新しいラウンドになる。
+ * 受付中のラウンドは破棄できない(古い画面の操作で、集めている回答を消さない)。該当が無ければ何もしない(再送も成功)。
+ */
+export async function discardRound(deps: EngineDeps, args: DiscardRoundArgs): Promise<DiscardRoundResult> {
+  const { device } = await authenticate(deps, args);
+  if (device.role === "client") throw hubError("FORBIDDEN", "参加者は回答を破棄できません");
+  const round = await deps.repo.getRound();
+  if (!round || round.key !== args.key) return { discarded: false };
+  if (isRoundOpen(round, deps.now())) throw hubError("INVALID_ARGUMENT", "受付中の回答は破棄できません(先に締め切ってください)");
+  await deps.repo.discardRound();
+  return { discarded: true };
 }
 
 /**

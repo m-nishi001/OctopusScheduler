@@ -4,6 +4,7 @@ import type { DeviceRole } from "../../shared/session-types";
 export interface RoomStorage {
   get<T>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<unknown>;
   setAlarm(scheduledTimeMs: number): Promise<void>;
   getAlarm(): Promise<number | null>;
 }
@@ -44,6 +45,7 @@ export type RoomOp =
   | "publishState"
   | "openRound"
   | "closeRound"
+  | "discardRound"
   | "submitAnswer"
   | "removeAnswer"
   | "getAnswers"

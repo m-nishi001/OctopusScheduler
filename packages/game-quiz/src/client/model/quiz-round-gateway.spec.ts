@@ -49,6 +49,20 @@ describe("QuizRoundGateway", () => {
     expect(() => gateway.publish(buildQuizHostState({ page: "intro", quizId: "q1" }))).not.toThrow();
   });
 
+  it("締め切った回を開き直すと(ホストの再読み込み・同じ問題の出し直し)、締切済みのまま返り、回答と開始時刻が残る", async () => {
+    const { gateway, players } = await scene();
+    await gateway.open("q1", "live", OPTIONS, 20);
+    await tick(1500);
+    await players[0].conn.answer("q1:live", 1);
+    await gateway.close("q1", "live");
+    await tick(5000);
+    const before = await gateway.answers("q1", "live");
+
+    expect(await gateway.open("q1", "live", OPTIONS, 20)).toMatchObject({ key: "q1:live", open: false, remainingMs: 0 });
+    expect(await gateway.answers("q1", "live")).toEqual(before);
+    expect(before!.answers).toHaveLength(1);
+  });
+
   it("発生中のイベントがあればそのIDをラウンドのキーに含め、イベントが変われば別のキーになる", async () => {
     const { gateway, agent } = await scene();
     expect(gateway.roundKey("q1", "live")).toBe("q1:live");

@@ -71,6 +71,7 @@ export function createDoBackend(kvDeps: () => ServiceDeps): SessionHubBackend {
     publishState: (args) => callRoom(args.sessionId, "publishState", args) as ReturnType<SessionHubBackend["publishState"]>,
     openRound: (args) => callRoom(args.sessionId, "openRound", args) as ReturnType<SessionHubBackend["openRound"]>,
     closeRound: (args) => callRoom(args.sessionId, "closeRound", args) as ReturnType<SessionHubBackend["closeRound"]>,
+    discardRound: (args) => callRoom(args.sessionId, "discardRound", args) as ReturnType<SessionHubBackend["discardRound"]>,
     submitAnswer: (args) => callRoom(args.sessionId, "submitAnswer", args) as ReturnType<SessionHubBackend["submitAnswer"]>,
     removeAnswer: (args) => callRoom(args.sessionId, "removeAnswer", args) as ReturnType<SessionHubBackend["removeAnswer"]>,
     getAnswers: (args) => callRoom(args.sessionId, "getAnswers", args) as ReturnType<SessionHubBackend["getAnswers"]>,
