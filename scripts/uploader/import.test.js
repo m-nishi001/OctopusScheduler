@@ -149,6 +149,26 @@ test("整えられない写真があれば、ファイル名を示して members
   assert.match(resultLine(result.out, "assets"), /--only の対象外/);
 });
 
+test("整えられない写真は、原因ごとに「ファイル名: 原因。JPEG に置き換えて…」の1行になる", async (t) => {
+  const { worker, dir } = await setup(t);
+  const bigWebp = new Uint8Array(500 * 1024 + 1);
+  bigWebp.set(sample.bytes("RIFF"), 0);
+  bigWebp.set(sample.bytes("WEBP"), 8);
+  writeFileSync(
+    join(dir, "members.zip"),
+    lib.buildZip("members.csv", sample.csv([["ID", "名前", "写真"], ["m001", "架空 一郎", "m001.webp"], ["m002", "架空 二郎", "m002.jpg"]]), [
+      ["m001.webp", bigWebp],
+      ["m002.jpg", Uint8Array.from([0xff, 0xd8, 0xff])],
+    ])
+  );
+  const result = await runCli(worker, dir, { args: ["--yes", "--only", "members"] });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /m001\.webp: WebP が大きすぎます。JPEG に置き換えて、シートで出力し直してください/);
+  assert.match(result.out, /m002\.jpg: [^\n:]+。JPEG に置き換えて、シートで出力し直してください/);
+  assert.doesNotMatch(result.out, /m00\d\.(webp|jpg): この形式は使えません/);
+  assert.deepEqual(worker.callsOf(WRITES), []);
+});
+
 test("写真の送信が失敗したら members は失敗になり、名簿は書かない", async (t) => {
   const { worker, dir } = await setup(t);
   worker.setIntercept((c) => (c.name === "accounts_putMemberPhoto" ? { status: 400, body: "{}" } : undefined));
