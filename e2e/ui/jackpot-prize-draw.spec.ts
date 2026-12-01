@@ -36,8 +36,6 @@ for (const kind of ["roulette", "slot"] as const) {
     sessionIds.push(sessionId);
     const host = await newDevice(browser, { signedIn: true, projector: true });
     host.page.on("dialog", (d) => void d.dismiss());
-    await host.page.goto(`/#/session/host/${sessionId}`);
-    await expect(host.page.locator(".host-view__title")).toBeVisible();
     const prizes = ["特賞", "一等", "二等", "三等", "四等"].map((name, i) => ({
       id: `jp-draw-${kind}-${i + 1}`,
       name,
@@ -49,6 +47,8 @@ for (const kind of ["roulette", "slot"] as const) {
     }));
     const images = kind === "slot" ? [1, 2].map((n) => ({ name: `slot-prize-${n}.png`, mime: "image/png", body: Buffer.concat([PNG_1X1, Buffer.from(`slot${n}`)]) })) : [];
     await seedJackpot(host.page, { prizes, images });
+    await host.page.goto(`/#/session/host/${sessionId}`);
+    await expect(host.page.locator(".host-view__title")).toBeVisible();
 
     // 抽選の対象は既定で「参加者全員(自動)」: ポータルから入室した人を1人用意する
     const guest = await joinPortalAs(browser, request, sessionId, MEMBER.id, memberKey);

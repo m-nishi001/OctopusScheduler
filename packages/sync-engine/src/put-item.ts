@@ -36,6 +36,23 @@ export function putItem<T extends { id: string }>(list: T[], id: string, seen: T
   return latest ? list.map((item) => (item.id === id ? next : item)) : [...list, next];
 }
 
+/**
+ * 取り込み: プレビューで読んだ版(`previewVersion`)のままのときだけ、`apply` で書き換える。
+ * 版が違っても、`apply` しても内容が変わらない(保存の応答が失われたあとの押し直し)なら何もしない。それ以外は {@link StaleEditError}。
+ */
+export function replaceAtVersion<T>(latest: T, version: number, previewVersion: number, apply: (current: T) => T): T {
+  if (version === previewVersion) return apply(latest);
+  const stale = () => new StaleEditError("他の人が更新しました。上書きはしていません。プレビューし直してください");
+  let next: T;
+  try {
+    next = apply(latest);
+  } catch {
+    throw stale();
+  }
+  if (!sameValue(next, latest)) throw stale();
+  return latest;
+}
+
 /** 入力のまま保存できない(利用者が直せる)。画面は、このメッセージをそのまま出す。 */
 export class SaveInputError extends Error {
   constructor(message: string) {

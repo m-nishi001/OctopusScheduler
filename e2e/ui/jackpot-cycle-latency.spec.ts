@@ -70,9 +70,9 @@ async function scene(browser: Browser, request: APIRequestContext, label: string
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
+  await seedJackpot(host.page, { prizes: PRIZES });
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toContainText(label);
-  await seedJackpot(host.page, { prizes: PRIZES });
   await adminRpc(request, "sessionHub_setPortalSession", { sessionId, published: true });
   if (kakuhenTimings) {
     // 確変の予定は、ホストの画面設定(端末のIndexedDB・サーバーとバックグラウンドで同期される共有の設定)ではなく、

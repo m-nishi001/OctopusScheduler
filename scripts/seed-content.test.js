@@ -140,17 +140,17 @@ test("buildContentEntries: Content-Type が付き、画像と音のMIMEが正し
   assert.ok(keys.includes("jackpot-game/json/jackpot-config.json"));
 });
 
-test("buildContentEntries: クイズは版付きの { version, data }、ほかは { updatedAt, data } の形", () => {
+test("buildContentEntries: レコードは版付きの { version, data } の形", () => {
   const entries = new Map(buildContentEntries(1234567890).map(([key, value]) => [key, value]));
   const quizzes = JSON.parse(entries.get("quiz-game/json/quiz-list.json"));
   const jackpot = JSON.parse(entries.get("jackpot-game/json/jackpot-config.json"));
-  assert.equal(jackpot.updatedAt, 1234567890);
+  assert.equal(jackpot.version, 1234567890);
   assert.ok(jackpot.data.prizes.length > 0 && jackpot.data.screens.length > 0);
   assert.equal(quizzes.version, 1234567890);
   assert.deepEqual(quizzes.data, JSON.parse(JSON.stringify(buildQuizRecord())));
   assert.deepEqual(jackpot.data, JSON.parse(JSON.stringify(buildJackpotRecord())));
-  // 更新日時を渡さなければ、いまの時刻(端末の古いデータより新しいものとして取り込まれる)
+  // 版を渡さなければ、いまの時刻(端末の古い控えより新しいものとして取り込まれる)
   const before = Date.now();
-  const now = JSON.parse(new Map(buildContentEntries().map(([k, v]) => [k, v])).get("jackpot-game/json/jackpot-config.json")).updatedAt;
+  const now = JSON.parse(new Map(buildContentEntries().map(([k, v]) => [k, v])).get("jackpot-game/json/jackpot-config.json")).version;
   assert.ok(now >= before);
 });

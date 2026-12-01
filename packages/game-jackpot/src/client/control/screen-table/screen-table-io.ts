@@ -1,6 +1,6 @@
 /**
  * ジャックポット画面設定の一括書き出し・取込を、画面の部品(ui-kit の `TableIoToolbar` / `TableImportDialog`)につなぐ。
- * 判断は {@link ./screen-table} の純粋関数に任せ、ここは「読む → 計画する(プレビュー)→ 画面設定を1回書く」という順序だけを受け持つ。状態は持たない。
+ * 判断は {@link ./screen-table} の純粋関数に任せ、ここは「サーバーの最新を読む → 計画する(プレビュー)→ その版のままなら画面設定を1回書く」という順序だけを受け持つ。状態は持たない。
  * 表は screens.csv と pages.csv の2つで、書き出しは常に `screens.zip`(素材を含めないときは CSV の2つだけ)。
  * 取込は、ZIP か、CSV を1つ(screens.csv / pages.csv どちらか。見出しで見分ける)。ファイルに出てくる画面だけを、まるごと置き換える(置き換えモードは無い)。
  */
@@ -9,7 +9,10 @@ import type { FileToSave } from "@octopus/client-common/blob/save-file";
 import { hashBlob } from "@octopus/sync-engine/hash-blob";
 import { mapPool } from "@octopus/sync-engine/pool/promise-pool";
 import type { PoolOptions } from "@octopus/sync-engine/pool/promise-pool";
+import { uploadProgressText } from "@octopus/sync-engine/commit-record";
+import type { UploadProgress } from "@octopus/sync-engine/commit-record";
 import { MAX_BLOB_BYTES } from "@octopus/infrastructures/interfaces";
+import type { VersionedRecord } from "@octopus/infrastructures/interfaces";
 import { buildZipOfCsvs, decodeCsvBytes, diffMedia, explainOversized, normalizeHeader, parseCsv, parseTable, readImportFiles, stringifyTable } from "@octopus/table-io";
 import type { ImportMode, ParsedTable } from "@octopus/table-io";
 import type { JackpotRecord, ScreenSettingRecord } from "../../../server/jackpot-api-contract";
@@ -28,9 +31,17 @@ import {
 
 /** 書き出し・取込が使う画面設定の窓口(`JackpotRepository` がそのまま満たす)。 */
 export interface ScreenTableRepository {
+  /** 手元の控え(書き出しが使う)。 */
   readRecord(): Promise<JackpotRecord>;
+  /** サーバーの最新と版(取込のプレビューが使う)。 */
+  readLatest(): Promise<VersionedRecord<JackpotRecord>>;
   blobOf(name: string): Promise<Blob | null>;
-  updateScreenSettings(settings: readonly ScreenSettingRecord[], files?: ReadonlyMap<string, Blob>): Promise<void>;
+  importScreenSettings(
+    previewVersion: number,
+    settings: readonly ScreenSettingRecord[],
+    files?: ReadonlyMap<string, Blob>,
+    onProgress?: (progress: UploadProgress) => void
+  ): Promise<void>;
 }
 
 export interface ScreenTableIoDeps {
@@ -122,8 +133,8 @@ export async function previewScreenImport(input: ScreenImportInput, deps: Screen
   const incomingTables = { screens: screenRows.map((r) => r.cells), pages: parsed.pages ? pageRows.map((r) => r.cells) : null };
   const referenced = mediaNamesOf(incomingTables).filter((name) => files.has(name));
 
-  const [record, hashes] = await Promise.all([
-    deps.repo.readRecord(),
+  const [{ version, data: record }, hashes] = await Promise.all([
+    deps.repo.readLatest(),
     mapPool(referenced, async (name) => [name, await hashBlob(files.get(name)!)] as const, deps.pool),
   ]);
   const incoming = new Map(hashes);
@@ -180,7 +191,7 @@ export async function previewScreenImport(input: ScreenImportInput, deps: Screen
       onProgress("画面設定を更新しています");
       const changed = plan.records.filter((s) => status.get(s.settingName) !== "unchanged");
       const newFiles = new Map([...changedMedia].map((name) => [name, files.get(name)!] as const));
-      if (changed.length > 0) await deps.repo.updateScreenSettings(changed, newFiles);
+      if (changed.length > 0) await deps.repo.importScreenSettings(version, changed, newFiles, (p) => onProgress(uploadProgressText(p)));
       await deps.afterImport?.();
       const c = counts;
       return {

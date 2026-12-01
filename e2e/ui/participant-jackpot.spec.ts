@@ -65,9 +65,9 @@ async function scene(browser: import("@playwright/test").Browser, request: APIRe
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss()); // 想定外の alert で止まらないように
+  await seedJackpot(host.page, { prizes: PRIZES, screens });
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toContainText(label);
-  await seedJackpot(host.page, { prizes: PRIZES, screens });
   await publish(request, sessionId);
 
   await openAdvanced(admin.page);
@@ -103,9 +103,9 @@ async function autoScene(browser: import("@playwright/test").Browser, request: A
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
+  await seedJackpot(host.page, { prizes: PRIZES });
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toContainText(label);
-  await seedJackpot(host.page, { prizes: PRIZES });
   await publish(request, sessionId);
 
   await openAdvanced(admin.page);
@@ -380,7 +380,11 @@ test.describe("エントリー → ジャックポット", () => {
 
   test("ホストが結果・エンディングを映している間、スマホはエントリーカードではなく「ジャックポット終了!」を出す。ロビーに戻れば消える", async ({ browser, request }) => {
     // エントリーした人(ids[2])も、していない人(ids[0])も同じ終了の画面になる
-    const { admin, host, guests, sessionId } = await scene(browser, request, "抽選会場G", [2]);
+    // エンディングは設定が空だと一瞬でロビーへ戻るので、長く映る1枚を用意しておく(ホストが準備する前に、サーバーに入れておく)
+    const ending = { bgm: "", items: [{ kind: "テキスト", text: "ご参加ありがとうございました", effect: "静止", seconds: 60 }] };
+    const { admin, host, guests, sessionId } = await scene(browser, request, "抽選会場G", [2], [
+      { screenName: "ending", settingName: "ending-screen-settings", settingValue: JSON.stringify(ending) },
+    ]);
     const entered = guests[2].page;
     const bystander = guests[0].page;
     await openEventTab(entered);
@@ -406,12 +410,6 @@ test.describe("エントリー → ジャックポット", () => {
       await expect(page.getByTestId("you-won")).toHaveCount(0);
     }
 
-    // エンディングは設定が空だと一瞬でロビーへ戻るので、長く映る1枚を用意しておく
-    const ending = { bgm: "", items: [{ kind: "テキスト", text: "ご参加ありがとうございました", effect: "静止", seconds: 60 }] };
-    await seedJackpot(host.page, {
-      prizes: PRIZES,
-      screens: [{ screenName: "ending", settingName: "ending-screen-settings", settingValue: JSON.stringify(ending) }],
-    });
     // 結果 → エンディングに切り替わっても、終了の画面のまま(古い画面の後片付けで公開が消えない)
     await admin.page.getByRole("button", { name: "ジャックポット: エンディング" }).click();
     await expect.poll(() => route(host.page)).toBe("/execute/jackpot-ending");

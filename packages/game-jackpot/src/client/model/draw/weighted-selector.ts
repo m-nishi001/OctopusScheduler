@@ -1,19 +1,8 @@
 import { injectable, inject } from "tsyringe";
 import { MathRandomProvider } from "../common/math-random-provider";
-import { DEFAULT_WEIGHT, MAX_WEIGHT, MIN_WEIGHT } from "./weight-range";
+import { DEFAULT_WEIGHT, MAX_WEIGHT, MIN_WEIGHT, resolveWeight } from "./weight-range";
 
-export { DEFAULT_WEIGHT, MIN_WEIGHT, MAX_WEIGHT };
-
-/**
- * 重み（メンバーの当選しやすさ。景品はランクから求めた重み）を 1〜10 の整数に正規化する。範囲外・不正値はクランプ/既定値で補う。
- */
-export function resolveWeight(weight: number | undefined): number {
-  let w = weight ?? DEFAULT_WEIGHT;
-  if (Number.isNaN(w) || !isFinite(w)) w = DEFAULT_WEIGHT;
-  if (w < MIN_WEIGHT) w = MIN_WEIGHT;
-  if (w > MAX_WEIGHT) w = MAX_WEIGHT;
-  return Math.floor(w);
-}
+export { DEFAULT_WEIGHT, MIN_WEIGHT, MAX_WEIGHT, resolveWeight };
 
 /** 重みに応じた抽選。景品とメンバーで同じ規則を使う。 */
 @injectable()

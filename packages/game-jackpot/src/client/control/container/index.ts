@@ -6,7 +6,6 @@ import {
 } from "@octopus/infrastructures/interfaces";
 import { PlatformApiClient } from "@octopus/infrastructures/platform-api-client";
 import { PlatformConcurrencyPolicy } from "@octopus/infrastructures/platform-concurrency-policy";
-import { SyncRunner } from "@octopus/sync-engine";
 import {
   JACKPOT_GAME_PREFIX,
   JACKPOT_GAME_ENDPOINTS,
@@ -24,7 +23,6 @@ import { DrawApplicationService } from "../draw/draw-application-service";
 import { DrawStateInitializer } from "../draw/draw-state-initializer";
 import { MathRandomProvider } from "../../model/common/math-random-provider";
 import { CryptoIdGenerator } from "../../model/common/crypto-id-generator";
-import { SyncService } from "../sync/sync-service";
 import { AllMembersDrawPool, DrawPoolProviderToken } from "../../model/draw/draw-pool";
 
 /** ジャックポットの依存の登録。ビルド対象(GAS / Cloudflare)ごとの API クライアントなど、環境で変わるものをここで結ぶ。 */
@@ -33,7 +31,7 @@ export class Container {
     // ビルド対象(GAS/Cloudflare)ごとに @octopus/infrastructures/platform-api-client が
     // 解決する実装(Viteのresolve.conditions)を登録する。
     container.register(IApiClientToken, { useClass: PlatformApiClient });
-    // 同期エンジンの並列度も同じ仕組みで環境ごとに切り替える。
+    // ファイルを送る並列度も同じ仕組みで環境ごとに切り替える。
     container.register(IConcurrencyPolicyToken, {
       useClass: PlatformConcurrencyPolicy,
     });
@@ -67,7 +65,5 @@ export class Container {
     });
     container.register(MathRandomProvider, { useClass: MathRandomProvider });
     container.register(CryptoIdGenerator, { useClass: CryptoIdGenerator });
-    container.register(SyncRunner, { useClass: SyncRunner });
-    container.register(SyncService, { useClass: SyncService });
   }
 }

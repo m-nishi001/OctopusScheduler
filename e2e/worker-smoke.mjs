@@ -243,33 +243,45 @@ const blobGone = await rpc("quizGame_existsBlobs", { hashes: [blobHashB] }, ADMI
 check("一覧を空にすると、ファイルも残らない", blobGone.existing.length === 0, JSON.stringify(blobGone));
 
 // ジャックポットの景品と画面設定のレコード(素材は名前で参照。景品と画面設定が共有する素材は、片方が外れても残る)
-const jackpotRecord = ({ prizeImage, screenBgm }) =>
-  JSON.stringify({
-    updatedAt: Date.now(),
-    data: {
-      prizes: prizeImage ? [{ id: "smoke-p", name: "p", order: 1, image: "prize.png" }] : [],
-      screens: screenBgm ? [{ screenName: "demo", settingName: "demo-screen-settings", settingValue: JSON.stringify({ enabled: true, rounds: 1, bgm: "bgm.mp3" }) }] : [],
-      media: {
-        ...(prizeImage ? { "prize.png": { hash: blobHashA, mime: "image/png", size: 2 } } : {}),
-        ...(screenBgm ? { "bgm.mp3": { hash: blobHashB, mime: "audio/mpeg", size: 2 } } : {}),
-      },
-    },
-  });
+const jackpotData = ({ prizeImage, screenBgm }) => ({
+  schemaVersion: 2,
+  prizes: prizeImage ? [{ id: "smoke-p", name: "p", order: 1, image: "prize.png" }] : [],
+  screens: screenBgm ? [{ screenName: "demo", settingName: "demo-screen-settings", settingValue: JSON.stringify({ enabled: true, rounds: 1, bgm: "bgm.mp3" }) }] : [],
+  media: {
+    ...(prizeImage ? { "prize.png": { hash: blobHashA, mime: "image/png", size: 2 } } : {}),
+    ...(screenBgm ? { "bgm.mp3": { hash: blobHashB, mime: "audio/mpeg", size: 2 } } : {}),
+  },
+});
+const versionOf = async (getName) => JSON.parse((await rpc(getName, {}, ADMIN_TOKEN)).json ?? '{"version":0}').version;
+const saveJackpot = async (content) =>
+  rpc("jackpotGame_saveRecord", { baseVersion: await versionOf("jackpotGame_getRecord"), json: JSON.stringify(jackpotData(content)) }, ADMIN_TOKEN);
 await putBlob("jackpot-game", blobHashA, "v1");
 await putBlob("jackpot-game", blobHashB, "v2");
-await rpc("jackpotGame_saveRecord", { json: jackpotRecord({ prizeImage: true, screenBgm: true }) }, ADMIN_TOKEN);
-await rpc("jackpotGame_saveRecord", { json: jackpotRecord({ prizeImage: false, screenBgm: true }) }, ADMIN_TOKEN);
+await saveJackpot({ prizeImage: true, screenBgm: true });
+await saveJackpot({ prizeImage: false, screenBgm: true });
 const jackpotBlobs = await rpc("jackpotGame_existsBlobs", { hashes: [blobHashA, blobHashB] }, ADMIN_TOKEN);
 check("ジャックポット: 景品が外れた素材だけが消え、画面設定が使う素材は残る", JSON.stringify(jackpotBlobs.existing) === JSON.stringify([blobHashB]), JSON.stringify(jackpotBlobs));
-try {
-  await rpc("jackpotGame_saveRecord", { json: jackpotRecord({ prizeImage: true, screenBgm: true }) }, ADMIN_TOKEN);
-  check("ジャックポット: 参照先のファイルが無いレコードは保存できない", false);
-} catch (e) {
-  check("ジャックポット: 参照先のファイルが無いレコードは保存できない", /not stored/.test(e.message), e.message);
-}
-await rpc("jackpotGame_saveRecord", { json: jackpotRecord({ prizeImage: false, screenBgm: false }) }, ADMIN_TOKEN);
+const jackpotMissing = await saveJackpot({ prizeImage: true, screenBgm: true });
+check("ジャックポット: 参照先のファイルが無いレコードは保存できない", jackpotMissing.result === "missing-blobs" && jackpotMissing.hashes[0] === blobHashA, JSON.stringify(jackpotMissing));
+const staleJackpot = await rpc("jackpotGame_saveRecord", { baseVersion: 0, json: JSON.stringify(jackpotData({})) }, ADMIN_TOKEN);
+check("ジャックポット: 古い版を元にした保存は断られる(何も消えない)", staleJackpot.result === "conflict" && (await rpc("jackpotGame_existsBlobs", { hashes: [blobHashB] }, ADMIN_TOKEN)).existing.length === 1, JSON.stringify(staleJackpot));
+await saveJackpot({ prizeImage: false, screenBgm: false });
 const jackpotGone = await rpc("jackpotGame_existsBlobs", { hashes: [blobHashA, blobHashB] }, ADMIN_TOKEN);
 check("ジャックポット: レコードが何も参照しなくなると、ファイルも残らない", jackpotGone.existing.length === 0, JSON.stringify(jackpotGone));
+
+// メンバーの当選しやすさ・抽選対象(版付き。ファイル名はサーバーが固定し、任意の名前で書き込む RPC は無い)
+const extrasVersion = await versionOf("jackpotGame_getMemberExtras");
+const extrasJson = JSON.stringify({ schemaVersion: 1, extras: [{ memberId: "smoke-taro", weight: 7 }] });
+const extrasSaved = await rpc("jackpotGame_saveMemberExtras", { baseVersion: extrasVersion, json: extrasJson }, ADMIN_TOKEN);
+const extrasStale = await rpc("jackpotGame_saveMemberExtras", { baseVersion: extrasVersion, json: JSON.stringify({ schemaVersion: 1, extras: [] }) }, ADMIN_TOKEN);
+check("当選しやすさ: 版を添えて保存でき、古い版の保存は断られる", extrasSaved.result === "saved" && extrasStale.result === "conflict" && extrasStale.json.includes("smoke-taro"), JSON.stringify([extrasSaved, extrasStale]));
+try {
+  await rpc("jackpotGame_addJson", { fileName: "jackpot-config.json", json: "{}" }, ADMIN_TOKEN);
+  check("任意の名前の JSON を書き込む RPC は無い", false);
+} catch (e) {
+  check("任意の名前の JSON を書き込む RPC は無い", /Unknown|unknown|not found/i.test(e.message), e.message);
+}
+await rpc("jackpotGame_saveMemberExtras", { baseVersion: extrasSaved.version, json: JSON.stringify({ schemaVersion: 1, extras: [] }) }, ADMIN_TOKEN);
 
 // 名簿の容量の使用状況(Cloudflare は上限なし)
 const rosterUsage = await rpc("accounts_getRosterUsage", {}, ADMIN_TOKEN);

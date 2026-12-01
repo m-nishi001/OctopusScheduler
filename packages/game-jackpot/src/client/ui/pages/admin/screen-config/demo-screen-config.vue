@@ -24,109 +24,36 @@
                         :preview-url="draft.urlOf(localConfig.bgm)" @pick="draft.pick" />
                 </div>
             </div>
-            <div style="display:flex;align-items:center;gap:12px;">
-                <UiButton @click="handleSaveClick" :disabled="saving">保存</UiButton>
-                <div class="status-text">{{ saveStatus }}</div>
-            </div>
+            <ScreenSaveBar :saving="saving" :failure="failure" :progress="progress" :status="saveStatus" @save="save"
+                @reload="reloadLatest" />
 
-            <UiBusyOverlay :visible="saving" title="保存中..." :message="saveStatus" />
-
-            <UnsavedChangesDialog :visible="showUnsavedDialog" @discard="handleDiscardChanges"
-                @cancel="handleCancelDiscard" />
+            <UnsavedChangesDialog :visible="showUnsavedDialog" @discard="discardAndLeave" @cancel="cancelLeave" />
         </div>
     </div>
 </template>
 
 <script setup lang="ts">
-import { UiBusyOverlay, UiButton } from '@octopus/ui-kit';
-import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { eventBus } from '@octopus/client-common/events/event-bus';
-import { onBeforeRouteLeave } from 'vue-router';
-import { container } from 'tsyringe';
-import { ScreenSettingsService } from '@control/screen-config/screen-settings-service';
-import { useMediaDraft } from '@ui/composables/use-media-draft';
-import { useFormDraft } from '@ui/composables/use-form-draft';
 import MediaPicker from '@ui/components/media-picker.vue';
 import { DEFAULT_DEMO_DRAW, MAX_DEMO_ROUNDS, MIN_DEMO_ROUNDS, parseDemoDrawSettings, type DemoDrawSettings } from '@model/screen-config/demo-draw-setting';
 import UnsavedChangesDialog from './unsaved-changes-dialog.vue';
+import ScreenSaveBar from './screen-save-bar.vue';
+import { useScreenSettingForm } from './use-screen-setting-form';
 
 const ROUNDS = Array.from({ length: MAX_DEMO_ROUNDS - MIN_DEMO_ROUNDS + 1 }, (_, i) => MIN_DEMO_ROUNDS + i);
 
-const screenSettingsService = container.resolve(ScreenSettingsService);
-const draft = useMediaDraft();
-const saving = ref(false);
-const saveStatus = ref('');
-
-const showUnsavedDialog = ref(false);
-const pendingRoute = ref<(() => void) | null>(null);
-
-/** サーバーの値(読み込み・同期で更新)に、利用者が選んだ項目だけを重ねて持つ。入力欄は読み込み前から操作できる。 */
-const fetchConfig = async (): Promise<DemoDrawSettings> =>
-    parseDemoDrawSettings(await screenSettingsService.fetchScreenSetting('demo', 'demo-screen-settings'));
-const form = useFormDraft<DemoDrawSettings>({ ...DEFAULT_DEMO_DRAW }, fetchConfig);
+const { form, media: draft, saving, failure, progress, saveStatus, save, reloadLatest, showUnsavedDialog, discardAndLeave, cancelLeave } =
+    useScreenSettingForm<DemoDrawSettings>({
+        screenName: 'demo',
+        settingName: 'demo-screen-settings',
+        empty: { ...DEFAULT_DEMO_DRAW },
+        decode: parseDemoDrawSettings,
+        encode: (cfg) => ({ enabled: cfg.enabled, rounds: cfg.rounds, bgm: cfg.bgm }),
+        mediaNames: (cfg) => [cfg.bgm],
+    });
 const localConfig = form.view;
-const hasUnsavedChanges = form.dirty;
-draft.track(() => [localConfig.value.bgm]);
-
-// 他の端末の変更が取り込まれたら読み直す(古い値のフォームを、そのまま保存して上書きしないため)。
-const reloadAfterSync = () => form.load();
-
-onMounted(async () => {
-    eventBus.on('syncPulled', reloadAfterSync);
-    await Promise.all([form.load(), draft.reload()]);
-});
-
-onBeforeUnmount(() => {
-    eventBus.off('syncPulled', reloadAfterSync);
-});
-
-onBeforeRouteLeave((_to, _from, next) => {
-    if (hasUnsavedChanges.value) {
-        showUnsavedDialog.value = true;
-        pendingRoute.value = next;
-    } else {
-        next();
-    }
-});
-
-const handleSaveClick = async () => {
-    saving.value = true;
-    saveStatus.value = '保存中...';
-    try {
-        await form.save(async (cfg) => {
-            const payload: DemoDrawSettings = { enabled: cfg.enabled, rounds: cfg.rounds, bgm: cfg.bgm };
-            await screenSettingsService.saveScreenSetting('demo', 'demo-screen-settings', payload, draft.filesFor([payload.bgm]));
-        });
-        await draft.reload();
-        saveStatus.value = '保存しました';
-    } catch (err) {
-        console.error('Failed to save demo config', err);
-        saveStatus.value = '保存に失敗しました';
-    } finally {
-        saving.value = false;
-    }
-};
-
-const handleDiscardChanges = () => {
-    showUnsavedDialog.value = false;
-    form.discard();
-    if (pendingRoute.value) {
-        pendingRoute.value();
-    }
-};
-
-const handleCancelDiscard = () => {
-    showUnsavedDialog.value = false;
-    pendingRoute.value = null;
-};
 </script>
 
 <style scoped>
-.status-text {
-    font-size: var(--ui-font-sm, 0.875rem);
-    color: var(--ui-text-muted, #cfd6dd);
-}
-
 .section-hint {
     color: var(--ui-text-muted, #cfd6dd);
     font-size: var(--ui-font-sm, 0.875rem);

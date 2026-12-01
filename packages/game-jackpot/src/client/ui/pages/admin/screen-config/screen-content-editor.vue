@@ -40,8 +40,6 @@
 			</ul>
 		</div>
 
-		<UiBusyOverlay :visible="saving" title="保存中..." :message="saveStatus" />
-
 		<UiDialog :model-value="dialogVisible" :title="editingIndex === -1 ? (isDescription ? 'ページを追加' : '項目を追加') : (isDescription ? 'ページを編集' : '項目を編集')" size="md"
 			nested :close-on-overlay="false" confirm-label="保存" @confirm="saveDialog" @close="closeDialog">
 				<div class="content-controls form-group">
@@ -88,23 +86,19 @@
 
 		</UiDialog>
 
-		<div style="display:flex;align-items:center;gap:12px;margin-top:24px;">
-			<UiButton @click="handleSaveClick" :disabled="saving">保存</UiButton>
-			<div class="status-text">{{ saveStatus }}</div>
-		</div>
+		<ScreenSaveBar class="editor-save-bar" :saving="saving" :failure="failure" :progress="progress" :status="saveStatus"
+			@save="save" @reload="reloadLatest" />
 
-		<UnsavedChangesDialog :visible="showUnsavedDialog" @discard="discardChanges" @cancel="cancelNavigation" />
+		<UnsavedChangesDialog :visible="showUnsavedDialog" @discard="discardAndLeave" @cancel="cancelLeave" />
 	</div>
 </template>
 
 <script setup lang="ts">
-import { UiBusyOverlay, UiButton, UiDialog, UiToolbar } from '@octopus/ui-kit';
-import { ref, onMounted, onBeforeUnmount, computed } from 'vue';
-import { eventBus } from '@octopus/client-common/events/event-bus';
-import { container } from 'tsyringe';
-import { ScreenSettingsService } from '@control/screen-config/screen-settings-service';
-import { useMediaDraft } from '@ui/composables/use-media-draft';
-import { useFormDraft } from '@ui/composables/use-form-draft';
+import { UiButton, UiDialog, UiToolbar } from '@octopus/ui-kit';
+import { ref, computed, watch } from 'vue';
+import type { DraftField } from '@ui/composables/use-form-draft';
+import ScreenSaveBar from './screen-save-bar.vue';
+import { useScreenSettingForm } from './use-screen-setting-form';
 import MediaPicker from '@ui/components/media-picker.vue';
 import {
 	clampLines,
@@ -127,7 +121,6 @@ import {
 	type DescriptionPage,
 } from '@model/screen-config/description-setting';
 import UnsavedChangesDialog from './unsaved-changes-dialog.vue';
-import { onBeforeRouteLeave } from 'vue-router';
 
 /**
  * 説明(1ページずつ手で送る)と、オープニング・エンディング(自動で流れる)の画面設定フォーム。
@@ -167,23 +160,13 @@ const effectsFor = (kind: string): readonly SequenceEffect[] => (kind === 'テ�
 
 type Entry = SequenceItem | DescriptionPage;
 
-const screenSettingsService = container.resolve(ScreenSettingsService);
-const draft = useMediaDraft();
-
-const saving = ref(false);
-const saveStatus = ref('');
-
-const showUnsavedDialog = ref(false);
-const pendingRoute = ref<(() => void) | null>(null);
-
-/** サーバーの値(読み込み・同期で更新)に、利用者が触った項目だけを重ねて持つ。入力は読み込み前から操作できる。 */
+/** 読み込んだ値(読み込み・取り込みで更新)に、利用者が触った項目だけを重ねて持つ。入力は読み込み前から操作できる。 */
 interface ContentForm {
 	bgm: string;
 	entries: Entry[];
 }
 
-const fetchConfig = async (): Promise<ContentForm> => {
-	const raw = await screenSettingsService.fetchScreenSetting(props.screenName, props.settingName);
+const decodeContent = (raw: unknown): ContentForm => {
 	if (isDescription.value) {
 		const s = parseDescriptionSettings(raw);
 		return { bgm: s.bgm, entries: s.pages };
@@ -191,49 +174,31 @@ const fetchConfig = async (): Promise<ContentForm> => {
 	const s = parseSequenceSettings(raw);
 	return { bgm: s.bgm, entries: s.items };
 };
-const form = useFormDraft<ContentForm>({ bgm: '', entries: [] }, fetchConfig);
-const localConfig = form.view;
-const hasUnsavedChanges = form.dirty;
+
+const encodeContent = (cfg: ContentForm) =>
+	isDescription.value
+		? toStoredDescription({ bgm: cfg.bgm || '', pages: cfg.entries as DescriptionPage[] })
+		: toStoredSequence({ bgm: cfg.bgm || '', items: cfg.entries as SequenceItem[] });
 
 /** エントリーが参照している素材の名前(画像・効果音)。 */
 const mediaNamesOf = (entries: readonly Entry[]) => entries.flatMap((e) => [e.image, (e as SequenceItem).se]);
 
-// 参照している素材(BGM・画像と効果音)のプレビューを用意する
-draft.track(() => [localConfig.value.bgm, ...mediaNamesOf(localConfig.value.entries)]);
-
-// 他の端末の変更が取り込まれたら読み直す(古い値のフォームを、そのまま保存して上書きしないため)。
-// 読み込みは「サーバーの値」だけを更新し、入力の途中の項目には触れない
-const reloadAfterSync = () => form.load();
-
-onMounted(async () => {
-	eventBus.on('syncPulled', reloadAfterSync);
-	await Promise.all([form.load(), draft.reload()]);
-});
-
-onBeforeRouteLeave((_to, _from, next) => {
-	if (hasUnsavedChanges.value) {
-		showUnsavedDialog.value = true;
-		pendingRoute.value = next;
-	} else {
-		next();
-	}
-});
-
-const discardChanges = () => {
-	showUnsavedDialog.value = false;
-	form.discard();
-	if (pendingRoute.value) {
-		pendingRoute.value();
-	}
-};
-
-const cancelNavigation = () => {
-	showUnsavedDialog.value = false;
-	pendingRoute.value = null;
-};
+const { form, media: draft, saving, failure, progress, saveStatus, save, reloadLatest, showUnsavedDialog, discardAndLeave, cancelLeave } =
+	useScreenSettingForm<ContentForm>({
+		screenName: props.screenName,
+		settingName: props.settingName,
+		empty: { bgm: '', entries: [] },
+		decode: decodeContent,
+		encode: encodeContent,
+		normalize: (cfg) => decodeContent(encodeContent(cfg)),
+		mediaNames: (cfg) => [cfg.bgm, ...mediaNamesOf(cfg.entries)],
+	});
+const localConfig = form.view;
 
 const dialogVisible = ref(false);
 const editingIndex = ref<number>(-1);
+/** 編集のダイアログを開いた時点の一覧と、その前提(開いている間に一覧が変わっても、表示していた内容を元にする)。 */
+let opened: DraftField<Entry[]> | undefined;
 
 /** ダイアログで編集中のエントリー(両方の形のフィールドを持つ作業用の形。保存のときに、モードに合うものだけを取り出す)。 */
 interface DialogEntry {
@@ -298,6 +263,7 @@ const showAddDialog = () => {
 
 const showEditDialog = (idx: number) => {
 	editingIndex.value = idx;
+	opened = form.snapshot('entries');
 	const entry = localConfig.value.entries[idx];
 	dialogEntry.value = entry ? toDialog(entry) : createEmptyEntry();
 	dialogVisible.value = true;
@@ -314,7 +280,7 @@ const saveDialog = async () => {
 		form.edit('entries', (list) => { list.push(saved); });
 	} else {
 		const index = editingIndex.value;
-		form.edit('entries', (list) => { list.splice(index, 1, saved); });
+		form.edit('entries', (list) => { list.splice(index, 1, saved); }, opened);
 	}
 	closeDialog();
 };
@@ -338,56 +304,32 @@ const titleOf = (e: Entry): string => {
 	return `${body}${effect}`;
 };
 
-onBeforeUnmount(() => {
-	eventBus.off('syncPulled', reloadAfterSync);
-});
-
 const selectedIndices = ref<number[]>([]);
 const isAllSelected = computed({
 	get: () => localConfig.value.entries.length > 0 && selectedIndices.value.length === localConfig.value.entries.length,
 	set: (val: boolean) => { selectedIndices.value = val ? localConfig.value.entries.map((_, i) => i) : []; }
 });
 
+// 選択は行の位置なので、一覧が変わったら外す(別の項目を消さないように)
+watch(() => JSON.stringify(localConfig.value.entries), () => { selectedIndices.value = []; });
+
 const deleteSelected = async () => {
 	if (!selectedIndices.value.length) return;
 	const sorted = [...selectedIndices.value].sort((a, b) => b - a);
 	form.edit('entries', (list) => { for (const idx of sorted) list.splice(idx, 1); });
 	selectedIndices.value = [];
-	if (props.autoSaveOnDelete) await handleSaveClick();
+	if (props.autoSaveOnDelete) await save();
 };
 
 const removeEntry = async (idx: number) => {
 	form.edit('entries', (list) => { list.splice(idx, 1); });
-	if (props.autoSaveOnDelete) await handleSaveClick();
-};
-
-const handleSaveClick = async () => {
-	saving.value = true;
-	saveStatus.value = '保存中...';
-	try {
-		await form.save(async (cfg) => {
-			const payload = isDescription.value
-				? toStoredDescription({ bgm: cfg.bgm || '', pages: cfg.entries as DescriptionPage[] })
-				: toStoredSequence({ bgm: cfg.bgm || '', items: cfg.entries as SequenceItem[] });
-			// 選んだばかりのファイルは、設定が参照している名前の分だけ、設定と一緒に保存する(素材の索引は保存のたびに作り直される)
-			const files = draft.filesFor([payload.bgm, ...mediaNamesOf(cfg.entries)]);
-			await screenSettingsService.saveScreenSetting(props.screenName, props.settingName, payload, files);
-		});
-		await draft.reload();
-		saveStatus.value = '保存しました';
-	} catch (err) {
-		console.error(`Failed to save ${props.screenName} config`, err);
-		saveStatus.value = '保存に失敗しました';
-	} finally {
-		saving.value = false;
-	}
+	if (props.autoSaveOnDelete) await save();
 };
 </script>
 
 <style scoped>
-.status-text {
-    font-size: var(--ui-font-sm, 0.875rem);
-    color: var(--ui-text-muted, #cfd6dd);
+.editor-save-bar {
+	margin-top: 24px;
 }
 
 .screen-config {

@@ -35,7 +35,7 @@ export async function exportRoster<E extends RosterMember = RosterMember>(
 ): Promise<RosterExport> {
   const adapter = table.adapter({});
   if (!options.includeMedia) {
-    const csv = exportTable(await table.current(members, new Map()), adapter);
+    const csv = exportTable((await table.load(members, new Map())).rows, adapter);
     return { filename: adapter.csvName, mime: "text/csv;charset=utf-8", bytes: new TextEncoder().encode(csv), missingPhotos: 0 };
   }
   await photoCache.ensure(members.map((m) => m.photo));
@@ -57,7 +57,7 @@ export async function exportRoster<E extends RosterMember = RosterMember>(
   return {
     filename: adapter.csvName.replace(/\.csv$/, ".zip"),
     mime: "application/zip",
-    bytes: buildZip(adapter.csvName, exportTable(await table.current(members, names), adapter), files),
+    bytes: buildZip(adapter.csvName, exportTable((await table.load(members, names)).rows, adapter), files),
     missingPhotos,
   };
 }

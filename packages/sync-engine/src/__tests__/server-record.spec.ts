@@ -5,7 +5,7 @@ import { createHashedBlobStore, StorageModule } from "@octopus/infrastructures/c
 import { eventBus } from "@octopus/client-common/events/event-bus";
 import { LocalStorageService } from "@octopus/client-common/storage/local-storage-service";
 import { putItem, StaleEditError } from "../put-item";
-import { ServerRecord, VersionedRecordCache } from "../server-record";
+import { NO_BLOBS, ServerRecord, VersionedRecordCache } from "../server-record";
 import { HashedBlobStore } from "../hashed-blobs";
 
 type Item = { id: string; v: string; hash?: string };
@@ -273,5 +273,28 @@ describe("ServerRecord.pull と控え", () => {
     await expect(d.record.pull()).rejects.toThrow();
     await expect(d.record.commit(add({ id: "a", v: "1" }))).rejects.toThrow();
     expect(server.remote.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("ファイルを参照しないレコード(NO_BLOBS)", () => {
+  it("ファイルの置き場を使わずに、保存と pull ができる", async () => {
+    const server = makeServer();
+    const record = new ServerRecord<Data>({
+      kind: "no-blobs",
+      cache: new VersionedRecordCache<Data>("sr-no-blobs", "Data"),
+      local: NO_BLOBS.local,
+      remote: { record: server.remote, blobs: NO_BLOBS.remote },
+      decode: (d) => (d ?? []) as Data,
+      hashesOf: () => [],
+    });
+    await record.commit(add({ id: "a", v: "1" }));
+    await record.pull();
+    expect((await record.cached())?.data).toEqual([{ id: "a", v: "1" }]);
+    expect(await NO_BLOBS.local.has(H)).toBe(true);
+    expect(await NO_BLOBS.local.get(H)).toBeNull();
+    await NO_BLOBS.local.put(H, new Blob());
+    expect(await NO_BLOBS.remote.exists([H])).toEqual([]);
+    expect(await NO_BLOBS.remote.get(H)).toBeNull();
+    await NO_BLOBS.remote.put(H, new Blob());
   });
 });

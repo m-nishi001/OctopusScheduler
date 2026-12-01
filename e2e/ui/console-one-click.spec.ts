@@ -12,13 +12,15 @@ test.afterAll(async ({ request }) => {
   for (const sessionId of sessionIds) await adminRpc(request, "sessionHub_closeSession", { sessionId }).catch(() => undefined);
 });
 
-async function scene(browser: import("@playwright/test").Browser, label: string) {
+/** `jackpot` は、ホストが準備する前にサーバーへ入れておくジャックポットの景品と画面設定。 */
+async function scene(browser: import("@playwright/test").Browser, label: string, jackpot?: Parameters<typeof seedJackpot>[1]) {
   const admin = await newDevice(browser, { signedIn: true });
   await seedQuizzes(admin.page, [sampleQuiz("oc1", 60)]);
   const { id: sessionId } = await createSession(admin.page, label);
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
+  if (jackpot) await seedJackpot(host.page, jackpot);
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toBeVisible();
   return { admin, host, sessionId };
@@ -195,14 +197,13 @@ test.describe("コントロール画面: ワンクリック開催", () => {
 
   test("ジャックポット: 説明のページをコントロール画面から1ページずつ進め/戻せる(ボタンとキー)。最後のページの次は(デモ抽選が OFF なら)抽選画面", async ({ browser }) => {
     test.setTimeout(180_000);
-    const { admin, host } = await scene(browser, "説明ページ操作");
     const pages = ["一枚目の説明", "二枚目の説明", "三枚目の説明"].map((text) => ({ kind: "テキスト", text }));
     const setting = {
       screenName: "description",
       settingName: "description-screen-settings",
       settingValue: JSON.stringify({ bgm: "", pages }),
     };
-    await seedJackpot(host.page, { screens: [setting] }); // デモ抽選は OFF(説明のあとは本抽選へ直行)
+    const { admin, host } = await scene(browser, "説明ページ操作", { screens: [setting] }); // デモ抽選は OFF(説明のあとは本抽選へ直行)
     await admin.page.getByTestId("start-jackpot").click();
     await expect.poll(() => route(host.page), { timeout: 60_000 }).toBe("/execute/jackpot-description");
     await expect(admin.page.getByTestId("now")).toContainText("説明表示中");
@@ -288,15 +289,14 @@ test.describe("コントロール画面: ワンクリック開催", () => {
   test("ジャックポット: 管理端末が古い画面を見たまま押した主ボタンは、ホストがもう進んでいれば破棄され、次の画面の操作として画面を飛ばさない", async ({ browser }) => {
     test.skip(isGas, "WebSocket の受信を止めて古い表示を作るので、ポーリングの GAS では再現できない(ホスト側のガードは単体テストで固定)");
     test.setTimeout(180_000);
-    const { admin, host, sessionId } = await scene(browser, "古い主ボタン");
     // 参加者がいない抽選を進めると、ホストが「抽選の対象のメンバーがいません」と知らせる。抽選が進んだかどうかの目印にする
-    const alerts: string[] = [];
-    host.page.on("dialog", (d) => alerts.push(d.message()));
     const pages = ["一枚目の説明", "二枚目の説明"].map((text) => ({ kind: "テキスト", text }));
-    await seedJackpot(host.page, {
+    const { admin, host, sessionId } = await scene(browser, "古い主ボタン", {
       screens: [{ screenName: "description", settingName: "description-screen-settings", settingValue: JSON.stringify({ bgm: "", pages }) }],
       prizes: [{ id: "stale-p1", name: "特賞", order: 1, rank: 3, animation: "roulette" }],
     });
+    const alerts: string[] = [];
+    host.page.on("dialog", (d) => alerts.push(d.message()));
     // 管理端末1の受信を止められるようにして開き直す(止めている間は、ホストの表示が変わっても古い画面のまま)
     let frozen = false;
     await admin.page.routeWebSocket(/.*/, (ws) => {

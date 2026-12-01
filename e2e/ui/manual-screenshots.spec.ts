@@ -439,7 +439,8 @@ test("クイズ管理(一覧・追加・取込)", async ({ browser }) => {
   await admin.context.close();
 });
 
-test("同期の表示(エラーと詳細)", async ({ browser, request }) => {
+// ジャックポットの管理画面は同期の表示を持たない(サーバーの応答まで待つ保存になった)。マニュアルの該当の節と画像は、同期の撤去(PR-3c)で置き換える。
+test.skip("同期の表示(エラーと詳細)", async ({ browser, request }) => {
   test.setTimeout(240_000);
   const DRAW_PAGE = "/#/execute/jackpot-admin/screens/draw";
   const a = await adminDevice(browser);

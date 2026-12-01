@@ -35,6 +35,7 @@ export type {
   RosterImportStats,
   RosterMember,
   RosterTable,
+  RosterSnapshot,
   RosterTableIoDeps,
 } from "./control/roster-csv";
 export type { ApplyRosterArgs, ApplyRosterResult } from "../server/accounts-api-contract";

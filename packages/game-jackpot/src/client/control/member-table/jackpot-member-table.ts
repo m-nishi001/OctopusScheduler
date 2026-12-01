@@ -12,6 +12,7 @@
 import { rosterAdapter } from "@octopus/accounts/roster-table";
 import type { RosterAdapterOptions, RosterMember, RosterTable } from "@octopus/accounts/roster-table";
 import type { Header, Row, TableAdapter } from "@octopus/table-io";
+import type { VersionedRecord } from "@octopus/infrastructures/interfaces";
 import { DEFAULT_ELIGIBLE } from "../../model/member/eligibility";
 import { MAX_WEIGHT, MIN_WEIGHT } from "../../model/draw/weight-range";
 
@@ -36,8 +37,10 @@ export interface JackpotMemberRow extends RosterMember {
 
 /** メンバーの拡張設定の読み書き(`MemberRepository` がそのまま満たす)。 */
 export interface MemberExtrasPort {
-  readExtras(): Promise<ReadonlyMap<string, { weight?: number; eligible?: boolean }>>;
-  setExtras(rows: { id: string; weight?: number; eligible?: boolean }[]): Promise<unknown>;
+  /** サーバーの最新の設定と版。 */
+  readLatestExtras(): Promise<VersionedRecord<ReadonlyMap<string, { weight?: number; eligible?: boolean }>>>;
+  /** プレビューで読んだ版(`previewVersion`)のままのときだけ、設定を保存する。 */
+  importExtras(previewVersion: number, rows: { id: string; weight?: number; eligible?: boolean }[]): Promise<unknown>;
 }
 
 /** メンバーの `TableAdapter`。名簿の列の検証は名簿の `rosterAdapter` に任せ、当選しやすさの列だけ足す。 */
@@ -81,21 +84,23 @@ export function jackpotMemberTable(extras: MemberExtrasPort): RosterTable<Jackpo
   return {
     headers: JACKPOT_MEMBER_HEADERS,
     adapter: jackpotMemberAdapter,
-    async current(members, photoFiles) {
-      const all = await extras.readExtras();
-      return members.map((m) => ({
-        id: m.id,
-        name: m.name,
-        photo: m.photo,
-        photoFile: photoFiles.get(m.id),
-        isAdmin: m.isAdmin,
-        weight: all.get(m.id)?.weight,
-        eligible: all.get(m.id)?.eligible ?? DEFAULT_ELIGIBLE,
-      }));
-    },
-    async afterApply(applied) {
-      const rows = applied.filter((m) => m.weight !== undefined || m.eligible !== undefined).map((m) => ({ id: m.id, weight: m.weight, eligible: m.eligible }));
-      if (rows.length > 0) await extras.setExtras(rows);
+    async load(members, photoFiles) {
+      const { version, data } = await extras.readLatestExtras();
+      return {
+        rows: members.map((m) => ({
+          id: m.id,
+          name: m.name,
+          photo: m.photo,
+          photoFile: photoFiles.get(m.id),
+          isAdmin: m.isAdmin,
+          weight: data.get(m.id)?.weight,
+          eligible: data.get(m.id)?.eligible ?? DEFAULT_ELIGIBLE,
+        })),
+        async afterApply(applied) {
+          const rows = applied.filter((m) => m.weight !== undefined || m.eligible !== undefined).map((m) => ({ id: m.id, weight: m.weight, eligible: m.eligible }));
+          if (rows.length > 0) await extras.importExtras(version, rows);
+        },
+      };
     },
   };
 }

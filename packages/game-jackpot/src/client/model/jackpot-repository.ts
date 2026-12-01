@@ -1,66 +1,89 @@
-import { eventBus } from "@octopus/client-common/events/event-bus";
 import { inject, injectable } from "tsyringe";
+import { BLOB_HASH_PATTERN, HashedBlobStore, ServerRecord, VersionedRecordCache } from "@octopus/sync-engine";
+import type { CommitOptions, HashedBlobRemote, UploadProgress } from "@octopus/sync-engine";
+import { IApiClientToken, IConcurrencyPolicyToken } from "@octopus/infrastructures/interfaces";
+import type { IApiClient, IConcurrencyPolicy, VersionedRecord } from "@octopus/infrastructures/interfaces";
+import { IJackpotGameApiToken, JACKPOT_BLOB_ROUTE, jackpotRecordHashes, prizeMediaNames } from "../../server/jackpot-api-contract";
+import type { JackpotGameApi, JackpotRecord, Prize, ScreenSettingRecord } from "../../server/jackpot-api-contract";
 import {
-  BLOB_HASH_PATTERN,
-  BlobRecordStore,
-  HashedBlobStore,
-  blobRecordSyncTarget,
-  hashBlob,
-  mapPool,
-  textBlobRecordRemote,
-  withHashedBlobs,
-} from "@octopus/sync-engine";
-import type { HashedBlobRemote, SyncTarget } from "@octopus/sync-engine";
-import { mimeOfName } from "@octopus/table-io";
-import { IApiClientToken } from "@octopus/infrastructures/interfaces";
-import type { IApiClient } from "@octopus/infrastructures/interfaces";
-import { IJackpotGameApiToken, JACKPOT_BLOB_ROUTE, jackpotMediaRefs, jackpotRecordHashes, prizeMediaNames } from "../../server/jackpot-api-contract";
-import { asJackpotRecord, asMigratedRecord, changeJackpotRecord, mergeScreenSettings, withPrizeDefaults } from "./jackpot-record";
-import type { JackpotContents } from "./jackpot-record";
-import type { JackpotGameApi, JackpotRecord, MediaInfo, Prize, ScreenSettingRecord } from "../../server/jackpot-api-contract";
+  decodeJackpotRecord,
+  emptyJackpotRecord,
+  prizeItemOf,
+  putPrize,
+  putScreenSetting,
+  replacePrizes,
+  replaceScreenSettings,
+} from "./jackpot-record";
+import type { PrizeItem } from "./jackpot-record";
+import { stageImported, stageMedia } from "./jackpot-media";
+import type { ImportedFile } from "./jackpot-media";
+import { JACKPOT_RECORD_KIND, SAVE_TIMEOUT_MS } from "./jackpot-record-kinds";
+import { assertDeviceReady } from "./jackpot-device-ready";
+import type { PrizeFields } from "./prize/prize";
 
-const RECORD_SYNC_KIND = "jackpot";
-const REMOTE_OPTIONS = { timeout: 180000 };
+export type { ImportedFile };
 
-/** 取り込む素材1つ: 中身とそのハッシュ(`hashBlob`)。 */
-export interface ImportedFile {
-  blob: Blob;
-  hash: string;
-}
+/** 一覧の行: 景品と、同じ読み取りで作った保存の前提(`seen`)。 */
+export type PrizeRow = Prize & { seen: PrizeItem };
+
+type OnProgress = (progress: UploadProgress) => void;
 
 /**
- * ジャックポットの景品と画面設定の保存先。正となるのは、この端末(IndexedDB)の「レコード1件」(`{ data, updatedAt }`)だけ。
+ * ジャックポットの景品と画面設定の保存先。正はサーバーの「レコード1件」(版付き)で、この端末(IndexedDB)は pull と保存の成功で更新する控え。
  * レコード `data` は `{ prizes, screens, media }`。画像・音声は景品と画面設定からファイル名(素材の名前)で参照し、
- * 同じ名前は同じ素材として1つだけ持つ(縮小しない)。
- * `media`(名前 → ハッシュなど)は状態として持たず、レコードを書くたびに景品と画面設定が参照している名前から作り直す(`commit` が唯一の書き込み)。
+ * 同じ名前は同じ素材として1つだけ持つ(縮小しない)。`media`(名前 → ハッシュなど)は状態として持たず、レコードを書くたびに作り直す。
+ * 保存は常にサーバーの最新に当てる。控えを元にレコード全体を送ることはない。
  * 素材の中身はハッシュを名前にした別の置き場に置く。削除はレコードから外すだけで、サーバーがレコードを書くときに、外れたハッシュのファイルを消す。
- * レコードが正なので、ファイルだけがあって参照が無い、参照先が無い、という状態は作れない。
  */
 @injectable()
 export class JackpotRepository {
-  private readonly list = new BlobRecordStore<JackpotRecord>("jackpot-game", "JackpotData");
   private readonly blobs = new HashedBlobStore("jackpot-game-blobs", "Blobs");
+  private readonly record: ServerRecord<JackpotRecord>;
 
   constructor(
     @inject(IJackpotGameApiToken) private readonly jackpotApi: JackpotGameApi,
-    @inject(IApiClientToken) private readonly apiClient: IApiClient
-  ) {}
-
-  /**
-   * いまのレコード(景品・画面設定と素材の索引)。
-   * 古い版が残っていれば、ここで1回だけ現在の版に移行(景品ランクを既定値に戻す)して保存し直す。
-   * 景品の `kakuhen`(確変対応)が無い古いデータには、2枚目の素材の有無から補って返す(読むときだけの非破壊の補完。保存済みの内容と素材は変えない)。
-   */
-  async readRecord(): Promise<JackpotRecord> {
-    const { record, changed } = asMigratedRecord((await this.list.read())?.data);
-    if (changed) {
-      await this.list.update((current) => asJackpotRecord(current));
-      eventBus.emit("syncDirty");
-    }
-    return withPrizeDefaults(record);
+    @inject(IApiClientToken) private readonly apiClient: IApiClient,
+    @inject(IConcurrencyPolicyToken) policy: IConcurrencyPolicy
+  ) {
+    this.record = new ServerRecord<JackpotRecord>({
+      kind: JACKPOT_RECORD_KIND,
+      cache: new VersionedRecordCache<JackpotRecord>("jackpot-game", "JackpotData"),
+      local: this.blobs,
+      remote: {
+        record: {
+          read: async () => (await this.jackpotApi.getRecord()).json,
+          save: (args) => this.jackpotApi.saveRecord(args, { timeout: SAVE_TIMEOUT_MS }),
+        },
+        blobs: this.blobRemote(),
+      },
+      decode: decodeJackpotRecord,
+      hashesOf: (data) => jackpotRecordHashes(data).filter((h) => BLOB_HASH_PATTERN.test(h)),
+      pool: { concurrency: policy.maxConcurrency(JACKPOT_RECORD_KIND) },
+      ready: () => assertDeviceReady(JACKPOT_RECORD_KIND),
+    });
   }
 
-  /** 素材の名前の中身。登録されていない・まだ手元に無い(同期の途中)なら null。 */
+  /** この端末の控え。一度も受け取っていなければサーバーから取り込む(取り込めなければ空)。 */
+  async readRecord(): Promise<JackpotRecord> {
+    let cached = await this.record.cached();
+    if (!cached) {
+      await this.record.pull().catch((e) => console.warn("[jackpot] 最新を取得できませんでした", e));
+      cached = await this.record.cached();
+    }
+    return cached?.data ?? emptyJackpotRecord();
+  }
+
+  /** サーバーの最新のレコードと版(取込のプレビュー用。控えにも反映する)。 */
+  readLatest(): Promise<VersionedRecord<JackpotRecord>> {
+    return this.record.readLatest();
+  }
+
+  /** サーバーのレコードと素材を、この端末の控えに取り込む。失敗は例外。 */
+  pull(): Promise<void> {
+    return this.record.pull();
+  }
+
+  /** 素材の名前の中身。登録されていない・まだ手元に無い(取得の途中)なら null。 */
   async blobOf(name: string | null | undefined): Promise<Blob | null> {
     const info = name ? (await this.readRecord()).media[name] : undefined;
     const blob = info ? await this.blobs.get(info.hash) : null;
@@ -76,6 +99,12 @@ export class JackpotRepository {
     return (await this.getPrizes()).find((p) => p.id === id) ?? null;
   }
 
+  /** 画面に出す景品の行(並び順)。 */
+  async getPrizeRows(): Promise<PrizeRow[]> {
+    const { prizes, media } = await this.readRecord();
+    return prizes.map((p) => ({ ...p, seen: prizeItemOf(p, media) })).sort((a, b) => a.order - b.order);
+  }
+
   async getScreenSettings(): Promise<ScreenSettingRecord[]> {
     return (await this.readRecord()).screens;
   }
@@ -85,88 +114,67 @@ export class JackpotRepository {
   }
 
   /**
-   * レコードを書く唯一の場所。景品と画面設定を `change` で変え、素材の索引を作り直す。
-   * 参照先の素材が索引にも `added` にも無ければ、書かずに例外。
+   * 景品1件を保存する。`seen` は編集を始めたときに表示していた内容(追加なら undefined)。`files` は選んだばかりの素材(名前 → 中身)。
+   * 他の人が同じ景品を変えていたら `StaleEditError`。サーバーが保存を確かめるまで完了しない。
    */
-  private async commit(change: (current: JackpotContents) => JackpotContents, added: ReadonlyMap<string, MediaInfo> = new Map()): Promise<void> {
-    await this.list.update((current) => changeJackpotRecord(asJackpotRecord(current), change, added));
-    eventBus.emit("syncDirty");
+  async savePrize(
+    id: string,
+    fields: PrizeFields,
+    seen: PrizeItem | undefined,
+    files: ReadonlyMap<string, Blob> = new Map(),
+    onProgress?: OnProgress
+  ): Promise<void> {
+    const used = new Set(prizeMediaNames({ ...fields, id, order: 0 }));
+    const { staged, added } = await stageMedia(new Map([...files].filter(([name]) => used.has(name))));
+    await this.record.commit((latest) => putPrize(latest, id, seen, fields, staged), { added, onProgress });
   }
 
-  /** 使われる素材だけを端末の置き場に並列に入れ、索引に足す情報を返す(同じ名前は上書き=差し替え)。 */
-  private async stage(files: ReadonlyMap<string, Blob>, used: ReadonlySet<string>): Promise<Map<string, MediaInfo>> {
-    const staged = await mapPool([...files].filter(([name]) => used.has(name)), async ([name, blob]) => {
-      const hash = await hashBlob(blob);
-      await this.blobs.put(hash, blob);
-      return [name, { hash, mime: blob.type || mimeOfName(name), size: blob.size }] as const;
-    });
-    return new Map(staged);
+  /** 表示していた景品を消す(レコードの書き込みは1回)。1件でも他の人が変えていたら、全部中止する。 */
+  async deletePrizes(seen: readonly PrizeItem[]): Promise<void> {
+    await this.record.commit((latest) => seen.reduce((record, item) => putPrize(record, item.id, item, undefined), latest));
   }
 
-  /** 景品を保存する(同じ id があれば置き換え、無ければ末尾に足す)。`files` は、選んだばかりの素材(名前 → 中身)。 */
-  async addPrizes(prizes: readonly Prize[], files: ReadonlyMap<string, Blob> = new Map()): Promise<void> {
-    const staged = await this.stage(files, new Set(prizes.flatMap(prizeMediaNames)));
-    await this.commit((c) => {
-      const byId = new Map(c.prizes.map((p) => [p.id, p] as const));
-      for (const prize of prizes) byId.set(prize.id, prize);
-      return { ...c, prizes: [...byId.values()] };
-    }, staged);
+  /** 画面設定1件を保存する。`update` はサーバーの最新の値(無ければ null)に当てる(前提が崩れていれば例外にする)。 */
+  async saveScreenSetting(
+    screenName: string,
+    settingName: string,
+    update: (current: unknown) => unknown,
+    files: ReadonlyMap<string, Blob> = new Map(),
+    onProgress?: OnProgress
+  ): Promise<void> {
+    const { staged, added } = await stageMedia(files);
+    await this.record.commit((latest) => putScreenSetting(latest, screenName, settingName, update, staged), { added, onProgress });
   }
 
-  async deletePrizes(ids: readonly string[]): Promise<void> {
-    const gone = new Set(ids);
-    await this.commit((c) => ({ ...c, prizes: c.prizes.filter((p) => !gone.has(p.id)) }));
-  }
-
-  /** 画面設定を保存する(同じ画面名・項目名は置き換え)。`files` は、選んだばかりの素材(名前 → 中身)。 */
-  async updateScreenSettings(settings: readonly ScreenSettingRecord[], files: ReadonlyMap<string, Blob> = new Map()): Promise<void> {
-    const used = new Set<string>();
-    for (const s of settings) for (const name of jackpotMediaRefs({ prizes: [], screens: [s] }).flat()) used.add(name);
-    const staged = await this.stage(files, used);
-    await this.commit((c) => ({ ...c, screens: mergeScreenSettings(c.screens, settings) }), staged);
-  }
-
-  /**
-   * 景品の取り込みを反映する: 新しい素材を端末の置き場に並列に入れ、レコードを1回だけ書く(`next` が取込後の景品の全部)。
-   * 送信は通常の同期に任せる(上げてからレコードを書くので、途中までの状態がサーバーに出ることはない)。
-   */
-  async applyPrizeImport(next: readonly Prize[], newFiles: ReadonlyMap<string, ImportedFile>): Promise<void> {
+  /** 景品の取り込みを反映する(`next` が取込後の景品の全部)。`previewVersion` はプレビューで読んだ版で、変わっていたら中止する。 */
+  async applyPrizeImport(
+    previewVersion: number,
+    next: readonly Prize[],
+    newFiles: ReadonlyMap<string, ImportedFile>,
+    onProgress?: OnProgress
+  ): Promise<void> {
     const used = new Set(next.flatMap(prizeMediaNames));
-    const files = [...newFiles].filter(([name]) => used.has(name));
-    await mapPool(files, ([, f]) => this.blobs.put(f.hash, f.blob));
-    const staged = new Map(files.map(([name, f]) => [name, { hash: f.hash, mime: f.blob.type || mimeOfName(name), size: f.blob.size }] as const));
-    await this.commit((c) => ({ ...c, prizes: [...next] }), staged);
+    const { staged, added } = stageImported([...newFiles].filter(([name]) => used.has(name)));
+    const options: CommitOptions = { added, onProgress };
+    await this.record.commit((latest, version) => replacePrizes(latest, version, previewVersion, next, staged), options);
   }
 
-  /**
-   * 同期の対象。レコード1件と、それが参照するファイル(上げる → レコード → 取ってくる)。
-   * 先にレコードの保存先を1つだけ開いておく。同じデータベースの複数のストアを、同時に初めて開くと、
-   * IndexedDB の版の更新が重なって、あとから開いたストアが作られないことがある。
-   */
-  async listSyncTargets(): Promise<SyncTarget[]> {
-    await this.list.read();
-    const record = blobRecordSyncTarget(
-      RECORD_SYNC_KIND,
-      this.list,
-      textBlobRecordRemote<JackpotRecord>({
-        read: async () => (await this.jackpotApi.getRecord(undefined, REMOTE_OPTIONS)).json,
-        write: (json) => this.jackpotApi.saveRecord({ json }, REMOTE_OPTIONS),
-      })
-    );
-    return [
-      withHashedBlobs(record, {
-        local: this.blobs,
-        remote: this.blobRemote(),
-        hashesOf: (data) => jackpotRecordHashes(data).filter((h) => BLOB_HASH_PATTERN.test(h)),
-      }) as SyncTarget,
-    ];
+  /** 画面設定の取り込みを反映する。`previewVersion` はプレビューで読んだ版で、変わっていたら中止する。 */
+  async importScreenSettings(
+    previewVersion: number,
+    settings: readonly ScreenSettingRecord[],
+    files: ReadonlyMap<string, Blob> = new Map(),
+    onProgress?: OnProgress
+  ): Promise<void> {
+    const { staged, added } = await stageMedia(files);
+    await this.record.commit((latest, version) => replaceScreenSettings(latest, version, previewVersion, settings, staged), { added, onProgress });
   }
 
   private blobRemote(): HashedBlobRemote {
     return {
-      exists: async (hashes) => (await this.jackpotApi.existsBlobs({ hashes }, REMOTE_OPTIONS)).existing,
-      put: (hash, blob) => this.apiClient.putBlob(JACKPOT_BLOB_ROUTE, hash, blob, REMOTE_OPTIONS),
-      get: (hash) => this.apiClient.getBlob(JACKPOT_BLOB_ROUTE, hash, REMOTE_OPTIONS),
+      exists: async (hashes) => (await this.jackpotApi.existsBlobs({ hashes })).existing,
+      put: (hash, blob) => this.apiClient.putBlob(JACKPOT_BLOB_ROUTE, hash, blob, { timeout: SAVE_TIMEOUT_MS }),
+      get: (hash) => this.apiClient.getBlob(JACKPOT_BLOB_ROUTE, hash, { timeout: SAVE_TIMEOUT_MS }),
     };
   }
 }

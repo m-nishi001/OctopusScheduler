@@ -1,42 +1,52 @@
-import { eventBus } from "@octopus/client-common/events/event-bus";
-import { BlobRecordStore, blobRecordSyncTarget, textBlobRecordRemote } from "@octopus/sync-engine";
-import type { SyncTarget } from "@octopus/sync-engine";
 import { injectable, inject } from "tsyringe";
+import { ServerRecord, VersionedRecordCache, NO_BLOBS } from "@octopus/sync-engine";
+import type { VersionedRecord } from "@octopus/infrastructures/interfaces";
 import { AccountsRepository } from "@octopus/accounts";
 import type { Member as DirectoryMember } from "@octopus/accounts";
 import type { Member } from "./member";
 import type { JackpotMemberExtra } from "./jackpot-member-extra";
 import { DEFAULT_ELIGIBLE } from "./eligibility";
-import { mergeMemberExtras } from "./member-extras";
-import { MEMBER_EXTRA_SCHEMA_VERSION, migrateMemberExtraData } from "../schema-migration";
+import { decodeMemberExtras, importMemberExtras, putMemberExtra, resetMemberExtra } from "./member-extras";
+import type { ExtraRow } from "./member-extras";
 import type { MemberExtraData } from "../schema-migration";
+import { MEMBER_EXTRAS_KIND, SAVE_TIMEOUT_MS } from "../jackpot-record-kinds";
+import { assertDeviceReady } from "../jackpot-device-ready";
 import { IJackpotGameApiToken } from "../../../server/jackpot-api-contract";
 import type { JackpotGameApi } from "../../../server/jackpot-api-contract";
 
-const SYNC_KIND = "member-extras";
-const DRIVE_FILE_NAME = "member-extras.json";
+const byId = (data: MemberExtraData): Map<string, JackpotMemberExtra> => new Map(data.extras.map((e) => [e.memberId, e] as const));
 
 /**
  * jackpot固有のメンバーリポジトリ。
  *
- * メンバーのid/nameは `@octopus/accounts` が持つ共有マスタから取得し、
- * 当選しやすさ(weight)といったjackpot固有の設定は `MemberExtraData`(一覧全体を1件のレコード `{ data: { schemaVersion, extras }, updatedAt }`)
- * としてローカルに保持してマージする。id/nameは共有マスタへの書き込みで
- * 即座に他デバイスへ反映されるため、バックグラウンド同期の対象はjackpot固有の
- * 拡張設定(weight)のみでよい。
- *
- * `MemberRosterOverride` は動作確認用シミュレーション(draw-simulation-service.ts)が
- * 一時的にダミーメンバーへ差し替えるための、共有マスタに一切影響しないローカル専用の
- * 上書き機構。上書き中は getMembers()/getMemberById() がこの内容のみを返す。
+ * メンバーのid/nameは `@octopus/accounts` が持つ共有マスタから取得し、jackpot固有の設定(当選しやすさ・抽選対象)とマージする。
+ * 固有の設定の正はサーバーの「一覧1件」(版付き)で、この端末(IndexedDB)は pull と保存の成功で更新する控え。
+ * 保存は常にサーバーの最新に、画面で変えた人の変えた項目だけを当てる。
  */
 @injectable()
 export class MemberRepository {
-  private readonly extraStore = new BlobRecordStore<MemberExtraData>("jackpot-game", "MemberExtraData");
+  private readonly record: ServerRecord<MemberExtraData>;
 
   constructor(
     @inject(AccountsRepository) private readonly directory: AccountsRepository,
-    @inject(IJackpotGameApiToken) private readonly jackpotApi: JackpotGameApi
-  ) {}
+    @inject(IJackpotGameApiToken) jackpotApi: JackpotGameApi
+  ) {
+    this.record = new ServerRecord<MemberExtraData>({
+      kind: MEMBER_EXTRAS_KIND,
+      cache: new VersionedRecordCache<MemberExtraData>("jackpot-game", "MemberExtraData"),
+      local: NO_BLOBS.local,
+      remote: {
+        record: {
+          read: async () => (await jackpotApi.getMemberExtras()).json,
+          save: (args) => jackpotApi.saveMemberExtras(args, { timeout: SAVE_TIMEOUT_MS }),
+        },
+        blobs: NO_BLOBS.remote,
+      },
+      decode: decodeMemberExtras,
+      hashesOf: () => [],
+      ready: () => assertDeviceReady(MEMBER_EXTRAS_KIND),
+    });
+  }
 
   private toMember(directoryMember: DirectoryMember, extra?: JackpotMemberExtra): Member {
     return {
@@ -48,28 +58,23 @@ export class MemberRepository {
     };
   }
 
-  /**
-   * 保存してあるメンバー拡張設定(weight)を、memberId をキーにした Map で返す。
-   * 古い版(版が無い・以前の配列形式)が残っていれば、ここで1回だけ初期値(当選しやすさ5)に戻して保存し直す。
-   */
-  async readExtras(): Promise<Map<string, JackpotMemberExtra>> {
-    const record = await this.extraStore.read();
-    const { data, changed } = migrateMemberExtraData(record?.data);
-    if (changed) {
-      await this.extraStore.update((current) => migrateMemberExtraData(current).data);
-      eventBus.emit("syncDirty");
-    }
-    return new Map(data.extras.map((e) => [e.memberId, e] as const));
+  /** サーバーの設定を、この端末の控えに取り込む。失敗は例外。 */
+  pull(): Promise<void> {
+    return this.record.pull();
   }
 
-  /** メンバー拡張設定をまとめて保存する(同期の記録の更新日時も一緒に1回で書く)。 */
-  private async saveExtras(change: (extras: Map<string, JackpotMemberExtra>) => void): Promise<void> {
-    await this.extraStore.update((current) => {
-      const extras = new Map(migrateMemberExtraData(current).data.extras.map((e) => [e.memberId, e] as const));
-      change(extras);
-      return { schemaVersion: MEMBER_EXTRA_SCHEMA_VERSION, extras: Array.from(extras.values()) };
-    });
-    eventBus.emit("syncDirty");
+  /**
+   * 控えの設定を、memberId をキーにした Map で返す。一度も受け取っていなければサーバーから取り込む。
+   * 取り込めなければ例外(設定が無いと取り違えて、対象外の人を抽選に入れないため)。
+   */
+  async readExtras(): Promise<Map<string, JackpotMemberExtra>> {
+    return byId((await this.record.cached())?.data ?? (await this.record.readLatest()).data);
+  }
+
+  /** サーバーの最新の設定と版(取込のプレビュー用。控えにも反映する)。 */
+  async readLatestExtras(): Promise<VersionedRecord<Map<string, JackpotMemberExtra>>> {
+    const { version, data } = await this.record.readLatest();
+    return { version, data: byId(data) };
   }
 
   async getMembers(): Promise<Member[]> {
@@ -78,104 +83,43 @@ export class MemberRepository {
   }
 
   async getMemberById(id: string): Promise<Member | null> {
-    const directoryMembers = await this.directory.listMembers();
-    const directoryMember = directoryMembers.find((m) => m.id === id);
-    if (!directoryMember) return null;
-    const extra = (await this.readExtras()).get(id);
-    return this.toMember(directoryMember, extra);
+    return (await this.getMembers()).find((m) => m.id === id) ?? null;
   }
 
   /**
-   * メンバーを追加する。`member.id` が既存マスタのIDと一致する場合は
-   * 既存の共有メンバーへ紐付ける(weightの設定のみ)。一致しない場合は
-   * 新規メンバーとして共有マスタに追加してから紐付ける。
+   * メンバーを追加する。`member.id` は画面を開いた時点で決めた id で、失敗したあとに同じ id で押し直せる。
+   * 名簿にいなければ名簿に追加し、いれば(名前が違うときだけ名簿を直して)固有の設定を保存する。
    */
-  async addMembers(members: Member[]): Promise<Member[]> {
-    const existingIds = new Set((await this.directory.listMembers()).map((m) => m.id));
-    const added: Member[] = [];
-    const extras: JackpotMemberExtra[] = [];
-    for (const member of members) {
-      const directoryMember =
-        member.id && existingIds.has(member.id)
-          ? { id: member.id, name: member.name }
-          : await this.directory.addMember({ id: member.id || undefined, name: member.name });
-      existingIds.add(directoryMember.id);
+  async addMember(member: Member): Promise<Member> {
+    const existing = (await this.directory.listMembers()).find((m) => m.id === member.id);
+    if (!existing) await this.directory.addMember({ id: member.id, name: member.name });
+    else if (existing.name !== member.name) await this.directory.updateMember({ id: member.id, name: member.name });
+    await this.record.commit((latest) => putMemberExtra(latest, member.id, undefined, member));
+    return { ...member, photo: existing?.photo };
+  }
 
-      const extra: JackpotMemberExtra = {
-        memberId: directoryMember.id,
-        weight: member.weight,
-        eligible: member.eligible ?? DEFAULT_ELIGIBLE,
-      };
-      extras.push(extra);
-      added.push(this.toMember(directoryMember, extra));
-    }
-    await this.saveExtras((all) => extras.forEach((e) => all.set(e.memberId, e)));
-    return added;
+  /** `seen`(画面に表示していた内容)から `next` に変えた項目だけを保存する。名前は、変えたときだけ名簿に書く。 */
+  async updateMember(seen: Member, next: Member): Promise<void> {
+    if (next.name !== seen.name) await this.directory.updateMember({ id: seen.id, name: next.name });
+    await this.record.commit((latest) => putMemberExtra(latest, seen.id, seen, next));
   }
 
   /**
-   * 名簿にいるメンバーの当選しやすさを、id をキーにまとめて設定する(省略した項目は今の値を保つ)。
-   * 名簿にいない id は何もせず、その id を返す(メンバーの作成は名簿の仕事)。保存・同期の記録は1回だけ。
-   */
-  async setExtras(rows: { id: string; weight?: number; eligible?: boolean }[]): Promise<{ updated: number; unknown: string[] }> {
-    const directoryMembers = await this.directory.listMembers();
-    const known = new Set(directoryMembers.map((m) => m.id));
-    const unknown: string[] = [];
-    let updated = 0;
-    const changes: { id: string; weight?: number; eligible?: boolean }[] = [];
-    for (const row of rows) {
-      if (!known.has(row.id)) {
-        unknown.push(row.id);
-        continue;
-      }
-      changes.push(row);
-      updated++;
-    }
-    if (updated > 0) {
-      await this.saveExtras((all) => mergeMemberExtras(all, changes));
-    }
-    return { updated, unknown };
-  }
-
-  async updateMembers(
-    updates: { id: string; updateFn: (member: Member) => Member }[]
-  ): Promise<void> {
-    const extras: JackpotMemberExtra[] = [];
-    for (const update of updates) {
-      const current = await this.getMemberById(update.id);
-      if (!current) continue;
-      const updated = update.updateFn(current);
-      if (updated.name !== current.name) {
-        await this.directory.updateMember({ id: update.id, name: updated.name });
-      }
-      extras.push({ memberId: update.id, weight: updated.weight, eligible: updated.eligible });
-    }
-    await this.saveExtras((all) => extras.forEach((e) => all.set(e.memberId, e)));
-  }
-
-  /**
-   * メンバーのジャックポット固有の設定（当選しやすさ）を初期値に戻す。
+   * 表示していたメンバーのジャックポット固有の設定を初期値に戻す(1回の書き込み。1人でも他の人が変えていたら全部中止する)。
    * 共有マスタ（名簿）からは削除しない。メンバーは名簿にいる限り、ジャックポットのメンバーでもある。
    */
-  async deleteMembers(ids: string[]): Promise<void> {
-    await this.saveExtras((all) => ids.forEach((id) => all.delete(id)));
+  async resetMembers(seen: readonly Member[]): Promise<void> {
+    await this.record.commit((latest) => seen.reduce((data, m) => resetMemberExtra(data, m.id, m), latest));
   }
 
   /**
-   * バックグラウンド同期エンジン向けに、jackpot固有のメンバー拡張設定
-   * (weight)一覧を1つのSyncTargetとして返す。id/nameは共有マスタ経由で
-   * 既に常に最新のため、ここでの同期対象には含めない。
+   * 取込: 名簿にいるメンバーの設定を、id をキーにまとめて保存する(省略した項目は今の値を保つ)。
+   * プレビューで読んだ版(`previewVersion`)のままのときだけ。名簿にいない id は何もせず、その id を返す。
    */
-  async listSyncTargets(): Promise<SyncTarget<MemberExtraData, MemberExtraData>[]> {
-    return [
-      blobRecordSyncTarget(
-        SYNC_KIND,
-        this.extraStore,
-        textBlobRecordRemote<MemberExtraData>({
-          read: async () => (await this.jackpotApi.getJson(DRIVE_FILE_NAME)).json,
-          write: (json) => this.jackpotApi.addJson({ fileName: DRIVE_FILE_NAME, json }),
-        })
-      ),
-    ];
+  async importExtras(previewVersion: number, rows: readonly ExtraRow[]): Promise<{ updated: number; unknown: string[] }> {
+    const known = new Set((await this.directory.listMembers()).map((m) => m.id));
+    const changes = rows.filter((r) => known.has(r.id));
+    if (changes.length > 0) await this.record.commit((latest, version) => importMemberExtras(latest, version, previewVersion, changes));
+    return { updated: changes.length, unknown: rows.filter((r) => !known.has(r.id)).map((r) => r.id) };
   }
 }

@@ -1,14 +1,13 @@
 /**
  * 7種の取り込み(`preview*Import`)に渡す窓口の、Worker を直接読み書きする実装。画面の repository(IndexedDB)の代わり。
  * 読むときの補正と書き換えの規則は、画面と同じ純粋関数を使う(repository のファイルは読み込まない)。
- * レコードは「足りないファイルを上げる → いまのサーバーの内容を読み直す → 変えて書く」の順で、内容が変わるときだけ書く。
- * クイズは版付きの保存(画面と同じ `commitRecordChange`)。プレビューのあとに他の人が変えていたら失敗にする(もう一度実行すれば安全)。
+ * 素材のレコードは「足りないファイルを上げる → いまのサーバーの内容を読み直す → 変えて書く」の順で、内容が変わるときだけ書く。
+ * クイズ・景品と画面設定・当選しやすさは版付きの保存(画面と同じ `commitRecordChange`)。プレビューのあとに他の人が変えていたら失敗にする(もう一度実行すれば安全)。
  */
 import { mapPool } from "../../packages/sync-engine/src/pool/promise-pool";
 import { hashBlob } from "../../packages/sync-engine/src/hash-blob";
 import { parseBlobRecord, stringifyBlobRecord } from "../../packages/sync-engine/src/blob-record-sync-target";
 import type { SyncSnapshot } from "../../packages/sync-engine/src/sync-target";
-import { mimeOfName } from "../../packages/table-io/src/mime";
 import type { ApplyRosterResult, Member } from "../../packages/accounts/src/server/accounts-api-contract";
 import type { RosterImportRepository } from "../../packages/accounts/src/client/control/roster-csv/roster-import";
 import type { AssetRecordEntry, ScheduleEventRecord } from "../../apps/app-scheduler/src/server/scheduler-api-contract";
@@ -17,13 +16,12 @@ import { eventFromJson, eventToJson, reviveAppEvent } from "../../apps/app-sched
 import type { AppEventData } from "../../apps/app-scheduler/src/client/model/app-event/app-event-data";
 import type { AssetTableAssets } from "../../apps/app-scheduler/src/client/control/asset-table/asset-table-io";
 import type { EventTableEvents } from "../../apps/app-scheduler/src/client/control/event-table/event-table-io";
-import { jackpotMediaRefs, prizeMediaNames } from "../../packages/game-jackpot/src/server/jackpot-api-contract";
-import type { JackpotRecord, MediaInfo } from "../../packages/game-jackpot/src/server/jackpot-api-contract";
-import { asJackpotRecord, changeJackpotRecord, mergeScreenSettings, withPrizeDefaults } from "../../packages/game-jackpot/src/client/model/jackpot-record";
-import type { JackpotContents } from "../../packages/game-jackpot/src/client/model/jackpot-record";
-import { MEMBER_EXTRA_SCHEMA_VERSION, migrateMemberExtraData } from "../../packages/game-jackpot/src/client/model/schema-migration";
+import { jackpotRecordHashes, prizeMediaNames } from "../../packages/game-jackpot/src/server/jackpot-api-contract";
+import type { JackpotRecord } from "../../packages/game-jackpot/src/server/jackpot-api-contract";
+import { decodeJackpotRecord, replacePrizes, replaceScreenSettings } from "../../packages/game-jackpot/src/client/model/jackpot-record";
+import { stageImported, stageMedia } from "../../packages/game-jackpot/src/client/model/jackpot-media";
 import type { MemberExtraData } from "../../packages/game-jackpot/src/client/model/schema-migration";
-import { mergeMemberExtras } from "../../packages/game-jackpot/src/client/model/member/member-extras";
+import { decodeMemberExtras, importMemberExtras } from "../../packages/game-jackpot/src/client/model/member/member-extras";
 import type { MemberExtrasPort } from "../../packages/game-jackpot/src/client/control/member-table/jackpot-member-table";
 import type { PrizeTableRepository } from "../../packages/game-jackpot/src/client/control/prize-table/prize-table-io";
 import type { ScreenTableRepository } from "../../packages/game-jackpot/src/client/control/screen-table/screen-table-io";
@@ -39,8 +37,6 @@ import type { RemoteClient } from "./remote-client";
 
 /** `exists*Blobs` / `accounts_existsMemberPhotos` で一度に確かめる件数の上限。 */
 export const MAX_HASHES_PER_EXISTS = 500;
-
-const MEMBER_EXTRAS_FILE = "member-extras.json";
 
 /** 保存するレコードの更新日時。端末の同期に負けないよう、いまのサーバーの値より必ず新しくする。 */
 export const nextUpdatedAt = (remoteUpdatedAt?: number): number => Math.max(Date.now(), (remoteUpdatedAt ?? 0) + 1);
@@ -148,92 +144,93 @@ export function createRemotePorts(client: RemoteClient) {
     },
   };
 
+  // ---- 版付きのレコード(ジャックポット・クイズ) ----
+
+  /** 保存の本体は画面と同じ(版を添えて保存し、衝突したら最新に当て直す)。`prefix` と `names` は RPC の名前。 */
+  function versionedDeps<T>(
+    module: string,
+    names: { get: string; save: string; exists?: string },
+    decode: (data: unknown) => T,
+    hashesOf: (data: T) => string[]
+  ): CommitDeps<T> {
+    return {
+      remote: {
+        record: {
+          read: async () => (await client.rpc<{ json: string | null }>(names.get, {})).json,
+          save: (args) => client.rpc<SaveRecordResult>(names.save, args),
+        },
+        blobs: {
+          exists: async (hashes) => (names.exists ? (await client.rpc<{ existing: string[] }>(names.exists, { hashes })).existing : []),
+          put: (hash, blob) => client.putBlob(module, hash, blob),
+        },
+      },
+      decode,
+      hashesOf,
+      pool: { concurrency: MAX_PARALLEL_BLOB_PUTS },
+    };
+  }
+  const readVersioned = async <T>(deps: CommitDeps<T>) => decodeRecord(await deps.remote.record.read(), deps.decode);
+
   // ---- ジャックポット ----
 
-  const extrasText = async (): Promise<string | null> => (await client.rpc<{ json: string | null }>("jackpotGame_getJson", MEMBER_EXTRAS_FILE)).json;
-  const readExtraSnapshot = async () => parseBlobRecord<MemberExtraData>(await extrasText());
-  const extrasMap = (data: unknown) => new Map(migrateMemberExtraData(data).data.extras.map((e) => [e.memberId, e] as const));
+  const extrasDeps = versionedDeps<MemberExtraData>(
+    "jackpot-game",
+    { get: "jackpotGame_getMemberExtras", save: "jackpotGame_saveMemberExtras" },
+    decodeMemberExtras,
+    () => []
+  );
 
   const extras: MemberExtrasPort = {
-    readExtras: async () => extrasMap((await readExtraSnapshot())?.data),
-    async setExtras(rows) {
+    async readLatestExtras() {
+      const { version, data } = await readVersioned(extrasDeps);
+      return { version, data: new Map(data.extras.map((e) => [e.memberId, e] as const)) };
+    },
+    async importExtras(previewVersion, rows) {
       const known = new Set((await roster.listMembers()).map((m) => m.id));
       const changes = rows.filter((r) => known.has(r.id));
       if (changes.length === 0) return;
-      const current = await readExtraSnapshot();
-      const all = extrasMap(current?.data);
-      mergeMemberExtras(all, changes);
-      const json = stringifyBlobRecord({
-        data: { schemaVersion: MEMBER_EXTRA_SCHEMA_VERSION, extras: [...all.values()] },
-        updatedAt: nextUpdatedAt(current?.updatedAt),
-      });
-      await client.rpc("jackpotGame_addJson", { fileName: MEMBER_EXTRAS_FILE, json });
+      await commitRecordChange(extrasDeps, (data, version) => importMemberExtras(data, version, previewVersion, changes));
     },
   };
 
-  const jackpotIo: RecordIo = {
-    read: () => client.rpc("jackpotGame_getRecord"),
-    write: (json) => client.rpc("jackpotGame_saveRecord", { json }),
-  };
-  const readJackpot = async () => withPrizeDefaults(asJackpotRecord(await readData<JackpotRecord>(jackpotIo)));
-
-  /** 使う素材を上げてから、レコード(景品と画面設定は同じ1件)を読み直して書く。 */
-  async function commitJackpot(
-    change: (current: JackpotContents) => JackpotContents,
-    files: readonly (readonly [string, { blob: Blob; hash: string }])[]
-  ): Promise<void> {
-    await uploadBlobs("jackpot-game", "jackpotGame_existsBlobs", files.map(([, f]) => f));
-    const added = new Map<string, MediaInfo>(
-      files.map(([name, f]) => [name, { hash: f.hash, mime: f.blob.type || mimeOfName(name), size: f.blob.size }] as const)
-    );
-    await updateRecord<JackpotRecord>(
-      jackpotIo,
-      (data) => changeJackpotRecord(asJackpotRecord(data), change, added),
-      (data) => withPrizeDefaults(asJackpotRecord(data))
-    );
-  }
+  const jackpotDeps = versionedDeps<JackpotRecord>(
+    "jackpot-game",
+    { get: "jackpotGame_getRecord", save: "jackpotGame_saveRecord", exists: "jackpotGame_existsBlobs" },
+    decodeJackpotRecord,
+    jackpotRecordHashes
+  );
+  const readJackpot = () => readVersioned(jackpotDeps);
 
   const prizes: PrizeTableRepository = {
-    readRecord: readJackpot,
+    readRecord: async () => (await readJackpot()).data,
+    readLatest: readJackpot,
     blobOf: async () => null,
-    async applyPrizeImport(next, newFiles) {
+    async applyPrizeImport(previewVersion, next, newFiles) {
       const used = new Set(next.flatMap(prizeMediaNames));
-      await commitJackpot((c) => ({ ...c, prizes: [...next] }), [...newFiles].filter(([name]) => used.has(name)));
+      const { staged, added } = stageImported([...newFiles].filter(([name]) => used.has(name)));
+      await commitRecordChange(jackpotDeps, (data, version) => replacePrizes(data, version, previewVersion, next, staged), { added });
     },
   };
 
   const screens: ScreenTableRepository = {
-    readRecord: readJackpot,
+    readRecord: async () => (await readJackpot()).data,
+    readLatest: readJackpot,
     blobOf: async () => null,
-    async updateScreenSettings(settings, files = new Map()) {
-      const used = new Set(jackpotMediaRefs({ prizes: [], screens: [...settings] }).flat());
-      const staged = await mapPool(
-        [...files].filter(([name]) => used.has(name)),
-        async ([name, blob]) => [name, { blob, hash: await hashBlob(blob) }] as const
-      );
-      await commitJackpot((c) => ({ ...c, screens: mergeScreenSettings(c.screens, settings) }), staged);
+    async importScreenSettings(previewVersion, settings, files = new Map()) {
+      const { staged, added } = await stageMedia(files);
+      await commitRecordChange(jackpotDeps, (data, version) => replaceScreenSettings(data, version, previewVersion, settings, staged), { added });
     },
   };
 
   // ---- クイズ ----
 
-  // 保存の本体は画面と同じ(版を添えて保存し、衝突したら最新に当て直す)
-  const quizDeps: CommitDeps<QuizRecord> = {
-    remote: {
-      record: {
-        read: async () => (await client.rpc<{ json: string | null }>("quizGame_getRecord", {})).json,
-        save: (args) => client.rpc<SaveRecordResult>("quizGame_saveRecord", args),
-      },
-      blobs: {
-        exists: async (hashes) => (await client.rpc<{ existing: string[] }>("quizGame_existsBlobs", { hashes })).existing,
-        put: (hash, blob) => client.putBlob("quiz-game", hash, blob),
-      },
-    },
-    decode: decodeQuizRecord,
-    hashesOf: quizRecordHashes,
-    pool: { concurrency: MAX_PARALLEL_BLOB_PUTS },
-  };
-  const readQuizzes = async () => decodeRecord(await quizDeps.remote.record.read(), decodeQuizRecord);
+  const quizDeps = versionedDeps<QuizRecord>(
+    "quiz-game",
+    { get: "quizGame_getRecord", save: "quizGame_saveRecord", exists: "quizGame_existsBlobs" },
+    decodeQuizRecord,
+    quizRecordHashes
+  );
+  const readQuizzes = () => readVersioned(quizDeps);
 
   const quizzes: QuizTableRepository = {
     readRecord: async () => (await readQuizzes()).data,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { putItem, StaleEditError } from "../put-item";
+import { putItem, replaceAtVersion, StaleEditError } from "../put-item";
 
 type Item = { id: string; v: string; extra?: string };
 const a: Item = { id: "a", v: "1" };
@@ -32,5 +32,27 @@ describe("putItem(項目ごとの前提の確認)", () => {
     expect(putItem([a, b], "a", a, undefined)).toEqual([b]);
     const gone = [b];
     expect(putItem(gone, "a", a, undefined)).toBe(gone);
+  });
+});
+
+describe("replaceAtVersion(取込: プレビューで読んだ版のままのときだけ)", () => {
+  const replace = (next: string[]) => () => next;
+
+  it("版が同じなら適用する", () => {
+    expect(replaceAtVersion(["a"], 3, 3, replace(["b"]))).toEqual(["b"]);
+  });
+
+  it("版が違っても、内容が変わらない(押し直し)なら、最新をそのまま返す", () => {
+    const latest = ["b"];
+    expect(replaceAtVersion(latest, 4, 3, replace(["b"]))).toBe(latest);
+  });
+
+  it("版が違い、内容が変わるなら止める。適用できない場合も止める", () => {
+    expect(() => replaceAtVersion(["a"], 4, 3, replace(["b"]))).toThrow("プレビューし直してください");
+    expect(() =>
+      replaceAtVersion(["a"], 4, 3, () => {
+        throw new Error("broken");
+      })
+    ).toThrow(StaleEditError);
   });
 });
