@@ -1,3 +1,4 @@
+import type { AudioChannelName } from "./audio-service";
 import type { SoundBackend } from "./sound-system";
 
 /** 何も鳴らさない `SoundBackend`(テスト用)。再生の状態だけを持ち、時間は `advance` で進める。 */
@@ -22,9 +23,23 @@ export class FakeSoundBackend implements SoundBackend {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
     }
-    async loadFromBlob(blob: Blob): Promise<string> {
+    /** 全体と各チャンネルの音量(0〜1)。 */
+    readonly mix: Record<AudioChannelName | "master", number> = { master: 1, venue: 1, screen: 1, effect: 1, video: 1 };
+    /** 読み込んだ再生が、どのチャンネルにつながったか。 */
+    readonly channelOf = new Map<string, AudioChannelName | undefined>();
+    setMasterVolume(volume: number, muted: boolean): void {
+        this.mix.master = muted ? 0 : volume;
+    }
+    setChannelVolume(channel: AudioChannelName, volume: number): void {
+        this.mix[channel] = volume;
+    }
+    getMixGains(): Record<AudioChannelName | "master", number> {
+        return { ...this.mix };
+    }
+    async loadFromBlob(blob: Blob, channel?: AudioChannelName): Promise<string> {
         if (this.holdLoad) await this.holdLoad;
         const id = `i${++this.seq}`;
+        this.channelOf.set(id, channel);
         this.calls.push(`load:${id}:${blob.size}`);
         this.instances.set(id, { playing: false, offset: 0, startedAt: 0, gain: 1 });
         return id;

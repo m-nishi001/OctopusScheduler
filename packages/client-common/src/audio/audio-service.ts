@@ -1,3 +1,20 @@
+/** 音量をまとめて変えられる通り道の名前。venue: 場内BGM / screen: ゲーム画面BGM / effect: 効果音 / video: 動画 */
+export const AUDIO_CHANNELS = ["venue", "screen", "effect", "video"] as const;
+export type AudioChannelName = (typeof AUDIO_CHANNELS)[number];
+
+/** 音量を変えるときにかける時間(秒)。急に変えるとノイズが出るので、短くなめらかに変える。 */
+const VOLUME_RAMP_SEC = 0.05;
+
+const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+
+/** 全体の音量と、チャンネルごとの音量の通り道。 */
+interface Mixer {
+    master: GainNode;
+    channels: Record<AudioChannelName, GainNode>;
+    /** 設定した音量(実際の値はなめらかに追いつく)。 */
+    target: Record<AudioChannelName | "master", number>;
+}
+
 /**
  * 各オーディオインスタンスの状態とノードを管理するインターフェース
  */
@@ -31,6 +48,8 @@ export class AudioService {
     private _audioInstances: Map<string, AudioInstance>;
     // 音の通り道に組み込んだ、動画などの要素(`attachElement`)
     private _elements = new Map<string, ElementTap>();
+    /** 最初に音をつなぐ・音量を変えるときに作る。 */
+    private _mixer: Mixer | null = null;
 
     /**
      * AudioServiceのコンストラクタ
@@ -40,6 +59,67 @@ export class AudioService {
         // AudioContextの初期化。ブラウザの互換性を考慮してプレフィックスをチェック
         this._audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
         this._audioInstances = new Map<string, AudioInstance>();
+    }
+
+    /** 音の通り道: 各音(フェード用) -> チャンネル -> 全体 -> 出力。 */
+    private mixer(): Mixer {
+        if (this._mixer) return this._mixer;
+        const master = this._audioContext.createGain();
+        master.connect(this._audioContext.destination);
+        const channel = () => {
+            const gain = this._audioContext.createGain();
+            gain.connect(master);
+            return gain;
+        };
+        this._mixer = {
+            master,
+            channels: { venue: channel(), screen: channel(), effect: channel(), video: channel() },
+            target: { master: 1, venue: 1, screen: 1, effect: 1, video: 1 },
+        };
+        return this._mixer;
+    }
+
+    private ramp(param: AudioParam, value: number): void {
+        const now = this._audioContext.currentTime;
+        const from = param.value;
+        param.cancelScheduledValues(now);
+        // 音の時計が止まっている間(自動再生の制限など)はすぐ設定する。予約にすると、解除した直後に前の音量で鳴る
+        if (this._audioContext.state !== 'running') {
+            param.value = value;
+            return;
+        }
+        param.setValueAtTime(from, now);
+        param.linearRampToValueAtTime(value, now + VOLUME_RAMP_SEC);
+    }
+
+    /** 全体の音量(0〜1)と消音を設定する。各音のフェードや音量には影響しない。 */
+    public setMasterVolume(volume: number, muted: boolean): void {
+        const mixer = this.mixer();
+        const value = muted ? 0 : clamp01(volume);
+        if (mixer.target.master === value) return;
+        mixer.target.master = value;
+        this.ramp(mixer.master.gain, value);
+    }
+
+    /** チャンネルの音量(0〜1)を設定する。 */
+    public setChannelVolume(channel: AudioChannelName, volume: number): void {
+        const mixer = this.mixer();
+        const value = clamp01(volume);
+        if (mixer.target[channel] === value) return;
+        mixer.target[channel] = value;
+        this.ramp(mixer.channels[channel].gain, value);
+    }
+
+    /** 全体と各チャンネルの、いまの実際の音量(変えている途中は途中の値)。 */
+    public getMixGains(): Record<AudioChannelName | "master", number> {
+        const { master, channels } = this.mixer();
+        return {
+            master: master.gain.value,
+            venue: channels.venue.gain.value,
+            screen: channels.screen.gain.value,
+            effect: channels.effect.gain.value,
+            video: channels.video.gain.value,
+        };
     }
 
     /** 音を出せる状態か(`running`)。ブラウザの自動再生の制限の間は `suspended`。 */
@@ -72,14 +152,14 @@ export class AudioService {
      * @returns ロードされたオーディオインスタンスのID
      * @throws ロードまたはデコードに失敗した場合
      */
-    public async loadFromUrl(url: string): Promise<string> {
+    public async loadFromUrl(url: string, channel?: AudioChannelName): Promise<string> {
         try {
             const response = await fetch(url);
             if (!response.ok) {
                 throw new Error(`HTTP error! status: ${response.status}`);
             }
             const arrayBuffer = await response.arrayBuffer();
-            return this.decodeAudioData(arrayBuffer);
+            return this.decodeAudioData(arrayBuffer, channel);
         } catch (error) {
             console.error("Failed to load audio from URL:", url, error);
             throw error;
@@ -92,13 +172,13 @@ export class AudioService {
      * @returns ロードされたオーディオインスタンスのID
      * @throws ロードまたはデコードに失敗した場合
      */
-    public async loadFromBlob(blob: Blob): Promise<string> {
+    public async loadFromBlob(blob: Blob, channel?: AudioChannelName): Promise<string> {
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = async () => {
                 try {
                     // ArrayBufferをデコードし、IDを返す
-                    const id = await this.decodeAudioData(reader.result as ArrayBuffer);
+                    const id = await this.decodeAudioData(reader.result as ArrayBuffer, channel);
                     resolve(id);
                 } catch (error) {
                     console.error("Failed to decode audio from Blob:", error);
@@ -119,14 +199,15 @@ export class AudioService {
      * @returns 新しく作成されたオーディオインスタンスのID
      * @throws デコードに失敗した場合
      */
-    private async decodeAudioData(arrayBuffer: ArrayBuffer): Promise<string> {
+    private async decodeAudioData(arrayBuffer: ArrayBuffer, channel?: AudioChannelName): Promise<string> {
         try {
             const audioBuffer = await this._audioContext.decodeAudioData(arrayBuffer);
             const id = crypto.randomUUID(); // ユニークなIDを生成
 
-            // GainNodeを作成し、AudioContextの出力に接続
+            // GainNodeを作成し、チャンネル(指定が無ければ全体)の通り道に接続
             const gainNode = this._audioContext.createGain();
-            gainNode.connect(this._audioContext.destination);
+            const mixer = this.mixer();
+            gainNode.connect(channel ? mixer.channels[channel] : mixer.master);
 
             // 新しいオーディオインスタンスをMapに追加
             this._audioInstances.set(id, {
@@ -421,7 +502,7 @@ export class AudioService {
         const source = this._audioContext.createMediaElementSource(element);
         const gain = this._audioContext.createGain();
         source.connect(gain);
-        gain.connect(this._audioContext.destination);
+        gain.connect(this.mixer().channels.video);
         const id = crypto.randomUUID();
         this._elements.set(id, { source, gain, finishFade: null });
         return id;
@@ -471,6 +552,12 @@ export class AudioService {
      */
     public disposeAll(): void {
         this._audioInstances.forEach((_, id) => this.disposeInstance(id));
+        for (const id of [...this._elements.keys()]) this.detachElement(id);
+        if (this._mixer) {
+            for (const gain of Object.values(this._mixer.channels)) gain.disconnect();
+            this._mixer.master.disconnect();
+            this._mixer = null;
+        }
         if (this._audioContext.state !== 'closed') {
             this._audioContext.close();
         }

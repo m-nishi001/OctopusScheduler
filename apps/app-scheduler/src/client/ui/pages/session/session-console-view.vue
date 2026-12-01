@@ -32,6 +32,8 @@
                     <UiButton size="sm" data-testid="open-host-here" @click="router.push(lobbyPath(sessionId))">この端末をホストにする</UiButton>
                 </p>
 
+                <VolumePanel :connection="connection" :can-send="canSend" :room-data="state.roomState?.data" />
+
                 <!-- 主ボタンは常に1つ。押すと何が起きるかを予告する -->
                 <div v-if="guidance.main" class="console__main" data-testid="next-panel">
                     <UiButton variant="primary" class="console__main-button" :disabled="busyMain || !canSend || !!guidance.main.disabled" :loading="busyMain"
@@ -238,6 +240,7 @@ import type { SessionConnection } from '@octopus/session-hub';
 import { useAuthSession } from '../../../control/auth/auth-session';
 import ConnectionBanner from './components/connection-banner.vue';
 import MediaPanel from './components/media-panel.vue';
+import VolumePanel from './components/volume-panel.vue';
 import { describeHostPresence } from './connection-labels';
 import { describeProgress } from './console-guidance';
 import { enterTriggers, resolveConsoleKey } from './console-keys';

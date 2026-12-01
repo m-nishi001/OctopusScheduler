@@ -265,7 +265,7 @@ export class SessionConnection implements TransportSource {
       session: result.session,
       deviceId: result.deviceId,
       headSeq: result.head.seq,
-      roomState: null,
+      roomState: result.state ?? null,
       presence: null,
       recentCommands: [],
       failureCount: 0,
