@@ -7,7 +7,7 @@
             <div :class="['dialog-content', 'jp-frame', 'jp-pop-in', { 'no-image': !imageUrl1 && !imageUrl2 }]">
                 <h3 class="dialog-title jp-gold-text">{{ title }}</h3>
                 <!-- 画像が未設定の賞品でも、何が当たったかが必ず分かるように賞品名を出す -->
-                <p class="prize-name" data-testid="prize-winning-name">{{ prize.name }}</p>
+                <p v-if="showPrizeName" class="prize-name" data-testid="prize-winning-name">{{ prize.name }}</p>
                 <div v-if="imageUrl1 || imageUrl2"
                     :class="['dialog-images-wrap', { 'single-image': imageUrl1 && !imageUrl2 }]">
                     <img v-if="imageUrl1" :src="imageUrl1" :alt="title + ' 画像1'" class="modal-image" />
@@ -16,8 +16,8 @@
                 <p v-if="message || $slots.default" class="dialog-message">
                     <slot>{{ message }}</slot>
                 </p>
-                <div class="dialog-actions">
-                    <button v-if="showPrimary" class="jp-button" type="button" @click.prevent.stop="() => { }">{{
+                <div v-if="showPrimary" class="dialog-actions">
+                    <button class="jp-button" type="button" @click.prevent.stop="() => { }">{{
                         primaryLabel }}</button>
                 </div>
             </div>
@@ -41,7 +41,9 @@ export default defineComponent({
         primaryLabel: { type: String, required: false, default: '次へ' },
         // whether to show the primary action button. Allows callers to display a passive dialog without actions.
         showPrimary: { type: Boolean, required: false, default: false },
-        prize: { type: Object, required: true }
+        prize: { type: Object, required: true },
+        /** 当選発表で景品名を出すか(本抽選画面設定)。出さないときは、その分の場所も画像に使う。 */
+        showPrizeName: { type: Boolean, required: false, default: true }
     },
     emits: ['close'],
     setup(props, { emit }) {
@@ -112,7 +114,7 @@ export default defineComponent({
     inset: 0;
     display: grid;
     place-items: center;
-    padding: 24px;
+    padding: 12px;
     overflow: hidden;
     background-color: var(--jp-ink);
     z-index: 10000;
@@ -125,11 +127,11 @@ export default defineComponent({
 .dialog-content {
     position: relative;
     z-index: 1;
-    width: calc(100vw - 200px);
-    height: calc(100vh - 200px);
-    max-width: 1200px;
-    max-height: 900px;
-    padding: 28px 32px;
+    width: calc(100vw - 24px);
+    height: calc(100vh - 24px);
+    max-width: none;
+    max-height: none;
+    padding: 16px 24px;
     box-sizing: border-box;
     text-align: center;
     display: flex;
@@ -138,10 +140,16 @@ export default defineComponent({
     justify-content: center;
 }
 
+/* 画面いっぱいの枠は余白が 12px しかないので、出現の動きで原寸を超えて拡大しない(共通のイージングは約3%超えて画面からはみ出す) */
+.dialog-content.jp-pop-in {
+    animation-timing-function: cubic-bezier(0.18, 1, 0.4, 1);
+}
+
 .dialog-title {
     flex: 0 0 auto;
-    margin: 0 0 8px 0;
-    font-size: clamp(1.8rem, 3.4vw, 3rem);
+    margin: 0 0 4px 0;
+    font-size: clamp(1.2rem, 2vw, 1.8rem);
+    line-height: 1.2;
     font-weight: 900;
     letter-spacing: 0.4em;
     text-indent: 0.4em;
@@ -149,8 +157,8 @@ export default defineComponent({
 
 .prize-name {
     flex: 0 0 auto;
-    margin: 0 0 16px 0;
-    font-size: clamp(2.5rem, 7vw, 6rem);
+    margin: 0 0 8px 0;
+    font-size: clamp(1.8rem, 4.5vw, 4rem);
     font-weight: 900;
     line-height: 1.15;
     overflow-wrap: anywhere;
@@ -174,12 +182,12 @@ export default defineComponent({
 }
 
 .dialog-images-wrap {
-    margin: 0 0 12px 0;
+    margin: 0;
     width: 100%;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 0;
     display: flex;
-    align-items: center;
+    align-items: stretch;
     justify-content: center;
     gap: 12px;
     border-radius: 16px;
@@ -190,30 +198,29 @@ export default defineComponent({
 
 .dialog-message {
     flex: 0 0 auto;
-    margin-bottom: 20px;
+    margin: 8px 0 0;
     color: var(--jp-text);
     font-size: 1.25rem;
 }
 
 .dialog-actions {
     flex: 0 0 auto;
-    margin-top: 18px;
+    margin-top: 8px;
 }
 
+/* 元の画像が小さくても、表示枠いっぱいまで拡大する(縦横比は保つ)。2枚のときは半分ずつ */
 .modal-image {
-    width: auto;
-    height: auto;
-    max-width: 100%;
-    max-height: 100%;
+    width: 100%;
+    height: 100%;
     object-fit: contain;
     display: block;
-    flex: 1 1 auto;
+    flex: 1 1 50%;
+    min-width: 0;
     min-height: 0;
 }
 
 .dialog-images-wrap.single-image .modal-image {
     flex: 1 1 100%;
-    max-width: 100%;
 }
 
 /* 画像が無い賞品は、賞品名が主役の引き締まったサイズにする */
@@ -225,8 +232,6 @@ export default defineComponent({
 
 @media (max-width: 480px) {
     .dialog-content {
-        width: calc(100vw - 40px);
-        height: calc(100vh - 80px);
         padding: 12px;
     }
 

@@ -118,6 +118,7 @@ export function useRouletteAnimation(
   );
 
   const unmountEffect = async () => {
+    animator.dispose();
     if (resizeObserver) {
       resizeObserver.disconnect();
       resizeObserver = null;
@@ -133,6 +134,7 @@ export function useRouletteAnimation(
     canvas,
     startSpin,
     stopSpin,
+    dispose: unmountEffect,
     spinning: animator.spinning,
     updatePrizes: updateRouletteItems,
     getInternalItems: () => currentRouletteItems.slice(),

@@ -1,17 +1,18 @@
-import { MAX_COMMAND_PAYLOAD_BYTES } from "@octopus/session-hub/shared";
+import { MAX_COMMAND_PAYLOAD_BYTES, parseVolumePatch, type AudioVolumes } from "@octopus/session-hub/shared";
 import { parseScreenSpec, type ScreenSpec } from "./screen-spec";
 
 /** 管理端末がホストに送る、音楽とスクリーンの指示の名前空間。 */
 export const MEDIA_NS = "media";
 
-/** 指示は4種類だけ。ペイロードは、関数の引数をそのまま送る。 */
+/** 指示は5種類だけ。ペイロードは、関数の引数をそのまま送る(`volume` は変える項目だけ)。 */
 export type MediaCommand =
   | { type: "play"; assetId: string; loop?: boolean; fadeSec?: number }
   | { type: "stop"; assetId?: string; fadeSec?: number }
   | { type: "show"; spec: ScreenSpec }
-  | { type: "clear"; fadeSec?: number };
+  | { type: "clear"; fadeSec?: number }
+  | { type: "volume"; patch: Partial<AudioVolumes> };
 
-export const MEDIA_COMMAND_TYPES = ["play", "stop", "show", "clear"] as const;
+export const MEDIA_COMMAND_TYPES = ["play", "stop", "show", "clear", "volume"] as const;
 
 export const ASSET_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_FOLDER_LENGTH = 100;
@@ -80,6 +81,10 @@ export function parseMediaCommand(type: string, payload: unknown): MediaCommand 
       const { fadeSec } = body;
       if (!isFadeSec(fadeSec)) return null;
       return { type, ...(fadeSec !== undefined ? { fadeSec } : {}) };
+    }
+    case "volume": {
+      const patch = parseVolumePatch(body);
+      return patch ? { type, patch } : null;
     }
     default:
       return null;

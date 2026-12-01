@@ -259,3 +259,68 @@ describe("AudioService の動画(要素)の組み込み", () => {
     expect(() => service.getElementGain(id)).toThrow();
   });
 });
+
+describe("AudioService の音量の通り道", () => {
+  let context: PlayableContext;
+  const nodes: Array<{ gain: FakeParam; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> = [];
+  beforeEach(() => {
+    nodes.length = 0;
+    vi.stubGlobal("window", {
+      AudioContext: class {
+        constructor() {
+          context = new PlayableContext();
+          const create = context.createGain.bind(context);
+          context.createGain = () => {
+            const node = create();
+            nodes.push(node);
+            return node;
+          };
+          return Object.assign(context, { createMediaElementSource: () => ({ connect: vi.fn(), disconnect: vi.fn() }), close: vi.fn() });
+        }
+      },
+    });
+    vi.stubGlobal("crypto", { randomUUID: () => "id-mix" });
+  });
+
+  const names = ["master", "venue", "screen", "effect", "video"];
+
+  it("音は フェード -> チャンネル -> 全体 -> 出力 の順につなぐ。動画は video チャンネル", async () => {
+    const service = new AudioService();
+    await (service as unknown as { decodeAudioData(b: ArrayBuffer, c: string): Promise<string> }).decodeAudioData(new ArrayBuffer(1), "venue");
+    // 作られる順: 音のフェード用、そのあと通り道(全体, venue, screen, effect, video)
+    const [fade, ...mixNodes] = nodes;
+    const mix = Object.fromEntries(names.map((name, i) => [name, mixNodes[i]]));
+    expect(mix.master.connect.mock.calls[0][0]).toBe(context.destination);
+    expect(mix.venue.connect.mock.calls[0][0]).toBe(mix.master);
+    expect(fade.connect.mock.calls[0][0]).toBe(mix.venue);
+    service.attachElement({} as HTMLMediaElement);
+    expect(nodes.at(-1)!.connect.mock.calls[0][0]).toBe(mix.video);
+  });
+
+  it("音量は 0〜1 に丸めて、短い時間をかけて変える。消音は全体を 0 にする", () => {
+    const service = new AudioService();
+    service.setChannelVolume("venue", 3);
+    service.setMasterVolume(0.5, false);
+    context.currentTime = 20;
+    service.setMasterVolume(0.5, true);
+    expect(nodes[0].gain.calls.slice(-3)).toEqual([["cancel", 20], ["set", 1, 20], ["ramp", 0, 20.05]]);
+    service.setChannelVolume("venue", -1);
+    expect(nodes[1].gain.calls.slice(-1)).toEqual([["ramp", 0, 20.05]]);
+  });
+
+  it("音の時計が止まっている間は、予約せずすぐ設定する(解除した直後に前の音量で鳴らさない)", () => {
+    const service = new AudioService();
+    context.state = "suspended";
+    service.setMasterVolume(0.3, false);
+    expect(nodes[0].gain.value).toBe(0.3);
+    expect(nodes[0].gain.calls).toEqual([["cancel", 10]]);
+  });
+
+  it("disposeAll は、組み込んだ要素と通り道を外す", () => {
+    const service = new AudioService();
+    const id = service.attachElement({} as HTMLMediaElement);
+    service.disposeAll();
+    expect(() => service.getElementGain(id)).toThrow();
+    for (const node of nodes) expect(node.disconnect).toHaveBeenCalled();
+  });
+});

@@ -1,6 +1,7 @@
 import { delay, pause, step, type Step } from "./action-queue";
 import { fadeOutWinningBgm, playBgm, playWinningBgm, preloadBgm } from "./bgm";
-import type { DrawContext } from "./draw-context";
+import { waitOf, type DrawContext } from "./draw-context";
+import { throwIfCancelled } from "./cancellation";
 import { SHOW_PRIZE_RESULT, type StopLabel } from "@model/jackpot-host-state";
 import { SETTLE_SEC } from "./settle-sec";
 import { shouldHoldLotteryBgm } from "./use-lottery-bgm";
@@ -30,7 +31,9 @@ export interface PrizeSpin {
 /** 準備して回し始める(当選BGMは先に読んでおく)。BGMは呼ぶ側が流す。 */
 async function spinUp(ctx: DrawContext, spin: PrizeSpin): Promise<void> {
   await spin.prepare?.();
+  throwIfCancelled(ctx.signal);
   await preloadBgm(spin.winningBgm(), ctx);
+  throwIfCancelled(ctx.signal);
   try {
     await ctx.prizeAnim.value?.startSpin?.();
   } catch (e) {
@@ -41,9 +44,12 @@ async function spinUp(ctx: DrawContext, spin: PrizeSpin): Promise<void> {
 /** 減速して止まるまで待ち、後始末をする。`onDecelerate` は、減速を始める直前に呼ぶ。 */
 async function spinDown(ctx: DrawContext, spin: PrizeSpin, onDecelerate: (stopSec: number) => Promise<void> | void): Promise<void> {
   const target = await spin.target();
+  throwIfCancelled(ctx.signal);
   const sec = spin.stopSec();
   await onDecelerate(sec);
+  throwIfCancelled(ctx.signal);
   await ctx.prizeAnim.value?.stopSpin?.(sec, target, 1);
+  throwIfCancelled(ctx.signal);
   await spin.settled?.();
 }
 
@@ -57,7 +63,7 @@ export function operatorStoppedSpinSteps(ctx: DrawContext, stopLabel: StopLabel,
       await spinUp(ctx, spin);
       ctx.prizeLotteryBgm.playRandom(); // 待たない(音の都合で進行を止めない)
     }),
-    pause(SETTLE_SEC.prizeSpinning, ctx.wait),
+    pause(SETTLE_SEC.prizeSpinning, waitOf(ctx)),
     step(async () => {
       const winningBgm = spin.winningBgm();
       const hold = shouldHoldLotteryBgm(winningBgm);
@@ -80,7 +86,7 @@ export function autoStoppedSpinSteps(ctx: DrawContext, fullSpeedMs: number, spin
     step(async () => {
       await spinUp(ctx, spin);
       void playBgm(spin.winningBgm(), ctx); // 待たない(音の都合で進行を止めない)
-      await delay(fullSpeedMs / 1000);
+      await delay(fullSpeedMs / 1000, ctx.signal);
     }),
     step(async () => {
       const winningBgm = spin.winningBgm();

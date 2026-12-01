@@ -130,11 +130,11 @@ export class DrawApplicationService {
    * 抽選の対象の一覧とメンバー名簿は1回だけ取得し、終了の判定と抽選で共有する(取得は通信になることがある)。
    * 終了なら抽選せずに `finished` を返す。
    */
-  async drawNext(request: { memberRequestCount: number; prizeRequestCount: number } = DEFAULT_REQUEST): Promise<DrawNextResult> {
+  async drawNext(request: { memberRequestCount: number; prizeRequestCount: number } = DEFAULT_REQUEST, signal?: AbortSignal): Promise<DrawNextResult> {
     const inputs = await this.fetchInputs();
     const progress = await this.progressWith(inputs);
     if (progress.endReason) return { kind: "finished", progress };
-    const outcome = await this.executeDraw(request, inputs);
+    const outcome = await this.executeDraw(request, inputs, signal);
     // 進み具合は抽選の前のもの(今回の当選者もまだ候補に数えている)。当選者を飛ばしたときに引き直せるのは、ほかの候補
     return { kind: "drawn", progress, outcome: { ...outcome, spareMembers: Math.max(0, progress.remainingMembers - 1) } };
   }
@@ -148,12 +148,15 @@ export class DrawApplicationService {
    */
   async executeDraw(
     request: { memberRequestCount: number; prizeRequestCount: number } = DEFAULT_REQUEST,
-    inputs?: DrawInputs
+    inputs?: DrawInputs,
+    signal?: AbortSignal
   ): Promise<DrawOutcomeParts> {
     const store = this.store;
     for (let attempt = 0; ; attempt++) {
       const computed = await this.computeDrawResult(request, inputs);
       const result = mapToDrawResult(computed.prizeRes.drawId, computed.winnerMember, computed.winnerPrize, computed.prizeRes.isKakuhen ?? false);
+      // 打ち切られた(画面を離れた・中断した)抽選は、確定しない
+      signal?.throwIfAborted();
       try {
         await store.commit(result);
         return { result, prizeRes: computed.prizeRes, memberRes: computed.memberRes, prizeCounts: await this.prizeCountsAfterDraw() };

@@ -3,6 +3,7 @@ import type { JackpotDrawInput, JackpotSkipInput, JackpotPlan, JackpotPlanInput,
 import { lobbyPath } from "../../shared/host-navigation";
 import { PORTAL_EVENT_NS, readPortalEvent } from "../../shared/portal-event";
 import { NEXT_STEPS_KEY } from "../../shared/next-step";
+import { AUDIO_NS, readAudioVolumes, type AudioVolumes } from "../../shared/audio-volume";
 import { HostCommandRouter } from "./host-command-router";
 import type { ClientInput } from "../../shared/session-types";
 import type { ListParticipantsResult } from "../../shared/protocol";
@@ -29,8 +30,13 @@ export class HostAgent {
     connection.onCommand((command) => this.router.dispatch(command));
     // 入室(新規・引き継ぎ・再接続)のたびに、手元の最新状態を公開し直す。
     connection.subscribe((state) => {
+      // ホストでなくなったら(退室・引き継がれ・終了)、手元の音量は捨てる(次に入ったときはサーバーの記録を使う)
+      if (state.phase === "idle" || state.phase === "replaced" || state.phase === "ended" || state.phase === "unauthorized") delete this.slices[AUDIO_NS];
       const connected = state.phase === "connected" && state.role === "host";
       if (connected && !this.wasConnected) {
+        // 音量はサーバーの記録が正。公開し直す(下の flush)前に引き継ぎ、リロードしても戻るようにする
+        const saved = state.roomState?.data[AUDIO_NS];
+        if (saved !== undefined) this.slices[AUDIO_NS] ??= saved;
         void this.flush();
         void this.restoreResultsRev();
       }
@@ -63,6 +69,23 @@ export class HostAgent {
     return this.active && session ? lobbyPath(session.id) : null;
   }
 
+  private abortingNow = false;
+
+  /** イベントの中断で、ゲームの画面を離れている最中か。画面の後片付けは、これを見て新しい通信を始めない。 */
+  get aborting(): boolean {
+    return this.abortingNow;
+  }
+
+  /** `leave`(ゲームの画面を離れる処理)の間だけ、中断中の印(`aborting`)を立てる。失敗しても印は戻す。 */
+  async whileAborting(leave: () => Promise<void>): Promise<void> {
+    this.abortingNow = true;
+    try {
+      await leave();
+    } finally {
+      this.abortingNow = false;
+    }
+  }
+
   private returnSource: (() => string | null) | null = null;
 
   /** ゲーム開始前の画面のパスを返す関数を登録する(無ければ null を返す)。アプリ側が設定する。 */
@@ -87,6 +110,14 @@ export class HostAgent {
     this.slices[ns] = data;
     if (clientInput) this.clientInputs.set(ns, clientInput);
     return this.flush();
+  }
+
+  /** 会場の音量を、変える項目だけ重ねて公開する(`audio` 名前空間)。値が変わらなければ公開しない。 */
+  updateAudioVolumes(patch: Partial<AudioVolumes>): Promise<void> {
+    const current = readAudioVolumes(this.slices);
+    const next: AudioVolumes = { ...current, ...patch };
+    if (AUDIO_NS in this.slices && JSON.stringify(next) === JSON.stringify(current)) return Promise.resolve();
+    return this.publishSlice(AUDIO_NS, next);
   }
 
   /**
@@ -162,7 +193,8 @@ export class HostAgent {
   }
 
   private flush(): Promise<void> {
-    if (!this.active) return Promise.resolve();
+    // 復帰中(最初の取得の前)は公開しない。サーバーの記録を読む前に上書きしないため。接続できた時点でまとめて公開する
+    if (!this.active || this.connection.state.phase === "joining") return Promise.resolve();
     const clientInput = [...this.clientInputs.values()].flat();
     const nextSteps = this.router.nextSteps();
     const data = Object.keys(nextSteps).length > 0 ? { ...this.slices, [NEXT_STEPS_KEY]: nextSteps } : { ...this.slices };

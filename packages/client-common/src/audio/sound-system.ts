@@ -12,6 +12,11 @@
  * - 読み込み中に画面を閉じたときの取りやめは `signal`、古い読み込みの結果を捨てる処理はチャンネルが持つ。
  */
 
+import { AUDIO_CHANNELS, type AudioChannelName } from "./audio-service";
+
+/** 会場の音量の設定。各項目は 0〜100、`muted` は全体の消音。 */
+export type VolumeConfig = Record<AudioChannelName | "master", number> & { muted: boolean };
+
 /** 曲。`key` が同じなら同じ曲として扱う。`load` は鳴らす直前まで呼ばれない。 */
 export interface SoundSource {
     key: string;
@@ -23,7 +28,14 @@ export interface SoundBackend {
     readonly state: AudioContextState;
     unlock(): Promise<void>;
     onStateChange(listener: () => void): () => void;
-    loadFromBlob(blob: Blob): Promise<string>;
+    /** 読み込む。`channel` を指定すると、そのチャンネルの音量がかかる。 */
+    loadFromBlob(blob: Blob, channel?: AudioChannelName): Promise<string>;
+    /** 全体の音量(0〜1)と消音。 */
+    setMasterVolume(volume: number, muted: boolean): void;
+    /** チャンネルの音量(0〜1)。 */
+    setChannelVolume(channel: AudioChannelName, volume: number): void;
+    /** 全体と各チャンネルの、いまの実際の音量。 */
+    getMixGains(): Record<AudioChannelName | "master", number>;
     play(id: string, fadeInMs?: number, loop?: boolean, onEnded?: () => void): Promise<void>;
     pause(id: string, fadeOutMs?: number): Promise<void>;
     stop(id: string, fadeOutMs?: number): Promise<void>;
@@ -114,7 +126,7 @@ export class SoundChannel {
     private suspending: Promise<void> = Promise.resolve();
 
     constructor(
-        readonly name: string,
+        readonly name: Exclude<AudioChannelName, "video">,
         private readonly policy: ChannelPolicy,
         private readonly backend: SoundBackend
     ) {}
@@ -268,7 +280,7 @@ export class SoundChannel {
     }
 
     private async load(src: SoundSource): Promise<string> {
-        return this.backend.loadFromBlob(await src.load());
+        return this.backend.loadFromBlob(await src.load(), this.name);
     }
 
     /** 曲が自然に終わった。まだ一覧にあれば外して片づける。 */
@@ -329,6 +341,12 @@ export class SoundSystem {
         return this.backend.onStateChange(listener);
     }
 
+    /** 会場の音量を反映する(これから鳴らす音にも、鳴っている音にも効く)。曲ごとのフェードには影響しない。 */
+    setVolumeConfig(config: VolumeConfig): void {
+        this.backend.setMasterVolume(config.master / 100, config.muted);
+        for (const channel of AUDIO_CHANNELS) this.backend.setChannelVolume(channel, config[channel] / 100);
+    }
+
     /** ゲームに入った。場内BGMを一時停止する。 */
     enterGame(): Promise<void> {
         return this.venue.suspend(VENUE_SUSPEND_FADE_MS);
@@ -374,13 +392,14 @@ export class SoundSystem {
     }
 
     /** 全チャンネルと動画の状態(テストで読む)。動画の音量は、出ていなければ null。 */
-    snapshot(): { audio: AudioContextState; venue: ChannelState; screen: ChannelState; effect: ChannelState; video: { gain: number } | null } {
+    snapshot(): { audio: AudioContextState; venue: ChannelState; screen: ChannelState; effect: ChannelState; video: { gain: number } | null; mix: Record<AudioChannelName | "master", number> } {
         return {
             audio: this.audioState,
             venue: this.venue.state,
             screen: this.screen.state,
             effect: this.effect.state,
             video: this.videoId === null ? null : { gain: this.backend.getElementGain(this.videoId) },
+            mix: this.backend.getMixGains(),
         };
     }
 }

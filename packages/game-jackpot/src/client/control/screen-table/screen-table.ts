@@ -2,16 +2,17 @@
  * ジャックポット画面設定の表(CSV)への対応。画面設定は「画面ごとに1件の JSON」で、表は2つに分ける(`screens.zip` に2つの CSV が入る)。
  *
  * ## screens.csv — 画面ごとに1行。列は固定
- * `画面*, BGM, メンバー抽選BGM, 景品抽選BGM, デモ抽選, デモ回数, メンバー停止秒, 景品停止秒, 参加者の停止, 確変の決め方, 確変の回`
+ * `画面*, BGM, メンバー抽選BGM, 景品抽選BGM, デモ抽選, デモ回数, メンバー停止秒, 景品停止秒, 参加者の停止, 確変の決め方, 確変の回, 景品名表示`
  * - 画面: オープニング / 説明 / デモ抽選 / 本抽選 / 最終結果 / エンディング(1画面1行)。
  * - その画面で使わない列は空欄にする(入っていたらエラー)。使う列:
  *   - オープニング・説明・最終結果・エンディング: BGM
  *   - デモ抽選: BGM・デモ抽選・デモ回数
- *   - 本抽選: メンバー抽選BGM・景品抽選BGM・メンバー停止秒・景品停止秒・参加者の停止・確変の決め方・確変の回
+ *   - 本抽選: メンバー抽選BGM・景品抽選BGM・メンバー停止秒・景品停止秒・参加者の停止・確変の決め方・確変の回・景品名表示
  * - BGM: 音の素材の名前。メンバー抽選BGM・景品抽選BGM: 音の素材の名前を `;` で区切って並べる(どちらも3つまで)。
  *   抽選のたびに設定した中から1曲をランダムに選び、停止が始まるまで流してフェードアウトする(未設定なら無音)。
  * - デモ抽選: あり / なし(空欄は あり)。デモ回数: 1〜3(空欄は 1)。メンバー停止秒・景品停止秒: 2〜15(0.5刻み。空欄は メンバー 3.5 / 景品 4)。
  * - 参加者の停止: 可 / 不可(空欄は 可)。
+ * - 景品名表示(当選発表で景品名を出すか): あり / なし(空欄・列が無いときは あり)。
  * - 確変の決め方: おまかせ / なし / 回を指定(空欄は おまかせ)。確変の回: 「3, 7」のような回の並び。回を指定のときだけ書き、回を指定なら必須。
  *
  * ## pages.csv — オープニング・説明・エンディングに出すページ(項目)。1行1ページ。並び順は行の順
@@ -33,6 +34,7 @@ import type { Header, Row } from "@octopus/table-io";
 import { mimeOfName } from "@octopus/table-io";
 import type { ScreenSettingRecord } from "../../../server/jackpot-api-contract";
 import { DEFAULT_PARTICIPANT_STOP, parseParticipantStop } from "../../model/draw/participant-stop";
+import { DEFAULT_SHOW_PRIZE_NAME, parseShowPrizeName } from "../../model/draw/show-prize-name";
 import { clampMemberStopSec, clampPrizeStopSec, DEFAULT_MEMBER_STOP_SEC, DEFAULT_PRIZE_STOP_SEC, MAX_STOP_SEC, MIN_STOP_SEC } from "../../model/draw/stop-sec";
 import { kakuhenCountWarning, parseKakuhenPlan, parseTimingsText } from "../../model/draw/kakuhen-plan";
 import { MAX_DEMO_ROUNDS, MIN_DEMO_ROUNDS, parseDemoDrawSettings } from "../../model/screen-config/demo-draw-setting";
@@ -63,6 +65,7 @@ export const SCREEN_HEADERS: readonly Header[] = [
   { key: "participantStop", label: "参加者の停止" },
   { key: "kakuhenMode", label: "確変の決め方" },
   { key: "kakuhenTimings", label: "確変の回" },
+  { key: "showPrizeName", label: "景品名表示" },
 ];
 
 /** pages.csv の列(この順に書き出す)。 */
@@ -104,7 +107,7 @@ const COLUMNS_OF: Readonly<Record<ScreenKey, readonly string[]>> = {
   ending: ["bgm"],
   result: ["bgm"],
   demo: ["bgm", "demoDraw", "demoRounds"],
-  main: ["memberBgms", "memberResultBgms", "prizeBgms", "memberStopSec", "prizeStopSec", "participantStop", "kakuhenMode", "kakuhenTimings"],
+  main: ["memberBgms", "memberResultBgms", "prizeBgms", "memberStopSec", "prizeStopSec", "participantStop", "kakuhenMode", "kakuhenTimings", "showPrizeName"],
 };
 const COLUMN_LABEL = new Map(SCREEN_HEADERS.map((h) => [h.key, h.label] as const));
 
@@ -113,6 +116,8 @@ export const DEMO_DRAW_ON = "あり";
 export const DEMO_DRAW_OFF = "なし";
 export const PARTICIPANT_STOP_ON = "可";
 export const PARTICIPANT_STOP_OFF = "不可";
+export const SHOW_PRIZE_NAME_ON = "あり";
+export const SHOW_PRIZE_NAME_OFF = "なし";
 export const KAKUHEN_AUTO = "おまかせ";
 export const KAKUHEN_NONE = "なし";
 export const KAKUHEN_FIXED = "回を指定";
@@ -172,6 +177,7 @@ export function screensToTables(records: readonly ScreenSettingRecord[]): { scre
         row.participantStop = parseParticipantStop(v) ? PARTICIPANT_STOP_ON : PARTICIPANT_STOP_OFF;
         row.kakuhenMode = plan.mode === "auto" ? KAKUHEN_AUTO : plan.mode === "none" ? KAKUHEN_NONE : KAKUHEN_FIXED;
         row.kakuhenTimings = plan.mode === "fixed" ? plan.fixedTimings.join(", ") : "";
+        row.showPrizeName = parseShowPrizeName(v) ? SHOW_PRIZE_NAME_ON : SHOW_PRIZE_NAME_OFF;
         break;
       }
       case "description": {
@@ -332,6 +338,12 @@ export function tablesToScreens(tables: ScreenTables, options: TablesToScreensOp
           else if (same(row.participantStop, PARTICIPANT_STOP_OFF)) participantStop = false;
           else failScreen(i, `参加者の停止は ${PARTICIPANT_STOP_ON}・${PARTICIPANT_STOP_OFF} のどちらかです: ${row.participantStop}`);
         }
+        let showPrizeName = DEFAULT_SHOW_PRIZE_NAME;
+        if (!isBlank(row.showPrizeName)) {
+          if (same(row.showPrizeName, SHOW_PRIZE_NAME_ON)) showPrizeName = true;
+          else if (same(row.showPrizeName, SHOW_PRIZE_NAME_OFF)) showPrizeName = false;
+          else failScreen(i, `景品名表示は ${SHOW_PRIZE_NAME_ON}・${SHOW_PRIZE_NAME_OFF} のどちらかです: ${row.showPrizeName}`);
+        }
         // 確変の決め方 と 確変の回
         let mode: "auto" | "none" | "fixed" = "auto";
         if (!isBlank(row.kakuhenMode)) {
@@ -354,7 +366,7 @@ export function tablesToScreens(tables: ScreenTables, options: TablesToScreensOp
         } else if (!isBlank(row.kakuhenTimings)) {
           failScreen(i, `確変の回は、確変の決め方が「${KAKUHEN_FIXED}」のときだけ書けます(いまは「${mode === "auto" ? KAKUHEN_AUTO : KAKUHEN_NONE}」): ${row.kakuhenTimings}`);
         }
-        parsedScreen.set("main", { memberLotteryBgms, memberResultBgms, prizeLotteryBgms, kakuhenMode: mode, kakuhenFixedTimings: timings, memberStopSec, prizeStopSec, participantStop });
+        parsedScreen.set("main", { memberLotteryBgms, memberResultBgms, prizeLotteryBgms, kakuhenMode: mode, kakuhenFixedTimings: timings, memberStopSec, prizeStopSec, participantStop, showPrizeName });
         break;
       }
       case "result":

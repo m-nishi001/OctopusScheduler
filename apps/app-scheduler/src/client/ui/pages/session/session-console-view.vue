@@ -32,6 +32,8 @@
                     <UiButton size="sm" data-testid="open-host-here" @click="router.push(lobbyPath(sessionId))">この端末をホストにする</UiButton>
                 </p>
 
+                <VolumePanel :connection="connection" :can-send="canSend" :room-data="state.roomState?.data" />
+
                 <!-- 主ボタンは常に1つ。押すと何が起きるかを予告する -->
                 <div v-if="guidance.main" class="console__main" data-testid="next-panel">
                     <UiButton variant="primary" class="console__main-button" :disabled="busyMain || !canSend || !!guidance.main.disabled" :loading="busyMain"
@@ -54,6 +56,14 @@
                         </UiButton>
                         <p class="console__hint" data-testid="back-hint">押すと: {{ guidance.back.hint }}</p>
                     </div>
+                </div>
+
+                <!-- 途中で打ち切る: 進行中・演出中・結果の画面でも、いつでも押せる -->
+                <div class="console__abort">
+                    <UiButton variant="danger" :disabled="busyEvent !== null || !canSend" :loading="busyEvent === 'abort'"
+                        data-testid="abort-event" @click="abortEvent">
+                        イベントを中断
+                    </UiButton>
                 </div>
 
                 <!-- 始める: ワンクリックでイベント開催〜対象の画面まで -->
@@ -216,6 +226,7 @@ import { PageShell, UiButton, toast, useConfirm } from '@octopus/ui-kit';
 import {
     ADVANCE_COMMAND,
     MAX_EVENT_TITLE_LENGTH,
+    PORTAL_EVENT_ABORT,
     PORTAL_EVENT_CLOSE_ENTRY,
     PORTAL_EVENT_END,
     PORTAL_EVENT_NS,
@@ -238,6 +249,7 @@ import type { SessionConnection } from '@octopus/session-hub';
 import { useAuthSession } from '../../../control/auth/auth-session';
 import ConnectionBanner from './components/connection-banner.vue';
 import MediaPanel from './components/media-panel.vue';
+import VolumePanel from './components/volume-panel.vue';
 import { describeHostPresence } from './connection-labels';
 import { describeProgress } from './console-guidance';
 import { enterTriggers, resolveConsoleKey } from './console-keys';
@@ -261,7 +273,7 @@ const { busy: busyPath, run: runPath } = useBusy<string>(reportError);
 const { busy: mainKey, run: runMainOrBack } = useBusy<'main' | 'back'>(reportError);
 const busyMain = computed(() => mainKey.value !== null);
 const { busy: busyStart, run: runStart } = useBusy<'quiz' | 'jackpot' | 'entry'>(reportError);
-const { busy: busyEvent, run: runEvent } = useBusy<'start' | 'end'>(reportError);
+const { busy: busyEvent, run: runEvent } = useBusy<'start' | 'end' | 'abort'>(reportError);
 const { busy: busyEntry, run: runEntry } = useBusy<'openEntry' | 'closeEntry'>(reportError);
 const { busy: busyPool, run: runPool } = useBusy<DrawPool>(reportError);
 const { busy: busyRemove, run: runRemove } = useBusy<string>(reportError);
@@ -533,6 +545,21 @@ const sendPool = (mode: DrawPool) =>
         await connection.issue(PORTAL_EVENT_NS, PORTAL_EVENT_SET_POOL, { mode });
     });
 
+/** 進行中のクイズ・抽選を打ち切って、会場の画面をロビーへ戻す。結果などのデータは消さない。 */
+async function abortEvent() {
+    if (busyEvent.value !== null) return;
+    const ok = await confirm({
+        title: 'イベントを中断しますか?',
+        message: '会場の画面は、進行中の演出を打ち切ってロビーに戻ります。イベントとエントリー受付は終わります。抽選の結果などのデータは消えません。続けますか?',
+        confirmLabel: '中断する',
+        danger: true,
+    });
+    if (!ok) return;
+    await runEvent('abort', async () => {
+        await connection.issue(PORTAL_EVENT_NS, PORTAL_EVENT_ABORT);
+    });
+}
+
 const startEvent = () => sendEvent('start');
 const endEvent = () => sendEvent('end');
 
@@ -594,6 +621,7 @@ onUnmounted(() => {
 .console__sub.is-warn { color: #ffb300; opacity: 1; }
 .console__warn { margin: 0; padding: 8px 12px; border-radius: 8px; background: rgba(255, 179, 0, 0.15); color: #ffd54f; }
 .console__error { margin: 0; color: #ff8a80; }
+.console__abort { display: flex; justify-content: flex-end; }
 .console__main { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .console__skip { display: flex; flex-direction: column; gap: 6px; align-items: stretch; margin-top: 8px; }
 .console__back { display: flex; flex-direction: column; gap: 6px; align-items: stretch; margin-top: 4px; }

@@ -1,4 +1,5 @@
 import { container } from "tsyringe";
+import { nextTick } from "vue";
 import { START_LOCATION, type Router } from "vue-router";
 import {
   HostAgent,
@@ -16,6 +17,7 @@ import { registerEventHost } from "./event-host";
 import { registerMediaCommands } from "../media/host-media-commands";
 import { registerMediaSyncPublisher } from "../media/media-sync-publisher";
 import { registerPlaybackPublisher } from "../media/playback-publisher";
+import { registerAudioVolumeSync } from "../media/audio-volume-sync";
 import { prepareHostData } from "./prepare-host-data";
 
 /** 管理端末の `session.navigate` で受け取るペイロード。 */
@@ -56,13 +58,14 @@ function defaultDeps(): HostAgentSetupDeps {
  *   - 管理端末からの画面遷移コマンド(`session.navigate`)を実行する。許可リスト外のパスは
  *     ホスト側で必ず拒否する(管理画面を投影画面に開かせない)
  *   - 管理端末の音楽・スクリーンの指示(`media.*`)を受け、ホストで再生・表示する。素材の一覧の差(アップロード前の素材)と再生の失敗は、状態 `media` として公開する
- *   - 管理端末のイベント開始/終了(`event.*`)を受け、参加者ポータルに出すイベントを公開する
+ *   - 管理端末のイベント開始/終了/中断(`event.*`)を受け、参加者ポータルに出すイベントを公開する(中断はロビーへ戻す)
  *   - ゲーム以外の画面からゲームの画面へ入るとき、開始前の画面を覚え、背景BGMを一時停止する。
  *     ゲームの終了画面からゲーム以外の画面(開始前の画面。無ければロビー)へ戻ったら、エントリー受付を締め切ってイベントを終了する(運営の手動操作を不要にする)。
  *     終了画面に入った時点では終了しない(クイズの順位発表はイベントとクイズの状態が生きている間に行う)
  *   - ゲームを出たら(終了画面を通らなくても)、BGMを止めた位置から再開し、覚えた画面は捨てる
  *   - expectedPath 付きのコマンドは、ホストの現在の画面と違えば破棄する(古い画面を見て押された主ボタンの取り違え防止)
  *   - 鳴っている曲を、状態 `playback` として公開する(曲が変わったときと、ホストとして入室したとき)
+ *   - 公開された音量(状態 `audio`)を、音の中心に反映する
  *   - 画面遷移のたびに、いまの画面(`session.path`)を状態として公開する
  */
 export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaultDeps()): HostAgent {
@@ -87,8 +90,15 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
     await router.push(path);
   }, null);
 
-  // 参加者ポータルに出すイベント(管理端末の `event.start` / `event.end`)
-  registerEventHost(agent);
+  // 参加者ポータルに出すイベント(管理端末の `event.start` / `event.end` / `event.abort`)
+  registerEventHost(agent, {
+    leaveToLobby: async () => {
+      const lobby = agent.lobbyPath;
+      if (!lobby) return;
+      await router.push(lobby);
+      await nextTick(); // 離れた画面の後片付け(タイマー・音・公開の取り下げ)が済むまで待つ
+    },
+  });
 
   // 管理端末の音楽・スクリーンの指示(`media.*`)。再生できなかったら、管理端末へ知らせる。
   // あわせて、ホストの素材の一覧とサーバーの一覧の差(アップロード前の素材など)を公開する。
@@ -96,6 +106,8 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
   registerMediaCommands(agent, undefined, mediaSync.reportFailure);
   // ホストが実際に鳴らしている曲を、状態 `playback` として公開する(管理端末の「いま流れているもの」)。映っている画面は、下の `session.path` から導く。
   registerPlaybackPublisher(agent, () => container.resolve(AudioControl));
+  // 会場の音量は、公開された状態 `audio` を見て反映する(反映する道はこれ1本)
+  registerAudioVolumeSync(agent, () => (container.isRegistered(SoundSystemToken) ? container.resolve<SoundSystem>(SoundSystemToken) : null));
 
   router.afterEach((to, from) => {
     if (!agent.active) return; // プレビューなど、ホストとして接続していないときは何もしない
