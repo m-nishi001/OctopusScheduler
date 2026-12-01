@@ -229,11 +229,32 @@ describe("通し抽選: 確変にする回の計画", () => {
     return { draws: flags.flatMap((f, i) => (f ? [i + 1] : [])), reserved: (await store.plan())!.reservedPrizeIds.length - (await store.results()).filter((r) => r.isKakuhen).length };
   };
 
-  it("計画を渡さなければ、確変対応ありの景品の数だけ、景品の真ん中あたりで続けて確変になる(2件なら5,6回目)", async () => {
-    expect((await kakuhenDraws(10)).draws).toEqual([5, 6]);
-    expect((await kakuhenDraws(10, undefined, 3)).draws).toEqual([4, 5, 6]);
-    expect((await kakuhenDraws(10, undefined, 1)).draws).toEqual([5]);
+  it("計画を渡さなければ、確変対応ありの景品の数だけ、ランダムな回が確変になる(保存した予定どおり)", async () => {
+    for (const on of [1, 2, 3]) {
+      const { service, prizes, initializer } = build(13, 10, undefined, undefined, (i) => i < on);
+      const plan = await initializer.initialize(prizes as never);
+      expect(plan.kakuhenTimings).toHaveLength(on);
+      const draws: number[] = [];
+      for (let i = 0; i < 10; i++) {
+        if ((await service.executeDraw({ memberRequestCount: 10, prizeRequestCount: 8 })).prizeRes.isKakuhen) draws.push(i + 1);
+      }
+      expect(draws).toEqual(plan.kakuhenTimings);
+    }
     expect((await kakuhenDraws(5, undefined, 5)).draws).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("おまかせは、当選対象でない景品の数を回に数えない(引かれない回を確変に選ばない)", async () => {
+    // 乱数を最大に寄せ、選べる回のうち最後の回が選ばれるようにする
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.999999);
+    try {
+      const { prizes, initializer } = build(13, 10, undefined, undefined, (i) => i < 2);
+      const withDecoys = prizes.map((p, i) => (i >= 6 ? { ...p, drawable: false } : p));
+      const plan = await initializer.initialize(withDecoys as never);
+      expect(plan.kakuhenTimings).toHaveLength(2);
+      expect(Math.max(...(plan.kakuhenTimings ?? []))).toBe(6);
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it("確変対応ありの景品が0件なら、確変なし", async () => {
@@ -284,7 +305,7 @@ describe("通し抽選: 確変にする回の計画", () => {
       const on = Math.max(1, Math.floor(prizeCount / 3));
       const { service, prizes, initializer } = build(prizeCount + 2, prizeCount, undefined, undefined, (i) => i % 3 === 0 && i / 3 < on);
       const isOn = new Set(prizes.filter((p) => p.kakuhen).map((p) => p.id));
-      await initializer.initialize(prizes as never);
+      const plan = await initializer.initialize(prizes as never);
       const kakuhenTurns: number[] = [];
       for (let i = 0; i < prizeCount; i++) {
         const { prizeRes, result } = await service.executeDraw({ memberRequestCount: 10, prizeRequestCount: 8 });
@@ -292,7 +313,7 @@ describe("通し抽選: 確変にする回の計画", () => {
         if (prizeRes.isKakuhen) kakuhenTurns.push(i + 1);
       }
       expect(kakuhenTurns).toHaveLength(Math.min(isOn.size, prizeCount));
-      kakuhenTurns.forEach((t, i) => i > 0 && expect(t).toBe(kakuhenTurns[i - 1] + 1)); // 連続
+      expect(kakuhenTurns).toEqual(plan.kakuhenTimings);
     }
   });
 

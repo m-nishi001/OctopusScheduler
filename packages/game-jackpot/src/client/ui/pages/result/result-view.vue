@@ -5,7 +5,7 @@
       <div class="jp-rays" aria-hidden="true"></div>
       <h2 class="result-title jp-gold-text">抽選結果</h2>
       <p v-if="winners.length === 0" class="result-empty" data-testid="result-empty">まだ当選者はいません</p>
-      <ul v-else class="jp-winner-list" data-testid="result-list">
+      <ul v-else ref="listElement" class="jp-winner-list" :style="gridStyle" data-testid="result-list">
         <li v-for="winner in winners" :key="winner.id" :class="winnerClass(winner)">
           <img v-if="winner.photo" :src="winner.photo" class="winner-photo" alt="" />
           <span v-else class="winner-photo winner-initial" aria-hidden="true">{{ initialOf(winner.name) }}</span>
@@ -28,7 +28,7 @@
 </template>
 
 <script lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { DrawStoreProvider } from '@control/draw/draw-store-provider';
 import MainLayout from '../common/main-layout.vue';
 import Loader from '../common/loader.vue';
@@ -37,6 +37,7 @@ import { useJackpotSession } from '../../composables/use-jackpot-session';
 import { useJackpotFinale } from '../../composables/use-jackpot-finale';
 import { container } from 'tsyringe';
 import { pickRankWinners } from './rank-winners';
+import { computeResultGridLayout, RESULT_LINE_HEIGHT } from './result-grid-layout';
 import { ScreenSettingsService } from '@control/screen-config/screen-settings-service';
 import { MemberPhotoCache } from '@octopus/accounts';
 import { nextScreen, SCREEN_PATH } from '@model/screen-flow';
@@ -103,6 +104,34 @@ export default {
       clearTimeout(leaveTimer);
     });
 
+    // 当選者の全員を1画面に収める。見出しや注記を除いた一覧の枠の大きさを測り、列の数とカード・文字の大きさを決める
+    const listElement = ref<HTMLElement | null>(null);
+    const listArea = ref({ width: window.innerWidth, height: window.innerHeight });
+    const listObserver = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0 && rect.height > 0) listArea.value = { width: rect.width, height: rect.height };
+    });
+    watch(listElement, (element) => {
+      listObserver.disconnect();
+      if (element) listObserver.observe(element);
+    });
+    onUnmounted(() => listObserver.disconnect());
+
+    const gridStyle = computed(() => {
+      const layout = computeResultGridLayout(winners.value.length, listArea.value.width, listArea.value.height);
+      return {
+        '--grid-cols': String(layout.cols),
+        '--grid-gap': `${layout.gap}px`,
+        '--card-height': `${layout.cardHeight}px`,
+        '--card-pad': `${layout.cardPad}px`,
+        '--card-border': `${layout.cardBorder}px`,
+        '--photo-size': `${layout.photoSize}px`,
+        '--name-size': `${layout.nameSize}px`,
+        '--prize-size': `${layout.prizeSize}px`,
+        '--line-height': String(RESULT_LINE_HEIGHT),
+      };
+    });
+
     const winnerClass = (winner: any) => {
       if (specialWinner.value && winner.id === specialWinner.value.id) return 'jp-winner-item special';
       if (lowestWinner.value && winner.id === lowestWinner.value.id) return 'jp-winner-item lowest';
@@ -111,7 +140,7 @@ export default {
 
     const initialOf = (name: string) => Array.from(name ?? '')[0] ?? '?';
 
-    return { isLoading, winners, specialWinner, lowestWinner, fadeOut, winnerClass, initialOf };
+    return { isLoading, winners, specialWinner, lowestWinner, fadeOut, winnerClass, initialOf, listElement, gridStyle };
   },
 };
 </script>
@@ -120,9 +149,9 @@ export default {
 .result-content {
   position: relative;
   width: 100%;
-  min-height: 100vh;
+  height: 100vh;
   box-sizing: border-box;
-  padding: 32px 48px;
+  padding: 2.5vh 3vw;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -136,8 +165,9 @@ export default {
 }
 
 .result-title {
-  margin: 0 0 24px;
-  font-size: clamp(2.2rem, 5vw, 4rem);
+  margin: 0 0 1.5vh;
+  font-size: clamp(1.6rem, min(5vw, 6.5vh), 4rem);
+  line-height: 1.2;
   font-weight: 900;
   letter-spacing: 0.3em;
   text-indent: 0.3em;
@@ -150,43 +180,46 @@ export default {
   opacity: 0.8;
 }
 
-/* 当選者の数が多くても画面いっぱいに並べ、はみ出す分だけ一覧の中でスクロールする */
+/* 見出しと注記を除いた残り全部を一覧の枠にする。列の数と大きさは result-grid-layout.ts で、全員が収まるように決める */
 .jp-winner-list {
   list-style: none;
   padding: 8px;
-  margin: 0 0 16px;
+  margin: 0 0 1vh;
   width: 100%;
-  max-width: 1600px;
-  flex: 1 1 auto;
+  box-sizing: border-box;
+  flex: 1 1 0;
   min-height: 0;
-  max-height: calc(100vh - 260px);
-  overflow-y: auto;
+  overflow: hidden;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 14px;
-  align-content: start;
+  grid-template-columns: repeat(var(--grid-cols), minmax(0, 1fr));
+  grid-auto-rows: var(--card-height);
+  gap: var(--grid-gap);
+  align-content: center;
 }
 
 .jp-winner-item {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--card-pad);
   min-width: 0;
-  padding: 12px 18px;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: var(--card-pad) calc(var(--card-pad) + 4px);
   border-radius: 16px;
-  border: 2px solid rgba(255, 213, 74, 0.55);
+  border: var(--card-border) solid rgba(255, 213, 74, 0.55);
   background: linear-gradient(135deg, rgba(110, 10, 26, 0.85), rgba(18, 5, 8, 0.9));
   color: var(--jp-text);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
 }
 
 .winner-photo {
-  flex: 0 0 56px;
-  width: 56px;
-  height: 56px;
+  flex: 0 0 var(--photo-size);
+  width: var(--photo-size);
+  height: var(--photo-size);
+  box-sizing: border-box;
   border-radius: 50%;
   object-fit: cover;
-  border: 3px solid var(--jp-gold);
+  border: var(--card-border) solid var(--jp-gold);
 }
 
 .winner-initial {
@@ -194,7 +227,8 @@ export default {
   place-items: center;
   background: var(--jp-red-deep);
   color: var(--jp-gold-light);
-  font-size: 1.5rem;
+  font-size: calc(var(--photo-size) * 0.45);
+  line-height: 1;
   font-weight: 900;
 }
 
@@ -204,18 +238,23 @@ export default {
   min-width: 0;
 }
 
+.winner-name,
+.winner-prize {
+  line-height: var(--line-height);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .winner-name {
-  font-size: 1.3rem;
+  font-size: var(--name-size);
   font-weight: 800;
-  overflow-wrap: anywhere;
 }
 
 .winner-prize {
-  margin-top: 2px;
   color: var(--jp-gold);
-  font-size: 1.05rem;
+  font-size: var(--prize-size);
   font-weight: 700;
-  overflow-wrap: anywhere;
 }
 
 /* 最高ランク / 最低ランクの景品の当選者は金・銀で目立たせる */
@@ -246,7 +285,7 @@ export default {
 }
 
 .result-hint {
-  margin: 8px 0 0;
+  margin: 0;
   color: var(--jp-gold-light);
   opacity: 0.8;
   font-weight: 700;
