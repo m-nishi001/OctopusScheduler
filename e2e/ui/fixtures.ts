@@ -273,6 +273,24 @@ export async function seedRecord(page: Page, dbName: string, storeName: string, 
   await seedStore(page, dbName, storeName, [{ id: "record", value: { data, updatedAt: Date.now() } }]);
 }
 
+/**
+ * サーバーのファイル置き場に1件上げる(管理者として)。送り方は実行環境ごとに違う(アプリの api-client と同じ)。
+ * Cloudflare はバイナリの `PUT /blobs/<module>/<hash>`、GAS は /rpc に base64 のデータURL。
+ */
+export async function putServerBlob(
+  request: APIRequestContext,
+  route: { module: string; gasPut: string },
+  blob: { hash: string; mime: string; body: Buffer }
+): Promise<void> {
+  if (isGas) {
+    await adminRpc(request, route.gasPut, { hash: blob.hash, dataUrl: `data:${blob.mime};base64,${blob.body.toString("base64")}` });
+    return;
+  }
+  const path = `/blobs/${route.module}/${blob.hash}`;
+  const res = await request.put(path, { headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": blob.mime }, data: blob.body });
+  if (res.status() !== 204) throw new Error(`PUT ${path}: ${res.status()} ${await res.text()}`);
+}
+
 /** サーバーのクイズのレコード(`{ version, data }`)。まだ無ければ版 0。 */
 export async function readServerQuizRecord<T = { quizzes: unknown[]; media: Record<string, unknown> }>(
   request: APIRequestContext
@@ -297,11 +315,7 @@ export async function seedQuizzes(page: Page, quizzes: unknown[], images: Array<
   for (const img of images) {
     const hash = createHash("sha256").update(img.body).digest("hex").slice(0, 32);
     media[img.name] = { hash, mime: img.mime, size: img.body.length };
-    const res = await page.request.put(`/blobs/quiz-game/${hash}`, {
-      headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": img.mime },
-      data: img.body,
-    });
-    if (!res.ok()) throw new Error(`PUT quiz blob: ${res.status()}`);
+    await putServerBlob(page.request, { module: "quiz-game", gasPut: "quizGame_putBlob" }, { hash, mime: img.mime, body: img.body });
   }
   await saveServerQuizRecord(page.request, { quizzes, media });
 }

@@ -178,6 +178,20 @@ describe("ServerRecord.commit(サーバーが正の保存)", () => {
     expect(await server.data()).toHaveLength(1);
   });
 
+  it("サーバーに保存できたら、端末への反映に失敗しても成功とする(次の pull で揃う)", async () => {
+    const d = makeDevice(server);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(d.local, "put").mockRejectedValueOnce(new Error("quota exceeded"));
+    const saved = await d.record.commit(add({ id: "a", v: "1", hash: H }), { added: new Map([[H, new Blob(["x"])]]) });
+    expect(saved.version).toBe(1);
+    expect(await server.data()).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+    await d.record.pull();
+    expect(await d.record.cached()).toEqual(saved);
+    expect(await d.local.has(H)).toBe(true);
+  });
+
   it("変化が無い保存は、書かずに成功する", async () => {
     const d = makeDevice(server);
     await d.record.commit(add({ id: "a", v: "1" }));
@@ -224,6 +238,23 @@ describe("ServerRecord.pull と控え", () => {
     expect(server.remote.read).toHaveBeenCalledTimes(1);
     expect(await d.local.has(H)).toBe(true);
     await d.record.pull();
+    expect(changed).toEqual([d.kind]);
+    eventBus.off("records:changed", listen);
+  });
+
+  it("readLatest はサーバーの最新を返して控えに入れ、ファイルは取らない。変わったときだけ通知する", async () => {
+    const writer = makeDevice(server);
+    await writer.record.commit(add({ id: "a", v: "1", hash: H }), { added: new Map([[H, new Blob(["x"])]]) });
+    const d = makeDevice(server);
+    const changed: string[] = [];
+    const listen = (e: { kind: string }) => changed.push(e.kind);
+    eventBus.on("records:changed", listen);
+    const expected = { version: 1, data: [{ id: "a", v: "1", hash: H }] };
+    expect(await d.record.readLatest()).toEqual(expected);
+    expect(await d.record.readLatest()).toEqual(expected);
+    expect(await d.record.cached()).toEqual(expected);
+    expect(await d.local.has(H)).toBe(false);
+    expect(server.blobs.get).not.toHaveBeenCalled();
     expect(changed).toEqual([d.kind]);
     eventBus.off("records:changed", listen);
   });
