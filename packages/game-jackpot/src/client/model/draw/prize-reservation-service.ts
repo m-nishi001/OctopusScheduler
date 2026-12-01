@@ -16,7 +16,7 @@ export class PrizeReservationService {
 
   /**
    * 確変にする回（何回目の抽選か。1始まり、小さい順）を決める。
-   * おまかせ（既定）は景品の数の真ん中あたりで、`kakuhenCount`（確変対応ONの景品の数）回だけ続けて確変にする。
+   * おまかせ（既定）は全部の回から、`kakuhenCount`（確変対応ONの景品の数）回を重複なく同じ確率で選ぶ（続けても、最初や最後の回でもよい）。
    * 回数が景品の数以上なら全部の回（景品の数まで）。指定（fixed）は指定した回（範囲外は除く）で、`kakuhenCount` は使わない。
    * `kakuhenCount` を省くと2回。
    */
@@ -25,9 +25,17 @@ export class PrizeReservationService {
     if (plan.mode === "fixed") return usableKakuhenTimings(plan.fixedTimings, totalPrizes);
     const count = Math.min(Math.max(0, Math.floor(kakuhenCount)), Math.max(0, totalPrizes));
     if (count === 0) return [];
-    // 続けてcount回を真ん中に置く。count=2 なら、景品が5件で[2,3]、10件で[5,6]
-    const start = Math.floor((totalPrizes - count) / 2) + 1;
-    return Array.from({ length: count }, (_, i) => start + i);
+    return this.pickTurns(totalPrizes, count).sort((a, b) => a - b);
+  }
+
+  /** 1〜`totalPrizes` から `count` 個を、重複なく同じ確率で選ぶ（先頭 `count` 個だけの Fisher-Yates）。 */
+  private pickTurns(totalPrizes: number, count: number): number[] {
+    const turns = Array.from({ length: totalPrizes }, (_, i) => i + 1);
+    for (let i = 0; i < count; i++) {
+      const j = i + this.rand.nextInt(turns.length - i);
+      [turns[i], turns[j]] = [turns[j], turns[i]];
+    }
+    return turns.slice(0, count);
   }
 
   private createPool(reservedCount: number, prizes: Prize[]) {

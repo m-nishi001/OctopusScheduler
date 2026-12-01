@@ -86,7 +86,7 @@
                 <div class="config-item">
                     <label>確変の決め方</label>
                     <select v-model="kakuhenMode" class="admin-input" data-testid="kakuhen-mode">
-                        <option value="auto">おまかせ（景品の真ん中あたりで、確変対応ありの景品の数だけ続けて）</option>
+                        <option value="auto">おまかせ（確変対応ありの景品の数だけ、ランダムな回で発生）</option>
                         <option value="none">なし（確変を起こさない。確変対応ありの景品も通常の演出で当たる）</option>
                         <option value="fixed">回を指定</option>
                     </select>
