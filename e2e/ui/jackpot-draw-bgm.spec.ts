@@ -35,7 +35,7 @@ test.afterAll(async ({ request }) => {
 });
 
 /** 画面設定(screens.zip)の本抽選の行。列は screens.csv の並び。 */
-const SCREENS_HEADER = "画面,BGM,メンバー抽選BGM,メンバー結果BGM,景品抽選BGM,デモ抽選,デモ回数,メンバー停止秒,景品停止秒,参加者の停止,確変の決め方,確変の回";
+const SCREENS_HEADER = "画面,BGM,メンバー抽選BGM,メンバー結果BGM,景品抽選BGM,デモ抽選,デモ回数,メンバー停止秒,景品停止秒,参加者の停止,確変の決め方,確変の回,景品名表示";
 const zipOf = (mainRow: string) => ({
   name: "screens.zip",
   mimeType: "application/zip",
@@ -118,7 +118,7 @@ for (const kind of ["roulette", "slot"] as const) {
       await page.reload();
       await expect(page.getByTestId("table-export")).toBeVisible();
       await page.getByTestId("table-import-open").click();
-      await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,${MEMBER_BGM},${RESULT_BGM},${PRIZE_BGM},,,,,,なし,`));
+      await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,${MEMBER_BGM},${RESULT_BGM},${PRIZE_BGM},,,,,,なし,,`));
       await page.getByRole("dialog").getByRole("button", { name: "取り込む" }).click();
       await expect(page.getByTestId("table-import-result")).toBeVisible({ timeout: 60_000 });
     });
@@ -181,7 +181,7 @@ test("@motion 結果BGMが空なら、メンバー抽選BGM・景品抽選BGMは
     await page.reload();
     await expect(page.getByTestId("table-export")).toBeVisible();
     await page.getByTestId("table-import-open").click();
-    await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,${MEMBER_BGM},,${PRIZE_BGM},,,${STOP_SEC},${STOP_SEC},,なし,`));
+    await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,${MEMBER_BGM},,${PRIZE_BGM},,,${STOP_SEC},${STOP_SEC},,なし,,`));
     await page.getByRole("dialog").getByRole("button", { name: "取り込む" }).click();
     await expect(page.getByTestId("table-import-result")).toBeVisible({ timeout: 60_000 });
   });
@@ -284,7 +284,7 @@ test("@motion 音の play() が終わらない(自動再生が止められるな
       await page.reload();
       await expect(page.getByTestId("table-export")).toBeVisible();
       await page.getByTestId("table-import-open").click();
-      await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,${MEMBER_BGM},${RESULT_BGM},${PRIZE_BGM},,,,,,なし,`));
+      await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,${MEMBER_BGM},${RESULT_BGM},${PRIZE_BGM},,,,,,なし,,`));
       await page.getByRole("dialog").getByRole("button", { name: "取り込む" }).click();
       await expect(page.getByTestId("table-import-result")).toBeVisible({ timeout: 60_000 });
     },
@@ -353,7 +353,7 @@ test("@motion 確変: 利用者が止めるダミー抽選だけ景品抽選BGM�
     await page.reload();
     await expect(page.getByTestId("table-export")).toBeVisible();
     await page.getByTestId("table-import-open").click();
-    await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,,,${PRIZE_BGM},,,2,3,,,`));
+    await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,,,${PRIZE_BGM},,,2,3,,,,`));
     await page.getByRole("dialog").getByRole("button", { name: "取り込む" }).click();
     await expect(page.getByTestId("table-import-result")).toBeVisible({ timeout: 60_000 });
   });

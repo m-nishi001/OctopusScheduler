@@ -21,7 +21,7 @@ const ALL: ScreenSettingRecord[] = [
   }),
   rec("description", "description-screen-settings", { bgm: "", pages: [{ kind: "テキスト", text: "説明" }, { kind: "画像", image: "pic.png" }] }),
   rec("demo", "demo-screen-settings", { enabled: false, rounds: 2, bgm: "a.mp3" }),
-  rec("main", "main-screen-settings", { memberLotteryBgms: ["a.mp3", "b.mp3"], memberResultBgms: ["r.mp3"], prizeLotteryBgms: ["o.mp3"], kakuhenMode: "fixed", kakuhenFixedTimings: [3, 7], memberStopSec: 5, prizeStopSec: 6, participantStop: false }),
+  rec("main", "main-screen-settings", { memberLotteryBgms: ["a.mp3", "b.mp3"], memberResultBgms: ["r.mp3"], prizeLotteryBgms: ["o.mp3"], kakuhenMode: "fixed", kakuhenFixedTimings: [3, 7], memberStopSec: 5, prizeStopSec: 6, participantStop: false, showPrizeName: false }),
   rec("result", "result-screen-settings", { resultBgm: "b.mp3" }),
   rec("ending", "ending-screen-settings", { bgm: "", items: [] }),
 ];
@@ -33,7 +33,7 @@ describe("画面設定 -> 2つの表", () => {
       { screen: "オープニング", bgm: "o.mp3" },
       { screen: "説明", bgm: "" },
       { screen: "デモ抽選", bgm: "a.mp3", demoDraw: "なし", demoRounds: "2" },
-      { screen: "本抽選", memberBgms: "a.mp3;b.mp3", memberResultBgms: "r.mp3", prizeBgms: "o.mp3", memberStopSec: "5", prizeStopSec: "6", participantStop: "不可", kakuhenMode: "回を指定", kakuhenTimings: "3, 7" },
+      { screen: "本抽選", memberBgms: "a.mp3;b.mp3", memberResultBgms: "r.mp3", prizeBgms: "o.mp3", memberStopSec: "5", prizeStopSec: "6", participantStop: "不可", kakuhenMode: "回を指定", kakuhenTimings: "3, 7", showPrizeName: "なし" },
       { screen: "最終結果", bgm: "b.mp3" },
       { screen: "エンディング", bgm: "" },
     ]);
@@ -71,7 +71,7 @@ describe("書き出し -> 取り込み(往復)", () => {
     expect(again.screens.map((r) => rowText(SCREEN_HEADERS, r))).toEqual(t.screens.map((r) => rowText(SCREEN_HEADERS, r)));
     expect(again.pages.map((r) => rowText(PAGE_HEADERS, r))).toEqual(t.pages.map((r) => rowText(PAGE_HEADERS, r)));
     expect(back.records.map((r) => r.settingName)).toEqual(ALL.map((r) => r.settingName));
-    expect(valueOf(back.records, "main-screen-settings")).toEqual({ memberLotteryBgms: ["a.mp3", "b.mp3"], memberResultBgms: ["r.mp3"], prizeLotteryBgms: ["o.mp3"], kakuhenMode: "fixed", kakuhenFixedTimings: [3, 7], memberStopSec: 5, prizeStopSec: 6, participantStop: false });
+    expect(valueOf(back.records, "main-screen-settings")).toEqual({ memberLotteryBgms: ["a.mp3", "b.mp3"], memberResultBgms: ["r.mp3"], prizeLotteryBgms: ["o.mp3"], kakuhenMode: "fixed", kakuhenFixedTimings: [3, 7], memberStopSec: 5, prizeStopSec: 6, participantStop: false, showPrizeName: false });
     expect(valueOf(back.records, "demo-screen-settings")).toEqual({ enabled: false, rounds: 2, bgm: "a.mp3" });
   });
 
@@ -86,7 +86,7 @@ describe("書き出し -> 取り込み(往復)", () => {
     expect(records).toHaveLength(1);
     expect(valueOf(records, "demo-screen-settings")).toEqual({ enabled: true, rounds: 3, bgm: "" });
     const main = toScreens([{ screen: "本抽選", kakuhenMode: "おまかせ" }], null).records[0];
-    expect(JSON.parse(main.settingValue)).toEqual({ memberLotteryBgms: [], memberResultBgms: [], prizeLotteryBgms: [], kakuhenMode: "auto", kakuhenFixedTimings: [], memberStopSec: 3.5, prizeStopSec: 4, participantStop: true });
+    expect(JSON.parse(main.settingValue)).toEqual({ memberLotteryBgms: [], memberResultBgms: [], prizeLotteryBgms: [], kakuhenMode: "auto", kakuhenFixedTimings: [], memberStopSec: 3.5, prizeStopSec: 4, participantStop: true, showPrizeName: true });
   });
 });
 
@@ -177,6 +177,16 @@ describe("screens.csv のエラー", () => {
     expect(stopOf("TRUE").screenErrors[0]).toContain("可・不可");
   });
 
+  it("景品名表示は あり・なし。空欄・列なしは あり", () => {
+    const showOf = (row: Row) => toScreens([{ screen: "本抽選", ...row }]);
+    expect(valueOf(showOf({ showPrizeName: "あり" }).records, "main-screen-settings").showPrizeName).toBe(true);
+    expect(valueOf(showOf({ showPrizeName: "なし" }).records, "main-screen-settings").showPrizeName).toBe(false);
+    expect(valueOf(showOf({ showPrizeName: "" }).records, "main-screen-settings").showPrizeName).toBe(true);
+    expect(valueOf(showOf({}).records, "main-screen-settings").showPrizeName).toBe(true);
+    expect(showOf({ showPrizeName: "TRUE" }).screenErrors[0]).toContain("あり・なし");
+    expect(errorsOf([{ screen: "オープニング", showPrizeName: "なし" }])[0]).toContain("景品名表示");
+  });
+
   it("メンバー停止秒・景品停止秒は それぞれ 2〜15(空欄は既定)", () => {
     expect(errorsOf([{ screen: "本抽選", memberStopSec: "99" }])[0]).toContain("メンバー停止秒は2〜15");
     expect(errorsOf([{ screen: "本抽選", prizeStopSec: "1" }])[0]).toContain("景品停止秒は2〜15");
@@ -203,7 +213,7 @@ describe("screens.csv のエラー", () => {
   });
 
   it("screens.csv の列の並び(メンバー抽選BGM の直後に メンバー結果BGM・景品抽選BGM、メンバー停止秒・景品停止秒)", () => {
-    expect(SCREEN_HEADERS.map((h) => h.label).join(",")).toBe("画面,BGM,メンバー抽選BGM,メンバー結果BGM,景品抽選BGM,デモ抽選,デモ回数,メンバー停止秒,景品停止秒,参加者の停止,確変の決め方,確変の回");
+    expect(SCREEN_HEADERS.map((h) => h.label).join(",")).toBe("画面,BGM,メンバー抽選BGM,メンバー結果BGM,景品抽選BGM,デモ抽選,デモ回数,メンバー停止秒,景品停止秒,参加者の停止,確変の決め方,確変の回,景品名表示");
   });
 
   it("確変の決め方: おまかせ・なし・回を指定だけ。回は 回を指定 のときだけ書け、回を指定なら必須", () => {

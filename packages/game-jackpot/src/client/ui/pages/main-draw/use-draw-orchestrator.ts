@@ -7,6 +7,7 @@ import { JackpotRepository } from "@model/jackpot-repository";
 import { MemberRepository } from "@model/member/member-repository";
 import { ScreenSettingsService } from "@control/screen-config/screen-settings-service";
 import { parseParticipantStop, DEFAULT_PARTICIPANT_STOP } from "@model/draw/participant-stop";
+import { parseShowPrizeName, DEFAULT_SHOW_PRIZE_NAME } from "@model/draw/show-prize-name";
 import { parseMemberStopSec, parsePrizeStopSec, DEFAULT_MEMBER_STOP_SEC, DEFAULT_PRIZE_STOP_SEC } from "@model/draw/stop-sec";
 import { parseKakuhenPlan, AUTO_KAKUHEN_PLAN, type KakuhenPlan } from "@model/draw/kakuhen-plan";
 import { parseDemoDrawSettings, DEFAULT_DEMO_DRAW } from "@model/screen-config/demo-draw-setting";
@@ -421,6 +422,8 @@ export function useDrawOrchestrator() {
   // onUnmountedを登録するため、必ずonMountedの外(setup()の同期実行中)で呼び出す。
   /** 本抽選画面設定「参加者が景品ルーレットを止めることができる」。設定を読み込むまでは既定(止められる)。 */
   let participantStop = DEFAULT_PARTICIPANT_STOP;
+  /** 本抽選画面設定「当選発表で景品名を表示する」。 */
+  const showPrizeName = ref(DEFAULT_SHOW_PRIZE_NAME);
   let flow: DrawFlowController;
   const advance = () => void flow.advance();
   const position = computed(() => ({ queuedStepId: queue.nextStepId }));
@@ -505,6 +508,7 @@ export function useDrawOrchestrator() {
       ctx.memberStopSec = parseMemberStopSec(mainSettings);
       ctx.prizeStopSec = parsePrizeStopSec(mainSettings);
       participantStop = parseParticipantStop(mainSettings);
+      showPrizeName.value = parseShowPrizeName(mainSettings);
       if (isDemoDraw) {
         const demo = parseDemoDrawSettings(await container.resolve(ScreenSettingsService).fetchScreenSetting("demo", "demo-screen-settings"));
         if (disposed) return;
@@ -571,6 +575,7 @@ export function useDrawOrchestrator() {
     selectedPrize,
     currentPrizeComponent,
     showPrizeWinningDialog,
+    showPrizeName,
     showHalfRemainingDialog,
     endReason,
     eligibleMembers,
