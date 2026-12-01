@@ -89,6 +89,7 @@ describe("副ホスト(mirror)", () => {
     await mirrorAgent.revealJackpotDraw("d");
     await mirrorAgent.skipJackpotWinner({ drawId: "d", newMemberId: "n", newMemberName: "N" });
     await mirrorAgent.resetJackpot();
+    await mirrorAgent.updateAudioVolumes({ master: 10 });
     await mirrorAgent.recordQuizResult({} as never);
     await expect(mirrorAgent.ensureJackpotPlan({ kakuhenTimings: [1], reservedPrizeIds: [] })).resolves.toMatchObject({ kakuhenTimings: [1] });
     await tick(5000);

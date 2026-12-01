@@ -5,6 +5,7 @@ export * from "./host-navigation";
 export * from "./ws-protocol";
 export * from "./quota-budget";
 export * from "./portal-event";
+export * from "./audio-volume";
 export * from "./results";
 export * from "./jackpot-state";
 export * from "./hub-error";

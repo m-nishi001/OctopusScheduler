@@ -17,6 +17,7 @@ import { registerMirrorFollow } from "./mirror-follow";
 import { registerMediaCommands } from "../media/host-media-commands";
 import { registerMediaSyncPublisher } from "../media/media-sync-publisher";
 import { registerPlaybackPublisher } from "../media/playback-publisher";
+import { registerAudioVolumeSync } from "../media/audio-volume-sync";
 import { prepareHostData } from "./prepare-host-data";
 
 /** 管理端末の `session.navigate` で受け取るペイロード。 */
@@ -64,6 +65,7 @@ function defaultDeps(): HostAgentSetupDeps {
  *   - ゲームを出たら(終了画面を通らなくても)、BGMを止めた位置から再開し、覚えた画面は捨てる
  *   - expectedPath 付きのコマンドは、ホストの現在の画面と違えば破棄する(古い画面を見て押された主ボタンの取り違え防止)
  *   - 鳴っている曲を、状態 `playback` として公開する(曲が変わったときと、ホストとして入室したとき)
+ *   - 公開された音量(状態 `audio`)を、音の中心に反映する
  *   - 画面遷移のたびに、いまの画面(`session.path`)を状態として公開する
  *   - 副ホスト(読み取り専用のミラー)は、公開された画面に合わせて移る(`registerMirrorFollow`)。書き込みは HostAgent が止める
  */
@@ -101,6 +103,8 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
   registerMediaCommands(agent, undefined, mediaSync.reportFailure);
   // ホストが実際に鳴らしている曲を、状態 `playback` として公開する(管理端末の「いま流れているもの」)。映っている画面は、下の `session.path` から導く。
   registerPlaybackPublisher(agent, () => container.resolve(AudioControl));
+  // 会場の音量は、公開された状態 `audio` を見て反映する(反映する道はこれ1本)
+  registerAudioVolumeSync(agent, () => (container.isRegistered(SoundSystemToken) ? container.resolve<SoundSystem>(SoundSystemToken) : null));
 
   router.afterEach((to, from) => {
     if (!agent.active) return; // プレビューなど、ホストとして接続していないときは何もしない
