@@ -88,10 +88,12 @@ export default {
     });
 
     const fadeOut = ref(false);
+    /** Enter のあとの、次の画面へ移るまでの待ち。画面を離れたら消す(離れたあとに勝手に遷移しない)。 */
+    let leaveTimer: ReturnType<typeof setTimeout> | undefined;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter' && !fadeOut.value) {
         fadeOut.value = true;
-        setTimeout(() => {
+        leaveTimer = setTimeout(() => {
           router.push(session.to(SCREEN_PATH[nextScreen('result', { demoDraw: true, entry: false })!]));
         }, 1200);
       }
@@ -99,6 +101,7 @@ export default {
     onMounted(() => window.addEventListener('keydown', handleKey));
     onUnmounted(() => {
       window.removeEventListener('keydown', handleKey);
+      clearTimeout(leaveTimer);
     });
 
     // 当選者の全員を1画面に収める。見出しや注記を除いた一覧の枠の大きさを測り、列の数とカード・文字の大きさを決める

@@ -69,6 +69,23 @@ export class HostAgent {
     return this.active && session ? lobbyPath(session.id) : null;
   }
 
+  private abortingNow = false;
+
+  /** イベントの中断で、ゲームの画面を離れている最中か。画面の後片付けは、これを見て新しい通信を始めない。 */
+  get aborting(): boolean {
+    return this.abortingNow;
+  }
+
+  /** `leave`(ゲームの画面を離れる処理)の間だけ、中断中の印(`aborting`)を立てる。失敗しても印は戻す。 */
+  async whileAborting(leave: () => Promise<void>): Promise<void> {
+    this.abortingNow = true;
+    try {
+      await leave();
+    } finally {
+      this.abortingNow = false;
+    }
+  }
+
   private returnSource: (() => string | null) | null = null;
 
   /** ゲーム開始前の画面のパスを返す関数を登録する(無ければ null を返す)。アプリ側が設定する。 */

@@ -20,8 +20,10 @@ export interface QuizHostHandlers<P extends object> {
 }
 
 export interface QuizHost {
-  /** いまの画面の状態を公開する。 */
+  /** いまの画面の状態を公開する。画面を離れたあとは何もしない。 */
   publish(state: QuizHostState): void;
+  /** イベントの中断で画面を離れるところか。中断で離れるときは、画面の後片付けで結果の保存を始めない。 */
+  isAborting(): boolean;
   /** ホストとして接続中なら、終了後に戻るロビーのパス。ホストでなければ null(プレビューなど)。 */
   lobbyPath(): string | null;
   /** ホストとして接続中なら、終了後に戻る画面のパス(開始前の画面。無ければロビー)。ホストでなければ null。 */
@@ -36,7 +38,7 @@ const NAMESPACE = QUIZ_NAMESPACE;
  * 必ずコンポーネントの setup() の同期実行中に呼ぶ(破棄時の後片付けを登録するため)。
  */
 export function useQuizHost<P extends object>(handlers: QuizHostHandlers<P>): QuizHost {
-  if (!container.isRegistered(HostAgent)) return { publish: () => undefined, lobbyPath: () => null, returnPath: () => null };
+  if (!container.isRegistered(HostAgent)) return { publish: () => undefined, isAborting: () => false, lobbyPath: () => null, returnPath: () => null };
   const agent = container.resolve(HostAgent);
   const gateway = container.resolve(QuizRoundGateway);
 
@@ -53,9 +55,19 @@ export function useQuizHost<P extends object>(handlers: QuizHostHandlers<P>): Qu
       advance: (step) => advance.run(step),
     }
   );
+  /** 画面を離れた。遅れて届いた公開で、取り下げた状態を出し直さない。 */
+  let disposed = false;
   onScopeDispose(() => {
+    disposed = true;
     off();
     gateway.clear();
   });
-  return { publish: (state) => gateway.publish(state), lobbyPath: () => agent.lobbyPath, returnPath: () => agent.returnPath };
+  return {
+    publish: (state) => {
+      if (!disposed) gateway.publish(state);
+    },
+    isAborting: () => agent.aborting,
+    lobbyPath: () => agent.lobbyPath,
+    returnPath: () => agent.returnPath,
+  };
 }

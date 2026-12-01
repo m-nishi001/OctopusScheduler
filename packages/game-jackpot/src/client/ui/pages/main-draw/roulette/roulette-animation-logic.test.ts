@@ -12,6 +12,7 @@ vi.mock("./roulette-animator", () => {
   const animatorMock = {
     startSpin: vi.fn(() => Promise.resolve()),
     stopSpin: vi.fn(() => Promise.resolve("mock-result")),
+    dispose: vi.fn(),
     spinning: { value: false },
   } as any;
   return {

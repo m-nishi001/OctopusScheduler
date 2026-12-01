@@ -1,4 +1,5 @@
 import { shallowRef } from "vue";
+import { DrawCancelledError } from "./cancellation";
 
 /**
  * 抽選の進行ステップ。Enterキー(または遠隔の「次へ」)で、pause のステップまで連続して実行される。
@@ -13,9 +14,20 @@ export interface Step {
   run: () => Promise<void>;
 }
 
-/** 指定した秒数だけ待つ。 */
-export const delay = (seconds: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+/** 指定した秒数だけ待つ。`signal` が打ち切られたら、タイマーを消して `DrawCancelledError` にする。 */
+export const delay = (seconds: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DrawCancelledError());
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DrawCancelledError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, seconds * 1000);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 
 /** 進行のステップを作る。`label` は、いま次に実行されるのがどの操作かを遠隔操作が知るための目印。 */
 export const step = (run: () => Promise<void> | void, label?: string): Step => ({

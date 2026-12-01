@@ -38,12 +38,37 @@ export function useRankingReveal<T>(
   const showCelebration = ref(false);
   const isFinished = ref(false);
 
+  let disposed = false;
+  /** 動いているタイマーと、その待ちを終わらせる関数。 */
+  const timers = new Map<ReturnType<typeof setTimeout>, () => void>();
+
+  function schedule(ms: number, run: () => void): void {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      run();
+    }, ms);
+    timers.set(timer, run);
+  }
+
   function wait(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    if (disposed) return Promise.resolve();
+    return new Promise((resolve) => schedule(ms, resolve));
+  }
+
+  /** 画面を離れたら呼ぶ。タイマーをすべて止め、進行中の reveal はそれ以上何も表示せずに解決する。 */
+  function dispose(): void {
+    disposed = true;
+    const pending = [...timers];
+    timers.clear();
+    for (const [timer, finish] of pending) {
+      clearTimeout(timer);
+      finish();
+    }
   }
 
   /** rank(1始まり)昇順に並んだ結果配列を渡して演出を開始する。 */
   async function reveal(rankedResults: readonly T[]): Promise<void> {
+    if (disposed) return;
     displayedResults.value = [];
     showCelebration.value = false;
     isFinished.value = false;
@@ -54,11 +79,13 @@ export function useRankingReveal<T>(
       if (item) {
         displayedResults.value.unshift(item);
         await wait(otherPlacesIntervalMs);
+        if (disposed) return;
       }
     }
 
     // 上位3位は特別扱い: 間を置いてから、3位→1位の順に発表する
     await wait(beforeTopPauseMs);
+    if (disposed) return;
     const topCount = Math.min(3, rankedResults.length);
     let celebrated = false;
     for (let j = topCount - 1; j >= 0; j--) {
@@ -66,12 +93,13 @@ export function useRankingReveal<T>(
       if (item) {
         displayedResults.value.unshift(item);
         await wait(topPlaceIntervalMs);
+        if (disposed) return;
         if (j === 0 && isCelebratable(item)) {
           showCelebration.value = true;
           onCelebrate?.();
-          setTimeout(() => {
+          schedule(celebrationDurationMs, () => {
             showCelebration.value = false;
-          }, celebrationDurationMs);
+          });
           celebrated = true;
         }
       }
@@ -80,9 +108,10 @@ export function useRankingReveal<T>(
     // 祝福演出が終わるのを待ってからEnter操作を許可する
     if (celebrated) {
       await wait(celebrationDurationMs);
+      if (disposed) return;
     }
     isFinished.value = true;
   }
 
-  return { displayedResults, showCelebration, isFinished, reveal };
+  return { displayedResults, showCelebration, isFinished, reveal, dispose };
 }

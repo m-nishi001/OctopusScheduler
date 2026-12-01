@@ -6,6 +6,7 @@ import { HostAgent, readPublishedNextStep } from "@octopus/session-hub";
 import { joinParticipant, makeDevice, makeHub, pressNext } from "@octopus/session-hub/testing";
 import { sessionService as svc } from "@octopus/session-hub/engine";
 import { useQuizHost } from "./use-quiz-host";
+import { QuizRoundGateway } from "../../model/quiz-round-gateway";
 import type { QuizHostHandlers } from "./use-quiz-host";
 import { buildQuizHostState } from "../../model/quiz-host-state";
 
@@ -42,6 +43,19 @@ describe("useQuizHost", () => {
   it("HostAgent 未登録(ホストでない端末)では何もしない", () => {
     const { host } = mount({ advance: advanceOf() });
     expect(() => host.publish(buildQuizHostState({ page: "intro", quizId: "q1" }))).not.toThrow();
+  });
+
+  it("画面を離れたあとの公開は何もしない(取り下げたクイズの状態を出し直さない)", async () => {
+    await scene();
+    const agent = container.resolve(HostAgent);
+    const publishSlice = vi.spyOn(agent, "publishSlice");
+    container.register(QuizRoundGateway, { useValue: new QuizRoundGateway() });
+    const { host, stop } = mount({ advance: advanceOf() });
+    host.publish(buildQuizHostState({ page: "intro", quizId: "q1" }));
+    expect(publishSlice.mock.calls.filter(([ns]) => ns === "quiz")).toHaveLength(1);
+    stop();
+    host.publish(buildQuizHostState({ page: "intro", quizId: "q1" }));
+    expect(publishSlice.mock.calls.filter(([ns]) => ns === "quiz")).toHaveLength(1);
   });
 
   it("advance を指定した画面ではそのハンドラが呼ばれ、Enter は再現されない", async () => {
