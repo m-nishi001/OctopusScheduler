@@ -99,6 +99,7 @@ test("2台が別のクイズを編集すると両方残る。同じクイズの2
     await pressSave(b.page);
     const notice = b.page.getByTestId("quiz-save-error");
     await expect(notice).toContainText("他の人が更新しました。上書きはしていません");
+    await expect(notice).toBeInViewport(); // 長いダイアログでも、保存を押した場所から見える
     await expect(titleInput(b.page)).toHaveValue("後の保存");
     expect(await serverTitles(request)).toEqual(["先の保存", "二番(b)"]);
 
