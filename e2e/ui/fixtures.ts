@@ -145,7 +145,7 @@ export async function route(page: Page): Promise<string> {
 }
 
 /** 同期の対象(アプリの `SyncTarget` の id)の全部。 */
-const SYNC_TARGET_IDS = ["asset", "jackpot", "member-extras", "quizzes"];
+const SYNC_TARGET_IDS = ["asset", "jackpot", "member-extras"];
 const META_DB = "octopus-app-meta";
 const META_STORE = "meta";
 
@@ -273,9 +273,37 @@ export async function seedRecord(page: Page, dbName: string, storeName: string, 
   await seedStore(page, dbName, storeName, [{ id: "record", value: { data, updatedAt: Date.now() } }]);
 }
 
-/** クイズ一覧(`{ quizzes, media }` の1件のレコード)に、素材を持たないクイズを入れる。 */
-export async function seedQuizzes(page: Page, quizzes: unknown[]): Promise<void> {
-  await seedStore(page, "quiz-game", "QuizData", [{ id: "record", value: { data: { quizzes, media: {} }, updatedAt: Date.now() } }]);
+/** サーバーのクイズのレコード(`{ version, data }`)。まだ無ければ版 0。 */
+export async function readServerQuizRecord<T = { quizzes: unknown[]; media: Record<string, unknown> }>(
+  request: APIRequestContext
+): Promise<{ version: number; data: T }> {
+  const { json } = await adminRpc<{ json: string | null }>(request, "quizGame_getRecord", {});
+  return json ? JSON.parse(json) : { version: 0, data: { quizzes: [], media: {} } };
+}
+
+/** サーバーのクイズのレコードを、いまの版を元に入れ替える。 */
+export async function saveServerQuizRecord(request: APIRequestContext, data: unknown): Promise<void> {
+  const { version } = await readServerQuizRecord(request);
+  const { result } = await adminRpc<{ result: string }>(request, "quizGame_saveRecord", { baseVersion: version, json: JSON.stringify(data) });
+  if (result !== "saved") throw new Error(`quizGame_saveRecord: ${result}`);
+}
+
+/**
+ * サーバーのクイズの一覧を、渡したクイズに入れ替える(正はサーバー。画面は pull して表示する。端末の控えが空の画面を開く前に呼ぶ)。
+ * `images` はクイズが名前で参照する画像で、ファイルも上げる。
+ */
+export async function seedQuizzes(page: Page, quizzes: unknown[], images: Array<{ name: string; mime: string; body: Buffer }> = []): Promise<void> {
+  const media: Record<string, { hash: string; mime: string; size: number }> = {};
+  for (const img of images) {
+    const hash = createHash("sha256").update(img.body).digest("hex").slice(0, 32);
+    media[img.name] = { hash, mime: img.mime, size: img.body.length };
+    const res = await page.request.put(`/blobs/quiz-game/${hash}`, {
+      headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": img.mime },
+      data: img.body,
+    });
+    if (!res.ok()) throw new Error(`PUT quiz blob: ${res.status()}`);
+  }
+  await saveServerQuizRecord(page.request, { quizzes, media });
 }
 
 /**

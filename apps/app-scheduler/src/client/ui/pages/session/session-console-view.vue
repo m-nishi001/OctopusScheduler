@@ -217,7 +217,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { container } from 'tsyringe';
-import { GetAllQuizzesUseCase, QuizSyncService } from '@octopus/game-quiz';
+import { GetAllQuizzesUseCase, PullQuizzesUseCase } from '@octopus/game-quiz';
+import { eventBus } from '@octopus/client-common/events/event-bus';
 import { PageShell, UiButton, toast, useConfirm } from '@octopus/ui-kit';
 import {
     ADVANCE_COMMAND,
@@ -557,18 +558,22 @@ const sendPool = (mode: DrawPool) =>
 const startEvent = () => sendEvent('start');
 const endEvent = () => sendEvent('end');
 
-/** クイズの一覧。この端末に無ければ Drive から取り込んで読み直す(スマホの管理端末は初回は空のため)。 */
+/** この端末の控えのクイズの一覧を表示する。 */
+async function showCachedQuizzes() {
+    const all = await container.resolve(GetAllQuizzesUseCase).execute();
+    quizzes.value = all.map((x) => ({ id: x.id, title: x.title, question: x.question }));
+    if (!selectedQuizId.value && quizzes.value.length > 0) selectedQuizId.value = quizzes.value[0].id;
+}
+
+/** クイズの一覧。この端末に無ければサーバーから取り込んで読み直す(スマホの管理端末は初回は空のため)。 */
 async function loadQuizzes() {
     quizLoading.value = true;
     try {
-        const list = container.resolve(GetAllQuizzesUseCase);
-        let all = await list.execute();
-        if (all.length === 0) {
-            await container.resolve(QuizSyncService).syncAll();
-            all = await list.execute();
+        await showCachedQuizzes();
+        if (quizzes.value.length === 0) {
+            await container.resolve(PullQuizzesUseCase).execute();
+            await showCachedQuizzes();
         }
-        quizzes.value = all.map((x) => ({ id: x.id, title: x.title, question: x.question }));
-        if (!selectedQuizId.value && quizzes.value.length > 0) selectedQuizId.value = quizzes.value[0].id;
     } catch {
         quizzes.value = [];
     } finally {
@@ -598,7 +603,14 @@ onMounted(() => {
     void join();
     void loadQuizzes();
 });
+// 控えのクイズが変わったら(取り込んだら)一覧を読み直す。
+const onRecordsChanged = ({ kind }: { kind: string }) => {
+    if (kind === 'quizzes') void showCachedQuizzes();
+};
+eventBus.on('records:changed', onRecordsChanged);
+
 onUnmounted(() => {
+    eventBus.off('records:changed', onRecordsChanged);
     window.removeEventListener('keydown', onKeydown);
     if (clock) clearInterval(clock);
 });

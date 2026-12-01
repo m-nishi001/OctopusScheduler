@@ -1,5 +1,5 @@
 import { container } from "tsyringe";
-import { QuizSyncService } from "@octopus/game-quiz";
+import { PullQuizzesUseCase } from "@octopus/game-quiz";
 import { eventBus } from "@octopus/client-common/events/event-bus";
 import { AssetRepository } from "@model/asset/asset-repository";
 import { AssetSource } from "../media/asset-source";
@@ -34,7 +34,7 @@ let inFlight: Promise<PrepareResult> | null = null;
  *
  * 投影する端末は、設定(賞品・クイズ・画面・素材)を作った端末とは限らない。ホストとして
  * セッションに入った時点で取り込んでおけば、管理端末の遠隔操作ですぐ本番画面を開ける。
- * 取り込みは「新しい方が勝つ」同期なので、ホスト側に未保存の変更が無ければ pull だけが行われる。
+ * クイズは pull だけ(サーバーが正)。ジャックポットは「新しい方が勝つ」同期で、ホスト側に変更が無ければ取り込むだけになる。
  * あわせて、音楽・スクリーンの素材の先読みを始める(待たない)。
  * 同時に何度呼ばれても1回分にまとめる。
  */
@@ -58,7 +58,10 @@ export function prepareHostData(): Promise<PrepareResult> {
         const { JackpotSyncService } = await import("@octopus/game-jackpot");
         return container.resolve(JackpotSyncService).syncAll();
       }),
-      run("クイズ", () => container.resolve(QuizSyncService).syncAll()),
+      run("クイズ", async () => {
+        await container.resolve(PullQuizzesUseCase).execute();
+        return { results: [] };
+      }),
     ]);
     return { ok: errors.length === 0, errors };
   })().finally(() => {

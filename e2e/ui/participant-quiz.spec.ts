@@ -37,15 +37,13 @@ const seedQuiz = (page: Page, id: string, timeLimit = 60) =>
 
 async function scene(browser: import("@playwright/test").Browser, request: APIRequestContext, label: string, quizId: string, timeLimit: number) {
   const admin = await newDevice(browser, { signedIn: true });
+  await seedQuiz(admin.page, quizId, timeLimit); // サーバーに入れる(操作画面とホストは pull する)
   const { id: sessionId } = await createSession(admin.page, label);
   sessionIds.push(sessionId);
-  await seedQuiz(admin.page, quizId, timeLimit); // 管理端末の一覧に出すため
-  await admin.page.reload();
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toBeVisible();
-  await seedQuiz(host.page, quizId, timeLimit);
   await publish(request, sessionId);
   return { admin, host, sessionId };
 }

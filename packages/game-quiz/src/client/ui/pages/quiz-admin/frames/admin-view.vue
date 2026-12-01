@@ -1,7 +1,7 @@
 <template>
     <PageShell title="クイズ管理" :tabs="tabs" :active-key="activeKey" @select="router.push({ name: $event })">
         <template #actions>
-            <HeaderActions :sync-status="status" :sync-error="lastError" :sync-log="log" :sync-kind-labels="SYNC_KIND_LABELS" @home="router.push('/home')">
+            <HeaderActions @home="router.push('/home')">
                 <UiButton icon="help" size="sm" @click="helpOpen = true">ヘルプ</UiButton>
             </HeaderActions>
             <UiDialog v-model="helpOpen" title="クイズ管理の使い方" size="md">
@@ -15,6 +15,8 @@
                 <template #footer><UiButton variant="primary" @click="helpOpen = false">閉じる</UiButton></template>
             </UiDialog>
         </template>
+        <UiNotice v-if="pullFailed" class="quiz-pull-failed" message="最新を取得できていません(端末の控えを表示中)" action-label="再試行"
+            data-testid="pull-failed" @action="retryPull" />
         <router-view />
     </PageShell>
 </template>
@@ -22,12 +24,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { HeaderActions, PageShell, UiButton, UiDialog } from '@octopus/ui-kit';
-import { SYNC_KIND_LABELS, useBackgroundSync } from '../../../composables/use-background-sync';
+import { container } from 'tsyringe';
+import { usePull } from '@octopus/composables/use-pull';
+import { HeaderActions, PageShell, UiButton, UiDialog, UiNotice } from '@octopus/ui-kit';
+import { PullQuizzesUseCase } from '../../../../control/use-cases/pull-quizzes-use-case';
 
 const router = useRouter();
 const route = useRoute();
-const { status, lastError, log } = useBackgroundSync();
+const { failed: pullFailed, retry: retryPull } = usePull(() => container.resolve(PullQuizzesUseCase).execute());
 const helpOpen = ref(false);
 
 const tabs = [
@@ -38,5 +42,6 @@ const activeKey = computed(() => String(route.name ?? ''));
 </script>
 
 <style scoped>
+.quiz-pull-failed { margin-bottom: var(--ui-space-3, 12px); }
 .quiz-help { margin: 0; padding-left: 1.4em; line-height: 1.7; }
 </style>

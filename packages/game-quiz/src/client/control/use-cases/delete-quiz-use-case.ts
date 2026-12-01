@@ -8,6 +8,6 @@ export class DeleteQuizUseCase {
   constructor(@inject(QuizService) private quizService: QuizService) {}
 
   async execute(dto: DeleteQuizDto): Promise<void> {
-    await this.quizService.deleteQuizzes(dto.ids);
+    await this.quizService.deleteQuizzes(dto.items);
   }
 }

@@ -41,10 +41,12 @@ declare let _quizGame_putBlob: (args: PutBlobArgs) => Promise<string>;
 declare let _quizGame_getBlob: (args: GetBlobArgs) => Promise<string>;
 
 _quizGame_getRecord = async (_args): Promise<string> =>
-  respond(() => store.getRecord(resolveDeps(), { fileName: QUIZ_RECORD_FILE }));
+  respond(() => store.getVersionedRecord(resolveDeps(), { fileName: QUIZ_RECORD_FILE }));
 
 _quizGame_saveRecord = async (args: SaveRecordArgs): Promise<string> =>
-  respond(() => store.saveRecord(resolveDeps(), { fileName: QUIZ_RECORD_FILE, json: args.json }, quizRecordHashes));
+  respond(() =>
+    store.saveVersionedRecord(resolveDeps(), { fileName: QUIZ_RECORD_FILE, baseVersion: args.baseVersion, json: args.json }, quizRecordHashes)
+  );
 
 _quizGame_existsBlobs = async (args: ExistsBlobsArgs): Promise<string> =>
   respond(() => store.exists(resolveDeps(), args));

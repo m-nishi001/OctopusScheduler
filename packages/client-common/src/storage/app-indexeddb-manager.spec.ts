@@ -164,7 +164,7 @@ describe("APP_DB_NAMES", () => {
     const unresolved: string[] = [];
     for (const path of sources) {
       const text = readFileSync(path, "utf8");
-      for (const [, arg] of text.matchAll(/new (?:LocalStorageService|BlobRecordStore|HashedBlobStore)(?:<[^()]*>)?\(\s*([^,()]+),/g)) {
+      for (const [, arg] of text.matchAll(/new (?:LocalStorageService|BlobRecordStore|VersionedRecordCache|HashedBlobStore)(?:<[^()]*>)?\(\s*([^,()]+),/g)) {
         const literal = /^"(.*)"$/.exec(arg)?.[1] ?? new RegExp(`const ${arg} = "([^"]+)"`).exec(text)?.[1];
         if (literal) found.add(literal);
         else unresolved.push(`${path}: ${arg}`);

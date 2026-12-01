@@ -48,15 +48,13 @@ async function login(browser: import("@playwright/test").Browser, id: string) {
 /** ホスト・管理・参加者3人を用意して、順位発表の画面(result)まで進める。 */
 async function playToResult(browser: Browser, request: APIRequestContext, label: string, options: { event?: string } = {}) {
   const admin = await newDevice(browser, { signedIn: true });
+  await seedQuiz(admin.page, "qr1");
   const { id: sessionId } = await createSession(admin.page, label);
   sessionIds.push(sessionId);
-  await seedQuiz(admin.page, "qr1");
-  await admin.page.reload();
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toBeVisible();
-  await seedQuiz(host.page, "qr1");
   await adminRpc(request, "sessionHub_setPortalSession", { sessionId, published: true });
 
   const taro = await login(browser, ids[0]); // 正解(1位)

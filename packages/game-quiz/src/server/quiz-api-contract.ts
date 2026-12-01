@@ -5,7 +5,7 @@
  * 両方がここから型を参照する。エンドポイント名一覧は infrastructures/gas の
  * esbuild banner/footer コード生成、および scripts/gas-contract.js の集約対象になる。
  */
-import type { ApiCallOptions, BlobRoute } from "@octopus/infrastructures/interfaces";
+import type { ApiCallOptions, BlobRoute, SaveRecordResult, SaveVersionedRecordArgs } from "@octopus/infrastructures/interfaces";
 import { StorageModule } from "@octopus/infrastructures/compositions";
 
 export const QUIZ_GAME_PREFIX = "quizGame" as const;
@@ -91,9 +91,8 @@ export interface GetBlobArgs {
   hash: string;
 }
 
-export interface SaveRecordArgs {
-  json: string;
-}
+/** `json` はレコードの data({@link QuizRecord})だけ。 */
+export type SaveRecordArgs = SaveVersionedRecordArgs;
 
 /** 一覧が参照するハッシュ(画像・音声)は、索引 `media` の値。一覧の形が違っても例外にしない(その場合は何も参照していない)。 */
 export function quizRecordHashes(data: unknown): string[] {
@@ -113,10 +112,10 @@ export type QuizSessionScope = "live" | "demo";
  * Proxyの型として使う。各メソッドの引数・戻り値は `server/endpoints.ts` の実際のシグネチャに合わせている。
  */
 export interface QuizGameApi {
-  /** 保存してある一覧のテキストをそのまま返す。まだ保存されていなければ json は null。 */
+  /** 保存してあるレコード(`{ version, data }` のテキスト)を返す。まだ保存されていなければ json は null。形式が違えば失敗。 */
   getRecord(args: Record<string, never>, options?: ApiCallOptions): Promise<{ json: string | null }>;
-  /** 一覧(`{ updatedAt, data }` のテキスト)を保存する。参照先のファイルが無ければ断り、一覧から外れたファイルを消す。 */
-  saveRecord(args: SaveRecordArgs, options?: ApiCallOptions): Promise<void>;
+  /** 一覧を、元にした版を添えて保存する。版が違えば書かずに現在のレコードを返し、参照先のファイルが無ければ書かない。一覧から外れたファイルは消す。 */
+  saveRecord(args: SaveRecordArgs, options?: ApiCallOptions): Promise<SaveRecordResult>;
   /** 渡したハッシュのうち、サーバーにあるもの。 */
   existsBlobs(args: ExistsBlobsArgs, options?: ApiCallOptions): Promise<{ existing: string[] }>;
   putBlob(args: PutBlobArgs, options?: ApiCallOptions): Promise<void>;

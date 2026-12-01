@@ -2,6 +2,7 @@
  * 7種の取り込み(`preview*Import`)に渡す窓口の、Worker を直接読み書きする実装。画面の repository(IndexedDB)の代わり。
  * 読むときの補正と書き換えの規則は、画面と同じ純粋関数を使う(repository のファイルは読み込まない)。
  * レコードは「足りないファイルを上げる → いまのサーバーの内容を読み直す → 変えて書く」の順で、内容が変わるときだけ書く。
+ * クイズは版付きの保存(画面と同じ `commitRecordChange`)。プレビューのあとに他の人が変えていたら失敗にする(もう一度実行すれば安全)。
  */
 import { mapPool } from "../../packages/sync-engine/src/pool/promise-pool";
 import { hashBlob } from "../../packages/sync-engine/src/hash-blob";
@@ -26,9 +27,12 @@ import { mergeMemberExtras } from "../../packages/game-jackpot/src/client/model/
 import type { MemberExtrasPort } from "../../packages/game-jackpot/src/client/control/member-table/jackpot-member-table";
 import type { PrizeTableRepository } from "../../packages/game-jackpot/src/client/control/prize-table/prize-table-io";
 import type { ScreenTableRepository } from "../../packages/game-jackpot/src/client/control/screen-table/screen-table-io";
-import { quizMediaNames } from "../../packages/game-quiz/src/server/quiz-api-contract";
 import type { QuizRecord } from "../../packages/game-quiz/src/server/quiz-api-contract";
-import { asQuizRecord, changeQuizRecord } from "../../packages/game-quiz/src/client/model/quiz-record";
+import { decodeQuizRecord, replaceQuizzes } from "../../packages/game-quiz/src/client/model/quiz-record";
+import { commitRecordChange, decodeRecord } from "../../packages/sync-engine/src/commit-record";
+import type { CommitDeps } from "../../packages/sync-engine/src/commit-record";
+import { quizMediaNames, quizRecordHashes } from "../../packages/game-quiz/src/server/quiz-api-contract";
+import type { SaveRecordResult } from "../../packages/infrastructures/src/interfaces/versioned-record";
 import type { QuizTableRepository } from "../../packages/game-quiz/src/client/control/quiz-table/quiz-table-io";
 import { MAX_PARALLEL_BLOB_PUTS } from "./remote-client";
 import type { RemoteClient } from "./remote-client";
@@ -213,20 +217,35 @@ export function createRemotePorts(client: RemoteClient) {
 
   // ---- クイズ ----
 
-  const quizIo: RecordIo = {
-    read: () => client.rpc("quizGame_getRecord", {}),
-    write: (json) => client.rpc("quizGame_saveRecord", { json }),
+  // 保存の本体は画面と同じ(版を添えて保存し、衝突したら最新に当て直す)
+  const quizDeps: CommitDeps<QuizRecord> = {
+    remote: {
+      record: {
+        read: async () => (await client.rpc<{ json: string | null }>("quizGame_getRecord", {})).json,
+        save: (args) => client.rpc<SaveRecordResult>("quizGame_saveRecord", args),
+      },
+      blobs: {
+        exists: async (hashes) => (await client.rpc<{ existing: string[] }>("quizGame_existsBlobs", { hashes })).existing,
+        put: (hash, blob) => client.putBlob("quiz-game", hash, blob),
+      },
+    },
+    decode: decodeQuizRecord,
+    hashesOf: quizRecordHashes,
+    pool: { concurrency: MAX_PARALLEL_BLOB_PUTS },
   };
+  const readQuizzes = async () => decodeRecord(await quizDeps.remote.record.read(), decodeQuizRecord);
 
   const quizzes: QuizTableRepository = {
-    readRecord: async () => asQuizRecord(await readData<QuizRecord>(quizIo)),
+    readRecord: async () => (await readQuizzes()).data,
+    readLatest: readQuizzes,
     blobOf: async () => null,
-    async applyImport(next, newFiles) {
+    async applyImport(previewVersion, next, newFiles) {
       const used = new Set(next.flatMap(quizMediaNames));
       const files = [...newFiles].filter(([name]) => used.has(name));
-      await uploadBlobs("quiz-game", "quizGame_existsBlobs", files.map(([, f]) => f));
       const added = new Map(files.map(([name, f]) => [name, { hash: f.hash, mime: f.blob.type, size: f.blob.size }] as const));
-      await updateRecord<QuizRecord>(quizIo, (data) => changeQuizRecord(asQuizRecord(data), () => [...next], added));
+      await commitRecordChange(quizDeps, (data, version) => replaceQuizzes(data, version, previewVersion, next, added), {
+        added: new Map(files.map(([, f]) => [f.hash, f.blob])),
+      });
     },
   };
 

@@ -1,3 +1,5 @@
+import type { QuizItem } from "./quiz-record";
+
 export interface QuizSettings {
   correctBgm: Blob | null;
   prizeImage: Blob | null;
@@ -47,6 +49,8 @@ export class Quiz {
   bgm: Blob | null;
   settings?: QuizSettings;
   unloaded?: UnloadedFiles;
+  /** 読み込んだときの一覧の内容(保存の前提)。新しく作ったクイズには無い。 */
+  seen?: QuizItem;
 
   constructor(quizData: Omit<Quiz, "id"> | Quiz) {
     this.id = "id" in quizData ? quizData.id : "";
@@ -58,6 +62,7 @@ export class Quiz {
     this.bgm = quizData.bgm;
     this.settings = quizData.settings;
     this.unloaded = quizData.unloaded;
+    this.seen = quizData.seen;
   }
 
   /**
