@@ -25,7 +25,8 @@
 
 <script lang="ts">
 import { pickStopTarget } from './stop-target';
-import { buildReelLap, reelScale, repeatReel, startButtonCenterY } from './member-reel';
+import { buildReelLap, reelScale, repeatReel, restIndex, sampleReelMembers, startButtonCenterY } from './member-reel';
+import { eligibleOnly } from '@model/member/eligibility';
 import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue';
 import gsap from 'gsap';
 import { container } from 'tsyringe';
@@ -84,29 +85,31 @@ export default {
 
         const displayMembers = ref<MemberDto[]>([]);
 
-        const buildDisplay = () => {
-            const allMembers: MemberDto[] = props.members.slice();
+        /** いま並べている列の当選者(未定で並べたなら null)。 */
+        let lineupWinnerId: string | null = null;
+
+        // 列を作る。顔ぶれは抽選で決まった当選者とダミー(並びはランダム)。ダミーが無ければ、対象の人からランダムに選ぶ。
+        const buildDisplay = (winnerId: string | null = props.memberRes?.winnerId ?? null) => {
+            const visible = Math.max(props.visibleCount ?? 1, 1);
+            const all: MemberDto[] = props.members.slice();
             const planned: DrawMemberResponse | null = props.memberRes;
-            const winner = planned?.winnerId ? allMembers.find((m) => m.id === planned.winnerId) ?? null : null;
-            const others = winner
-                ? (planned!.dummyIds.map((id: string) => allMembers.find((m) => m.id === id)).filter(Boolean) as MemberDto[])
-                : allMembers.slice(0, props.visibleCount);
-            displayMembers.value = repeatReel(buildReelLap(others, winner, props.visibleCount, Math.random));
+            const winner = winnerId ? all.find((m) => m.id === winnerId) ?? null : null;
+            const byId = new Map(eligibleOnly(all).map((m) => [m.id, m]));
+            const dummies = winner && planned?.winnerId === winner.id
+                ? planned.dummyIds.map((id) => byId.get(id)).filter((m): m is MemberDto => !!m)
+                : [];
+            const others = dummies.length
+                ? dummies
+                : sampleReelMembers([...byId.values()].filter((m) => m.id !== winner?.id), winner ? visible - 1 : visible, Math.random);
+            lineupWinnerId = winner?.id ?? null;
+            displayMembers.value = repeatReel(buildReelLap(others, winner, visible, Math.random));
         };
 
         // Ensure the planned winner (if provided) is included in the visible display list.
         // Called from startDraw so stopAt can locate the planned winner among duplicated items.
+        // 待機で並べた列に当選者がいれば作り直さない(START で顔ぶれが切り替わらないように)。
         const ensureWinnerInDisplay = async (winnerId: string | null) => {
-            const visible = Math.max(props.visibleCount ?? 1, 1);
-            if (!winnerId) {
-                buildDisplay();
-                return;
-            }
-
-            const all: MemberDto[] = props.members.slice();
-            const winner = all.find((m) => m.id === winnerId) ?? null;
-            const others = winner ? all.filter((m) => m.id !== winnerId).slice(0, Math.max(visible - 1, 0)) : all.slice(0, visible);
-            displayMembers.value = repeatReel(buildReelLap(others, winner, visible, Math.random, { unique: true }));
+            if (displayMembers.value.length === 0 || (winnerId && lineupWinnerId !== winnerId)) buildDisplay(winnerId);
 
             try {
                 await loadImages();
@@ -218,8 +221,10 @@ export default {
                     bestIdx = i;
                 }
             }
-            centerTrackOnIndex(bestIdx, duration);
-            activeIndex.value = bestIdx;
+            // 回し始める前は、当選者本人を中央に置かない
+            const restIdx = restIndex(displayMembers.value.map((m) => m.id), bestIdx, lineupWinnerId);
+            centerTrackOnIndex(restIdx, duration);
+            activeIndex.value = restIdx;
         };
 
         const positionStartButton = () => {
@@ -454,9 +459,12 @@ export default {
             window.removeEventListener('resize', positionStartButton);
         });
 
-        watch(() => [props.members, props.visibleCount], async () => {
+        // 待機中に抽選の結果(memberRes)が届いたら、START を待たずにその顔ぶれに並べ直す。回っている間は並べ直さない。
+        watch(() => [props.members, props.visibleCount, props.memberRes?.drawId, props.memberRes?.winnerId], async () => {
+            if (isAnimating.value) return;
             buildDisplay();
             await loadImages();
+            if (isAnimating.value) return;
             updateActiveIndex();
             alignTrackToNearestChild(0);
             positionStartButton();

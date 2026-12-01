@@ -33,6 +33,17 @@ describe("MemberDrawService", () => {
     }
   });
 
+  it("抽選の対象でない(eligible: false)人は、当選者にもダミーにもならない", () => {
+    const members = [{ id: "m1", eligible: false }, { id: "m2" }, { id: "m3", eligible: true }];
+    for (let i = 0; i < 20; i++) {
+      const out = service([i / 20, 0.3, 0.6, 0.9]).drawMember(members as never, [], 9, [])!;
+      expect(out.winnerId).not.toBe("m1");
+      expect(out.dummyIds).toHaveLength(9);
+      expect(out.dummyIds).not.toContain("m1");
+    }
+    expect(service([0]).drawMember([members[0]] as never, [], 9, [])).toBeNull();
+  });
+
   it("飛ばした人と当選済みの人を除くと候補がいなければ null", () => {
     const members = [{ id: "m1" }, { id: "m2" }];
     const won = [{ wonMember: { id: "m1" } } as never];
