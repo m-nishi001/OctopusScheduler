@@ -289,8 +289,9 @@ test.describe("ホスト・管理・参加者の通し", () => {
     await openAdvanced(adminDev.page);
     await adminDev.page.getByRole("button", { name: "ジャックポット: 結果" }).click();
     await expect.poll(() => route(host.page)).toBe("/execute/jackpot-result");
-    // 隅の接続バッジは演出画面でも出続ける
-    await expect(host.page.getByTestId("host-badge")).toContainText("E2E会場");
+    // 投影する演出画面の隅には、接続状態を出さない
+    await expect(host.page.getByTestId("result-screen")).toBeVisible();
+    await expect(host.page.getByTestId("host-badge")).toHaveCount(0);
     // 管理コンソール: 表示中の画面と操作ログ、ホストの適用済み(未適用0件)
     await expect(adminDev.page.getByTestId("now")).toContainText("結果表示中");
     await expect(adminDev.page.getByTestId("log")).toContainText("session.navigate");
@@ -339,7 +340,7 @@ test.describe("ホスト・管理・参加者の通し", () => {
     await adminDev.page.getByRole("button", { name: "ジャックポット: 結果" }).click();
     await expect.poll(() => route(host.page)).toBe("/execute/jackpot-result");
     await host.page.reload();
-    await expect(host.page.getByTestId("host-badge")).toContainText("・接続中");
+    await expect(host.page.getByTestId("result-screen")).toBeVisible();
     // ホスト端末が増えていない(同じ端末として復帰)= 引き継ぎ確認が出ていない
     await expect(host.page.getByText("ホストを引き継ぎますか")).toBeHidden();
 
@@ -366,7 +367,7 @@ test.describe("ホスト・管理・参加者の通し", () => {
     await adminDev.page.getByRole("button", { name: "ジャックポット: エンディング" }).click();
     await expect.poll(() => route(host.page), { timeout: 30_000 }).toBe(`/session/host/${id}`);
     await expect(host.page.locator(".host-view__title")).toContainText("自動復帰会場");
-    await expect(host.page.getByTestId("host-badge")).toContainText("・接続中");
+    await expect(host.page.locator(".connection-banner")).toHaveText("接続中");
     // ロビーへ戻ったので、イベントは自動で終了している
     await expect(adminDev.page.getByTestId("event-state")).toContainText("イベントは開催していません");
 
@@ -439,7 +440,11 @@ test.describe("ホストの引き継ぎと終了", () => {
     // 旧ホストは「ホストに戻す」で引き継ぎ返せる
     await host1.page.getByRole("button", { name: "この端末をホストに戻す" }).click();
     await expect(host1.page.locator(".host-view__title")).toBeVisible();
-    await expect(host2.page.getByTestId("host-badge")).toContainText("別の端末にホストを引き継がれました");
+    // 引き継がれた側が演出画面にいる間は何も出さない。以後の操作が戻した側にだけ届くことで確かめる
+    await adminDev.page.getByRole("button", { name: "ジャックポット: 結果" }).click();
+    await expect.poll(() => route(host1.page)).toBe("/execute/jackpot-result");
+    expect(await route(host2.page)).toBe("/execute/jackpot-description");
+    await expect(host2.page.getByTestId("host-badge")).toHaveCount(0);
     for (const d of [adminDev, host1, host2]) await d.context.close();
   });
 
@@ -461,8 +466,7 @@ test.describe("ホストの引き継ぎと終了", () => {
     // 参加者は、公開中のセッションがなくなるので「イベント待ち」に戻る
     await expect(phone.page.getByTestId("portal-conn")).toContainText("イベント待ち");
     await expect(adminDev.page.getByText("このセッションは終了しました")).toBeVisible();
-    // ホストの画面: 隅のバッジ(セッションは終了しました)と、ロビーの接続表示の両方が終了を示す
-    await expect(host.page.getByTestId("host-badge")).toContainText("セッションは終了しました");
+    // ホストの画面: ロビーの接続表示が終了を示す
     await expect(host.page.locator(".connection-banner")).toHaveText("セッションは終了しました");
     for (const d of [adminDev, host, phone, lister]) await d.context.close();
   });

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { watch } from 'vue';
-import HostAgentBadge from './ui/pages/session/components/host-agent-badge.vue';
 import { useAuthSession } from './control/auth/auth-session';
 import { startBackgroundSync, stopBackgroundSync } from './ui/composables/use-background-sync';
 
@@ -17,7 +16,6 @@ watch(
 <template>
     <div>
         <router-view />
-        <HostAgentBadge />
     </div>
 </template>
 

@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mount } from "@vue/test-utils";
 import { ref } from "vue";
 import { container } from "tsyringe";
 
-import HostAgentBadge from "../components/host-agent-badge.vue";
 import { setupHostAgent } from "../../../../control/session/host-agent-setup";
 import type { HostAgentSetupDeps } from "../../../../control/session/host-agent-setup";
 import { EventReturn } from "../../../../control/session/event-return";
@@ -301,47 +299,5 @@ describe("setupHostAgent: リロード復帰", () => {
     expect(agent2.active).toBe(true);
     expect(device2.conn.state.session?.id).toBe(meta.id);
     expect(router2.currentRoute.value.fullPath).toBe("/execute/jackpot-ending");
-  });
-});
-
-describe("host-agent-badge", () => {
-  it("ホストでない間は何も表示しない", async () => {
-    registerHostAgent(env);
-    const wrapper = mount(HostAgentBadge);
-    expect(wrapper.find('[data-testid="host-badge"]').exists()).toBe(false);
-  });
-
-  it("ホストとして接続中はセッション名と状態を表示し、クリックを通す設定になっている", async () => {
-    const { agent } = await hostedScene();
-    const wrapper = mount(HostAgentBadge);
-    await settle(4000);
-    const badge = wrapper.find('[data-testid="host-badge"]');
-    expect(badge.exists()).toBe(true);
-    expect(badge.text()).toContain("x・接続中");
-    expect(badge.classes()).toContain("is-ok");
-    expect(agent.active).toBe(true);
-  });
-
-  it("通信が途切れると警告の見た目に切り替わる", async () => {
-    const meta = await env.repo.create({ name: "断線" });
-    let down = false;
-    const { agent } = registerHostAgent(env, "admin1", { decide: (e) => (down && e === "poll" ? "dropRequest" : "ok") });
-    await agent.connection.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
-    const wrapper = mount(HostAgentBadge);
-    await settle(3000);
-    down = true;
-    await settle(60_000);
-    const badge = wrapper.find('[data-testid="host-badge"]');
-    expect(badge.text()).toContain("再接続中");
-    expect(badge.classes()).toContain("is-warn");
-  });
-
-  it("セッションが終了したら終了を表示する", async () => {
-    const { meta } = await hostedScene();
-    const wrapper = mount(HostAgentBadge);
-    await env.repo.close(meta.id);
-    await settle(20_000);
-    expect(wrapper.find('[data-testid="host-badge"]').text()).toContain("終了");
-    expect(wrapper.find('[data-testid="host-badge"]').classes()).toContain("is-error");
   });
 });
