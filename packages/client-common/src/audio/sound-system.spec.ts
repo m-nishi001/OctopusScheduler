@@ -316,3 +316,24 @@ describe("unlock", () => {
         });
     });
 });
+
+describe("SoundSystem の音量", () => {
+  it("setVolumeConfig は 0〜100 を全体とチャンネルの音量にし、消音は全体にだけかける", async () => {
+    const local = new FakeSoundBackend();
+    const system = new SoundSystem(local);
+    system.setVolumeConfig({ master: 50, muted: false, venue: 80, screen: 60, effect: 40, video: 20 });
+    expect(system.snapshot().mix).toEqual({ master: 0.5, venue: 0.8, screen: 0.6, effect: 0.4, video: 0.2 });
+    system.setVolumeConfig({ master: 50, muted: true, venue: 80, screen: 60, effect: 40, video: 20 });
+    expect(local.mix).toMatchObject({ master: 0, venue: 0.8 });
+  });
+
+  it("各チャンネルの読み込み(先読みを含む)は、そのチャンネルの通り道につなぐ", async () => {
+    const local = new FakeSoundBackend();
+    const system = new SoundSystem(local);
+    const src = (key: string) => ({ key, load: async () => new Blob() });
+    await system.venue.play(src("a"));
+    await system.screen.preload(src("b"));
+    await system.effect.play(src("c"));
+    expect([...local.channelOf.values()]).toEqual(["venue", "screen", "effect"]);
+  });
+});

@@ -79,11 +79,13 @@ export async function joinOperator(
     seenAtMs: now,
     ackSeq: 0,
   });
-  return toJoinResult(
+  const result = toJoinResult(
     { ...meta, hostDeviceId: args.role === "host" ? device.deviceId : meta.hostDeviceId, status: args.role === "host" ? "live" : meta.status },
     device,
     await deps.repo.getHead()
   );
+  if (args.role !== "host") return result;
+  return { ...result, state: result.head.stateVersion > 0 ? await deps.repo.getState() : null };
 }
 
 /** サーバーがログインから確定した参加者。クライアントの申告(memberId / label)は使わない。 */
