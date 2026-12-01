@@ -71,6 +71,37 @@ describe("registerEventHost", () => {
     expect((await dataOf())?.quiz).toBeUndefined();
   });
 
+  it("event.abort は、受付を締め切り、イベントとクイズの状態を外してロビーへ戻る(画面を離れる間は中断中の印が立つ)", async () => {
+    const storage = memoryStorage();
+    const meta = await env.repo.create({ name: "受付会場" });
+    const { agent } = registerHostAgent(env);
+    const aborting: boolean[] = [];
+    const leaveToLobby = vi.fn(async () => void aborting.push(agent.aborting));
+    registerEventHost(agent, { ...options(storage), leaveToLobby });
+    await agent.connection.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
+    const admin = makeDevice(env.hub, { memberId: "admin2" });
+    await admin.conn.joinOperator({ sessionId: meta.id, role: "admin", label: "A" });
+    const dataOf = async () => (await env.hub.deps.repoFor(meta.id).getState())?.data as Record<string, unknown> | undefined;
+
+    await admin.conn.issue("event", "start", { title: "クイズ大会" });
+    await admin.conn.issue("event", "openEntry");
+    await agent.publishSlice("quiz", { page: "play" });
+    await settle(8000);
+    const key = readPortalEvent(await dataOf())!.entry!.key;
+    expect((await agent.connection.getAnswers(key)).round.open).toBe(true);
+
+    await admin.conn.issue("event", "abort");
+    await settle(8000);
+
+    expect(leaveToLobby).toHaveBeenCalledTimes(1);
+    expect(aborting).toEqual([true]);
+    expect(agent.aborting).toBe(false);
+    expect((await dataOf())?.event).toBeUndefined();
+    expect((await dataOf())?.quiz).toBeUndefined();
+    expect((await agent.connection.getAnswers(key)).round.open).toBe(false);
+    expect(storage.data.size).toBe(0);
+  });
+
   it("タイトルを整えて公開し、空・不正なペイロードは無視する", async () => {
     const { admin, published } = await scene();
     await admin.conn.issue("event", "start", { title: "  乾杯   クイズ " });

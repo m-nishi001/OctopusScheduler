@@ -35,6 +35,7 @@ import type { DrawContext } from "./draw-context";
 import { buildCycle, buildSkipCycle } from "./draw-cycle";
 import { kakuhenFinalPrize } from "./kakuhen-session";
 import { useLotteryBgm } from "./use-lottery-bgm";
+import { throwIfCancelled } from "./cancellation";
 import { DrawFlowController, type NextCycle } from "./draw-flow-controller";
 import { createHostPublisher } from "./host-publisher";
 import { performNext, performResume, type DrawOutcome, type NextCycleResult } from "./perform-draw";
@@ -66,7 +67,7 @@ export function useDrawOrchestrator() {
   /** 景品抽選BGM(開始から停止開始まで)。当選BGM(bgm.ts)と同じ `screen` チャンネルで鳴らす(同時には鳴らない)。 */
   const prizeLotteryBgm = useLotteryBgm("prizeLotteryBgms");
 
-  const { prizes, selectedPrize, preparedPrizes, updatePrizes, preparePrizes, buildPrizeItems, installPreparedPrizes, updateSelectedPrize } =
+  const { prizes, selectedPrize, preparedPrizes, updatePrizes, preparePrizes, buildPrizeItems, installPreparedPrizes, updateSelectedPrize, dispose: disposePrizeImages } =
     usePrizeDrawState(prizeRepo);
 
   const members = ref<MemberDto[]>([]);
@@ -116,6 +117,9 @@ export function useDrawOrchestrator() {
     prizeLotteryBgm,
     memberStopSec: DEFAULT_MEMBER_STOP_SEC,
     prizeStopSec: DEFAULT_PRIZE_STOP_SEC,
+    get signal() {
+      return flow.signal;
+    },
   };
 
   // 参加者への公開用: 当選者を「停止演出が終わるまで」見せないために、どこまで見えたかを追跡する
@@ -135,6 +139,9 @@ export function useDrawOrchestrator() {
     storeLoadedAtMs = Date.now();
   };
 
+  /** 知らせ(notice)を消すタイマー。 */
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
   /** 管理画面の設定(本抽選画面設定)に従う、確変の予定の案。抽選の準備のときに読む。 */
   let kakuhenPlan: KakuhenPlan = AUTO_KAKUHEN_PLAN;
 
@@ -153,7 +160,14 @@ export function useDrawOrchestrator() {
     return buildCycle(ctx, result.isKakuhen ?? false);
   };
 
-  const performDeps = { drawService, prizes, buildPrizeItems };
+  const performDeps = {
+    drawService,
+    prizes,
+    buildPrizeItems,
+    get signal() {
+      return flow.signal;
+    },
+  };
 
   /**
    * 次のサイクルの材料を用意する(画面の状態には触れない。裏で先に走らせてもよい)。
@@ -162,11 +176,13 @@ export function useDrawOrchestrator() {
    * 届かなかった)があれば、引き直さずそれを材料にする。
    */
   const prepareNextCycle = async (): Promise<NextCycleResult> => {
+    throwIfCancelled(flow.signal);
     // 結果が別の端末でリセットされた後などは確変の予定が無いので、引く前に決め直す(メモリから見るだけで通信しない)
     if (!(await drawService.store.plan())) await drawService.initializeStateIfNeeded(prizes.value, kakuhenPlan);
     // 演出中(latestResult)以外に、まだ画面に見せていない確定済みの抽選があれば、引き直さずにそれを演出する
     // (先読みで確定済みの次の抽選。当選者を飛ばしたあとも、演出中の抽選を次の抽選と取り違えない)
     const pending = nextPending(await drawService.store.unrevealed(), latestResult.value?.drawId);
+    throwIfCancelled(flow.signal);
     const next: NextCycleResult = pending ? { kind: "draw", outcome: await performResume(performDeps, pending) } : await performNext(performDeps);
     if (next.kind === "draw") await preloadMemberImages(next.outcome.memberRes);
     return next;
@@ -193,7 +209,9 @@ export function useDrawOrchestrator() {
     refresh: () => refreshStore(),
     prepare: prepareNextCycle,
     discard: discardPrepared,
-    onPrefetchError: (e) => console.warn("[DrawOrchestrator] next cycle prefetch failed; falling back to on-demand", e),
+    onPrefetchError: (e) => {
+      if (!disposed) console.warn("[DrawOrchestrator] next cycle prefetch failed; falling back to on-demand", e);
+    },
     onPrefetched: (prepared) => {
       // 次の抽選が確定したぶん、いまの当選者を飛ばして置き換えられる人が減る(その人数は、次の抽選の「飛ばして置き換えられる人数」と同じ)。進行中でなければ、管理端末に公開し直す
       if (prepared.kind !== "draw" || prepared.outcome.spareMembers === undefined) return;
@@ -250,6 +268,11 @@ export function useDrawOrchestrator() {
       await refreshStore();
       prepared = await prepareNextCycle();
     }
+    if (disposed) {
+      // 用意している間に画面を離れた。画面には反映せず、画像の URL を破棄する
+      discardPrepared(prepared);
+      throwIfCancelled(flow.signal);
+    }
     if (prepared.kind === "finished") {
       leaveMemberWaiting();
       return prepared;
@@ -302,6 +325,8 @@ export function useDrawOrchestrator() {
     revealTracker.reset();
     const outcome = await performResume(performDeps, pending);
     await preloadMemberImages(outcome.memberRes);
+    if (disposed) revokePreparedPrizes(outcome.prizeItems);
+    throwIfCancelled(flow.signal);
     return applyOutcome(outcome);
   };
 
@@ -319,8 +344,10 @@ export function useDrawOrchestrator() {
         await publishHostState.settled();
         await cycleSource.settled();
         cycleSource.invalidate();
+        throwIfCancelled(flow.signal);
         const skipped = await drawService.skipWinner(current.drawId);
         await preloadMemberImages(skipped.memberRes);
+        throwIfCancelled(flow.signal);
         const prize = prizes.value.find((p) => p.id === skipped.result.wonPrize?.id);
         if (!prize) throw new Error("当選した景品が景品一覧に見つかりません");
         // 元のサイクルに残数の確認が残っていた(当選ダイアログの途中)ときだけ、組み直したサイクルにも残す
@@ -339,13 +366,15 @@ export function useDrawOrchestrator() {
         memberAnimKey.value++;
         return buildSkipCycle(ctx, withRemaining);
       } catch (e) {
+        if (disposed) return null;
         console.error("[DrawOrchestrator] skip winner failed", e);
         cycleSource.invalidate();
         void drawService.store.load().catch((err) => console.error("[DrawOrchestrator] reload failed", err));
         if (e instanceof NoEligibleMembersError) {
           // ほかに候補がいない(先読みで次の抽選が確定したぶん減った)。画面はそのまま、知らせだけ出す
           notice.value = e.message;
-          setTimeout(() => (notice.value = null), 8000);
+          clearTimeout(noticeTimer);
+          noticeTimer = setTimeout(() => (notice.value = null), 8000);
         } else {
           alertError(e);
         }
@@ -371,6 +400,7 @@ export function useDrawOrchestrator() {
    * 読み直したうえで知らせ、再試行はしない。通信の失敗だけ false(次の公開でもう一度試す)。
    */
   const revealDraw = async (drawId: string): Promise<boolean> => {
+    if (disposed) return false; // 画面を離れたあとは公開しない(未公開のまま残り、次に開いたときに演出し直す)
     try {
       await drawService.store.reveal(drawId);
       return true;
@@ -427,7 +457,10 @@ export function useDrawOrchestrator() {
       eligibleMembers.value = progress.eligibleMembers;
     },
     // 終了後の「次へ」・Enter・OK は、次の画面へ進む(本抽選は結果の画面。エンディングへは結果の画面から進む。デモ抽選は本抽選)
-    onLeave: () => leaveToNext(),
+    onLeave: () => {
+      if (disposed) return;
+      leaveToNext();
+    },
     onStarted: () => {
       void demoBgm.stop();
       host.hold();
@@ -447,36 +480,49 @@ export function useDrawOrchestrator() {
 
   onMounted(async () => {
     try {
-      await updatePrizes(await prizeRepo.getPrizes());
+      // 読み込みの途中で画面を離れたら、そこで打ち切る(保存先への書き込み・音・URL の作成をしない)
+      const loadedPrizes = await prizeRepo.getPrizes();
+      if (disposed) return;
+      await updatePrizes(loadedPrizes);
+      if (disposed) return;
       members.value = await memberRepo.getMembers();
+      if (disposed) return;
       // 全メンバーの写真を裏で読み始める(待たない)。次のサイクルの準備で、写真の読み込みを待たないようにする。失敗しても飾りなので画面は止めない
       void container.resolve(MemberPhotoCache).ensure(members.value.map((m) => m.photo));
       // 抽選の状態(当選者・確変の予定)を保存先から読み直す。以後の読み出しはこのメモリから行う
       const store = drawService.store;
       rehearsal.value = store.kind === "rehearsal";
       await store.load();
+      if (disposed) return;
       // デモ抽選は、開くたびに空の状態から始める(前回の練習の当選者が、今回の練習から外れないように)
       if (isDemoDraw) await store.reset();
+      if (disposed) return;
       storeLoadedAtMs = Date.now();
       // 確変にする回は、管理画面の設定（本抽選画面設定）に従って、セッションで最初の抽選のときに決める
       const mainSettings = await container.resolve(ScreenSettingsService).fetchScreenSetting("main", "main-screen-settings");
+      if (disposed) return;
       kakuhenPlan = parseKakuhenPlan(mainSettings);
       ctx.memberStopSec = parseMemberStopSec(mainSettings);
       ctx.prizeStopSec = parsePrizeStopSec(mainSettings);
       participantStop = parseParticipantStop(mainSettings);
       if (isDemoDraw) {
         const demo = parseDemoDrawSettings(await container.resolve(ScreenSettingsService).fetchScreenSetting("demo", "demo-screen-settings"));
+        if (disposed) return;
         demoRounds = demo.rounds;
         demoRoundTotal.value = demo.rounds;
         await demoBgm.play(demo.bgm); // 読み込んで鳴らし始めるまで待つ(以前と同じ。抽選が始まって止めるのは、そのあと)
+        if (disposed) return;
       }
       await drawService.initializeStateIfNeeded(prizes.value, kakuhenPlan);
+      if (disposed) return;
       // 確定済みで公開されていない抽選(再読み込み前に演出の途中だったもの)は、古い分を公開済みにして、最後の1件だけ引き直さずに同じ結果で演出し直す
       const pending = await drawService.restoreUnrevealed();
+      if (disposed) return;
       if (pending) {
         try {
           resumeSteps = await resumeCycle(pending);
         } catch (e) {
+          if (disposed) return;
           // 演出し直せないときは、公開して先へ進む(次の抽選は引き直す)
           console.error("[DrawOrchestrator] failed to resume the pending draw", e);
           alertError(e);
@@ -484,6 +530,7 @@ export function useDrawOrchestrator() {
         }
       }
     } catch (e) {
+      if (disposed) return;
       console.error("[DrawOrchestrator] failed to load draw data", e);
       alertError(e);
       return;
@@ -505,11 +552,12 @@ export function useDrawOrchestrator() {
     disposed = true;
     window.removeEventListener("keydown", handleKeyDown);
     window.removeEventListener(ENTRANTS_CHANGED_EVENT, onEntrantsChanged);
-    flow.ready = false;
+    flow.cancel();
+    clearTimeout(noticeTimer);
     cycleSource.invalidate();
     void sound.screen.stop();
     void prizeLotteryBgm.stop();
-    revokePreparedPrizes(preparedPrizes.value);
+    disposePrizeImages();
   });
 
   return {

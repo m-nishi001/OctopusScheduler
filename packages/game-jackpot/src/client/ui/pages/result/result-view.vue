@@ -87,10 +87,12 @@ export default {
     });
 
     const fadeOut = ref(false);
+    /** Enter のあとの、次の画面へ移るまでの待ち。画面を離れたら消す(離れたあとに勝手に遷移しない)。 */
+    let leaveTimer: ReturnType<typeof setTimeout> | undefined;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter' && !fadeOut.value) {
         fadeOut.value = true;
-        setTimeout(() => {
+        leaveTimer = setTimeout(() => {
           router.push(session.to(SCREEN_PATH[nextScreen('result', { demoDraw: true, entry: false })!]));
         }, 1200);
       }
@@ -98,6 +100,7 @@ export default {
     onMounted(() => window.addEventListener('keydown', handleKey));
     onUnmounted(() => {
       window.removeEventListener('keydown', handleKey);
+      clearTimeout(leaveTimer);
     });
 
     const winnerClass = (winner: any) => {

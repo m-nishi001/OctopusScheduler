@@ -567,3 +567,18 @@ describe("SlotAnimation: 画像の URL だけが変わった一覧を入れ直�
     await expect(stopped).resolves.toBe("p2");
   });
 });
+
+describe("SlotAnimation: 画面を離れたとき", () => {
+  it("止まるのを待っている stopSpin は null で終わり、タイマーも止まったという通知も残らない", async () => {
+    const wrapper = mount(SlotAnimation, { props: { prizes, selectedPrize: prizes[0] } });
+    const api = wrapper.vm as unknown as Required<AnimationRef>;
+    await api.startSpin();
+    const stopped = api.stopSpin(3, "p2");
+
+    wrapper.unmount();
+
+    await expect(stopped).resolves.toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(wrapper.emitted("stopped")).toBeUndefined();
+  });
+});

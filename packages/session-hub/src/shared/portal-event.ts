@@ -10,6 +10,8 @@ import { ROUND_KEY_PATTERN } from "./session-types";
 export const PORTAL_EVENT_NS = "event";
 export const PORTAL_EVENT_START = "start";
 export const PORTAL_EVENT_END = "end";
+/** 進行中・演出中でも、ゲームを打ち切ってイベントを終える(結果などのデータは残す)。 */
+export const PORTAL_EVENT_ABORT = "abort";
 /** エントリー受付を開始する（受付済みで締め切ったあとなら、回答を残したまま再開する）。 */
 export const PORTAL_EVENT_OPEN_ENTRY = "openEntry";
 export const PORTAL_EVENT_CLOSE_ENTRY = "closeEntry";

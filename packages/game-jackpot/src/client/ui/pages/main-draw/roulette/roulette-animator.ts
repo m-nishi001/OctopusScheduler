@@ -43,10 +43,26 @@ export function useRouletteAnimator(
     opts?.cancelRaf ?? globalThis.cancelAnimationFrame.bind(globalThis);
   const nowFn = opts?.now ?? (() => performance.now());
 
+  /** 破棄した(画面を離れた)。以降は回さない。 */
+  let disposed = false;
+
+  /** 描画を止め、止まるのを待っている呼び出しを null で終わらせる(宙に浮かせない)。 */
+  const dispose = () => {
+    disposed = true;
+    if (animationId !== null) cancelRaf(animationId);
+    animationId = null;
+    const resolve = pendingStopResolve;
+    pendingStopResolve = null;
+    pendingStopTargetId = null;
+    resolve?.(null);
+    spinning.value = false;
+  };
+
   const startSpin = async (
     accelDuration: number = 2,
     targetSpeed: number = 2
   ) => {
+    if (disposed) return;
     spinning.value = true;
     currentSpeedValue = 0;
 
@@ -82,6 +98,7 @@ export function useRouletteAnimator(
     occurrence: number = 1,
     pattern: StopPattern = "normal"
   ): Promise<string | null> => {
+    if (disposed) return null;
     if (duration <= 0) {
       throw new Error("Duration must be positive");
     }
@@ -200,6 +217,7 @@ export function useRouletteAnimator(
   return {
     startSpin,
     stopSpin,
+    dispose,
     spinning,
     // テスト用実装開始
     get currentSpeed() {

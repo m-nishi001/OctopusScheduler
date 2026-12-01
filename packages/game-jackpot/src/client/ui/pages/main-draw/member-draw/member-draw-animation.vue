@@ -259,6 +259,10 @@ export default {
         };
 
         let plannedWinnerId: string | null = null;
+        /** 画面を離れた。以降は回さず、音も鳴らさない。 */
+        let unmounted = false;
+        /** 止まるのを待っている stopAt を、null で終わらせる(画面を離れた・止め直した)。 */
+        let cancelPendingStop: (() => void) | null = null;
 
         const start = (speed = 2400) => {
             if (!track.value || !viewport.value) return;
@@ -284,7 +288,8 @@ export default {
          */
         const stopAt = (memberId: string | null, sec?: number): Promise<string | null> => {
             return new Promise((resolve, reject) => {
-                if (!track.value || !viewport.value) {
+                cancelPendingStop?.();
+                if (unmounted || !track.value || !viewport.value) {
                     resolve(null);
                     return;
                 }
@@ -360,6 +365,7 @@ export default {
                 console.log('[MemberDrawAnimation] stopAt: pattern', stopPattern);
                 const tl = gsap.timeline({
                     onComplete: () => {
+                        cancelPendingStop = null;
                         const id = displayMembers.value[targetChildIdx]?.id ?? null;
                         activeIndex.value = targetChildIdx;
                         emit('stopped', id);
@@ -382,6 +388,11 @@ export default {
                         resolve(id);
                     }
                 });
+                cancelPendingStop = () => {
+                    cancelPendingStop = null;
+                    tl.kill();
+                    resolve(null);
+                };
                 for (const step of steps) {
                     tl.to(track.value, { x: step.x, duration: step.duration, ease: step.ease }, step.delay ? `+=${step.delay}` : undefined);
                 }
@@ -409,6 +420,7 @@ export default {
                 } catch (e) {
                     console.warn('[MemberDrawAnimation] startDraw: ensureWinnerInDisplay failed', e);
                 }
+                if (unmounted) return;
                 start();
                 void memberBgm.playRandom();
             })();
@@ -418,13 +430,16 @@ export default {
         /** `sec`: 停止から当選者が止まるまでの長さ(秒。管理画面の設定)。省略は止まり方ごとの標準の長さ。 */
         const stopDraw = async (sec?: number): Promise<string | null> => {
             await starting;
+            if (unmounted) return null;
             let id: string | null;
             try {
                 // 結果BGMがあれば、停止が始まったらメンバー抽選BGMをフェードアウトする(止まるのを待たない)。
                 // 結果BGMが空なら、止まるまで流して、止まったらフェードアウトする(結果の表示中は無音)
                 const hold = await holdBgm;
+                if (unmounted) return null;
                 if (!hold) void memberBgm.fadeOut();
                 id = await stopAt(plannedWinnerId || null, sec);
+                if (unmounted) return null;
                 if (hold) void memberBgm.fadeOut();
             } finally {
                 plannedWinnerId = null;
@@ -438,6 +453,7 @@ export default {
         onMounted(async () => {
             buildDisplay();
             await loadImages();
+            if (unmounted) return;
             updateActiveIndex();
             alignTrackToNearestChild(0);
             positionStartButton();
@@ -447,7 +463,9 @@ export default {
         });
 
         onUnmounted(() => {
+            unmounted = true;
             isAnimating.value = false;
+            cancelPendingStop?.();
             if (tweenRef.tween) tweenRef.tween.kill();
             gsap.killTweensOf(track.value);
             stopActiveLoop();

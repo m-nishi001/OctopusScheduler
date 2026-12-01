@@ -1,5 +1,6 @@
 import type { DrawEndReason, DrawProgress } from "@control/draw/dto/draw-progress";
 import type { ActionQueue, Step } from "./action-queue";
+import { untilCancelled } from "./cancellation";
 
 /** 終了の画面が出た直後は、連打された進行操作で飛ばさない(この時間は見せる)。 */
 export const MIN_END_DISPLAY_MS = 1000;
@@ -50,8 +51,23 @@ export class DrawFlowController {
   private running = false;
   private endedAtMs: number | null = null;
   private left = false;
+  private readonly aborter = new AbortController();
 
   constructor(private readonly deps: DrawFlowDeps) {}
+
+  /** 打ち切りの合図。ステップの中の待ち・タイマーはこれを見る。 */
+  get signal(): AbortSignal {
+    return this.aborter.signal;
+  }
+
+  /**
+   * 進行を打ち切る(画面を離れた)。実行中のステップの完了は待たず、以降は何も進めず、
+   * 失敗の通知も状態の公開(onStepError / onDrawError / onSettled / onFinished / onLeave)もしない。
+   */
+  cancel(): void {
+    this.ready = false;
+    this.aborter.abort();
+  }
 
   /** 進行のステップ(または組み直し)を実行中。 */
   get busy(): boolean {
@@ -64,7 +80,7 @@ export class DrawFlowController {
   }
 
   async advance(): Promise<void> {
-    if (!this.ready || this.running || this.left) return;
+    if (!this.ready || this.running || this.left || this.signal.aborted) return;
     if (this.endedAtMs !== null) {
       this.leave();
       return;
@@ -78,7 +94,7 @@ export class DrawFlowController {
    * 進行中・終了後・離脱後は何もしない(進行操作と同じ排他。戻り値は、組み直したか)。
    */
   async replaceCycle(prepare: () => Promise<Step[] | null>): Promise<boolean> {
-    if (!this.ready || this.running || this.left || this.endedAtMs !== null) return false;
+    if (!this.ready || this.running || this.left || this.endedAtMs !== null || this.signal.aborted) return false;
     let replaced = false;
     await this.run(async () => {
       const steps = await prepare();
@@ -96,19 +112,20 @@ export class DrawFlowController {
     this.running = true;
     this.deps.onStarted?.();
     try {
-      if (!(await before())) return;
+      if (!(await untilCancelled(before(), this.signal))) return;
       for (;;) {
-        if (this.deps.queue.isEmpty() && !(await this.refill())) break;
+        if (this.deps.queue.isEmpty() && !(await untilCancelled(this.refill(), this.signal))) break;
+        if (this.signal.aborted) break;
         const next = this.deps.queue.dequeue();
         if (!next) break;
-        await next.run();
+        await untilCancelled(next.run(), this.signal);
         if (next.pause) break;
       }
     } catch (e) {
-      this.deps.onStepError(e);
+      if (!this.signal.aborted) this.deps.onStepError(e);
     } finally {
       this.running = false;
-      this.deps.onSettled();
+      if (!this.signal.aborted) this.deps.onSettled();
     }
   }
 
@@ -127,6 +144,7 @@ export class DrawFlowController {
     try {
       if (!(this.deps.nextReady?.() ?? true)) this.deps.onWaiting?.();
       const next = await this.deps.nextCycle();
+      if (this.signal.aborted) return false;
       if (next.kind === "leave") {
         this.left = true;
         this.deps.onLeave();
@@ -140,6 +158,7 @@ export class DrawFlowController {
       this.deps.queue.addCycle(next.steps);
       return true;
     } catch (e) {
+      if (this.signal.aborted) return false;
       this.deps.onDrawError(e);
       return false;
     }
