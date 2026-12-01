@@ -89,8 +89,9 @@ export async function startFakeWorker() {
     jackpotGame_addJson: async (args) => {
       await storage.putText(jsonKey(args.fileName), args.json, "application/json");
     },
-    quizGame_getRecord: quiz.get,
-    quizGame_saveRecord: quiz.save,
+    quizGame_getRecord: () => stores[StorageModule.Quiz].getVersionedRecord(deps, { fileName: QUIZ_RECORD_FILE }),
+    quizGame_saveRecord: (args) =>
+      stores[StorageModule.Quiz].saveVersionedRecord(deps, { fileName: QUIZ_RECORD_FILE, ...args }, quizRecordHashes),
     quizGame_existsBlobs: quiz.exists,
   };
 

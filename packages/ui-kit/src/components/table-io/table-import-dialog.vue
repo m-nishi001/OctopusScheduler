@@ -57,6 +57,8 @@
                     </p>
                 </template>
                 <p v-if="progress" class="ui-table-import__status" role="status" data-testid="table-import-progress">{{ progress }}</p>
+                <UiNotice v-if="staleError" :message="staleError" action-label="プレビューし直す" data-testid="table-import-stale"
+                    @action="refresh" />
                 <p v-if="applyError" class="ui-table-import__error" role="alert" data-testid="table-import-error">
                     取り込めませんでした: {{ applyError }}(もう一度「取り込む」を押すと、送信済みの素材は飛ばして続きから進みます)
                 </p>
@@ -78,6 +80,7 @@
 import { computed, ref, watch } from 'vue';
 import UiButton from '../ui-button/ui-button.vue';
 import UiDialog from '../ui-dialog/ui-dialog.vue';
+import UiNotice from '../ui-notice/ui-notice.vue';
 import UiField from '../form-grid/ui-field.vue';
 import { useConfirm } from '../../composables/use-feedback';
 import type { TableImportInput, TableImportPreview, TableImportResult, TableImportStatus } from './types';
@@ -113,6 +116,8 @@ const preview = ref<Extract<TableImportPreview, { ok: true }> | null>(null);
 const errors = ref<string[]>([]);
 const progress = ref('');
 const applyError = ref('');
+/** 他の人が先に更新していた。プレビューは古いので捨てて、読み直させる。 */
+const staleError = ref('');
 const result = ref<TableImportResult | null>(null);
 
 const busy = computed(() => phase.value === 'loading' || phase.value === 'applying');
@@ -135,6 +140,7 @@ watch(
         errors.value = [];
         progress.value = '';
         applyError.value = '';
+        staleError.value = '';
         result.value = null;
         phase.value = 'preview';
     },
@@ -146,6 +152,7 @@ async function refresh() {
     preview.value = null;
     errors.value = [];
     applyError.value = '';
+    staleError.value = '';
     phase.value = 'preview';
     if (!table.value) return;
     phase.value = 'loading';
@@ -190,7 +197,10 @@ async function apply() {
         result.value = await p.apply((message) => (progress.value = message));
         phase.value = 'result';
     } catch (e) {
-        applyError.value = e instanceof Error ? e.message : String(e);
+        if (e instanceof Error && e.name === 'StaleEditError') {
+            preview.value = null;
+            staleError.value = e.message;
+        } else applyError.value = e instanceof Error ? e.message : String(e);
         phase.value = 'preview';
     } finally {
         progress.value = '';

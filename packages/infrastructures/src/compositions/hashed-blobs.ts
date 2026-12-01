@@ -13,8 +13,9 @@ import { MAX_BLOB_BYTES } from "../interfaces/blob-limits";
 import { DomainError } from "../interfaces/domain-error";
 import type { IKeyValueStorage } from "../interfaces/key-value-storage";
 import type { ILock } from "../interfaces/lock";
+import { parseRecord, serializeRecord, type SaveRecordResult, type SaveVersionedRecordArgs } from "../interfaces/versioned-record";
 import { createDriveAssets } from "./drive-assets";
-import { encodeLocalName, makeKey } from "./item-key-naming";
+import { decodeItemId, encodeLocalName, makeKey, splitKey } from "./item-key-naming";
 import { StorageKind, storageNamespace, storagePath, type StorageModuleName } from "./storage-paths";
 
 /** ハッシュの形(SHA-256 の先頭32桁・16進の小文字)。クライアントの `hashBlob` と同じ。 */
@@ -144,6 +145,65 @@ export function createHashedBlobStore(module: StorageModuleName) {
       const [item] = await deps.storage.listByPrefix(`${module}/${StorageKind.Assets}/${args.hash}_`);
       const data = item ? await assets.get(deps, item.key) : null;
       return { dataUrl: data?.fileDataUrl ?? null };
+    },
+
+    /** 保存してある版付きのレコードのテキスト。まだ無ければ null。読み取りの失敗・形式の違いは例外。 */
+    async getVersionedRecord(deps: HashedBlobDeps, args: { fileName: string }): Promise<{ json: string | null }> {
+      const json = await deps.storage.getContentAsText(recordKey(args.fileName));
+      parseRecord(json);
+      return { json };
+    },
+
+    /**
+     * 版付きのレコードを保存する。ロックの中で「読む → 版を比べる → 参照するファイルを確かめる → 書く → 外れたファイルを消す」の順に行う。
+     * ファイルを消すのは、保存に成功し、前の版が参照していて新しい版が参照しないものだけ。削除に失敗しても保存は成功(残るのは孤立ファイル)。
+     */
+    async saveVersionedRecord(
+      deps: RecordDeps,
+      args: { fileName: string } & SaveVersionedRecordArgs,
+      hashesOf: (data: unknown) => string[]
+    ): Promise<SaveRecordResult> {
+      const { baseVersion } = args;
+      if (!Number.isInteger(baseVersion) || baseVersion < 0) throw new DomainError("baseVersion must be a non-negative integer");
+      let data: unknown;
+      try {
+        data = JSON.parse(args.json);
+      } catch {
+        throw new DomainError("json must be the JSON text of the record data");
+      }
+      const key = recordKey(args.fileName);
+      const references = (value: unknown) => new Set(hashesOf(value).filter((h) => BLOB_HASH_PATTERN.test(h)));
+      const run = async (): Promise<SaveRecordResult> => {
+        const text = await deps.storage.getContentAsText(key);
+        const current = parseRecord(text);
+        const version = current?.version ?? 0;
+        const next = serializeRecord(baseVersion + 1, data);
+        if (version !== baseVersion) {
+          // 通信の再試行で同じ保存がもう一度届いたときは、保存済みと答える
+          return text === next ? { result: "saved", version } : { result: "conflict", json: text };
+        }
+        const wanted = references(data);
+        const dropped = [...(current ? references(current.data) : [])].filter((h) => !wanted.has(h));
+        // ファイルの一覧は1回だけ取り、存在の確認と削除で使う
+        const stored = new Map<string, string[]>();
+        if (wanted.size > 0 || dropped.length > 0) {
+          for (const item of await deps.storage.listByPrefix(`${module}/${StorageKind.Assets}/`)) {
+            const hash = decodeItemId(splitKey(item.key).localName);
+            stored.set(hash, [...(stored.get(hash) ?? []), item.key]);
+          }
+        }
+        const missing = [...wanted].filter((h) => !stored.has(h));
+        if (missing.length > 0) return { result: "missing-blobs", hashes: missing };
+        await deps.storage.putText(key, next, "application/json");
+        try {
+          const gone = dropped.flatMap((h) => stored.get(h) ?? []);
+          if (gone.length > 0) await deps.storage.deleteMany(gone);
+        } catch (e) {
+          console.warn(`Failed to delete unreferenced blobs of ${key}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        return { result: "saved", version: baseVersion + 1 };
+      };
+      return deps.lock ? deps.lock.withLock(`record:${key}`, LOCK_TIMEOUT_MS, run) : run();
     },
 
     /** 保存してある一覧のテキストを、そのまま返す。まだ無ければ null。読み取りの失敗は例外(空と取り違えて実データを上書きされないため)。 */

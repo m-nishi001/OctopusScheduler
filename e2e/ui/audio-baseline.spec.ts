@@ -4,7 +4,7 @@ import { makeWav, TUNES } from "../../scripts/seed-content.js";
 import { AUDIO_BASELINE, baselineRow } from "./helpers/audio-baseline";
 import { seedServerAsset, silentWav, uid } from "./helpers/media";
 import { activeSounds, allStarts, installSoundTrace, soundTrace, type SoundEvent } from "./helpers/sound-trace";
-import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, publishPortal, route, seedJackpot, test } from "./fixtures";
+import { adminRpc, createSession, expect, newDevice, nextButton, openAdvanced, publishPortal, route, seedJackpot, test, readServerQuizRecord, saveServerQuizRecord } from "./fixtures";
 import { expectQuizConsole, expectQuizStep } from "./helpers/quiz-console";
 
 /**
@@ -20,14 +20,13 @@ import { expectQuizConsole, expectQuizStep } from "./helpers/quiz-console";
 const stamp = Date.now();
 const sessionIds: string[] = [];
 /** このファイルが書き換えるサーバー上のデータ(ジャックポット・クイズの設定)。ほかの spec は「何も設定されていない」ことを前提にするので、終わったら元に戻す。 */
-const RECORDS = [
-  { get: "jackpotGame_getRecord", save: "jackpotGame_saveRecord", empty: { schemaVersion: 2, prizes: [], screens: [], media: {} } },
-  { get: "quizGame_getRecord", save: "quizGame_saveRecord", empty: { quizzes: [], media: {} } },
-] as const;
+const RECORDS = [{ get: "jackpotGame_getRecord", save: "jackpotGame_saveRecord", empty: { schemaVersion: 2, prizes: [], screens: [], media: {} } }] as const;
 const originals = new Map<string, string | null>();
+let originalQuizzes: unknown;
 
 test.beforeAll(async ({ request }) => {
   for (const r of RECORDS) originals.set(r.get, (await adminRpc<{ json: string | null }>(request, r.get, {})).json);
+  originalQuizzes = (await readServerQuizRecord(request)).data;
 });
 test.afterAll(async ({ request }) => {
   for (const sessionId of sessionIds) await adminRpc(request, "sessionHub_closeSession", { sessionId }).catch(() => undefined);
@@ -36,6 +35,9 @@ test.afterAll(async ({ request }) => {
     const data = before ? (JSON.parse(before) as { data: unknown }).data : r.empty;
     await adminRpc(request, r.save, { json: JSON.stringify({ updatedAt: Date.now(), data }) });
   }
+  // 素材は元に戻せない(外れたファイルは消える)ので、このファイルが書き換える前の一覧に素材があったら空にする
+  const quizzes = originalQuizzes as { media?: Record<string, unknown> };
+  await saveServerQuizRecord(request, Object.keys(quizzes.media ?? {}).length ? { quizzes: [], media: {} } : quizzes);
 });
 
 test("表の行は、ID が重複せず、すべて確かめ方が書かれている", () => {

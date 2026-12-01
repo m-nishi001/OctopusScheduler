@@ -14,15 +14,13 @@ test.afterAll(async ({ request }) => {
 
 async function scene(browser: import("@playwright/test").Browser, label: string) {
   const admin = await newDevice(browser, { signedIn: true });
+  await seedQuizzes(admin.page, [sampleQuiz("oc1", 60)]);
   const { id: sessionId } = await createSession(admin.page, label);
   sessionIds.push(sessionId);
-  await seedQuizzes(admin.page, [sampleQuiz("oc1", 60)]);
-  await admin.page.reload();
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toBeVisible();
-  await seedQuizzes(host.page, [sampleQuiz("oc1", 60)]);
   return { admin, host, sessionId };
 }
 
@@ -35,17 +33,15 @@ test.describe("コントロール画面: ワンクリック開催", () => {
     for (const asset of [...slides, song]) await seedServerAsset(request, asset);
 
     const admin = await newDevice(browser, { signedIn: true });
+    await seedQuizzes(admin.page, [sampleQuiz("oc1", 60)]);
     const { id: sessionId } = await createSession(admin.page, "復元(クイズ/ジャックポット)");
     sessionIds.push(sessionId);
-    await seedQuizzes(admin.page, [sampleQuiz("oc1", 60)]);
-    await admin.page.reload();
     const host = await newDevice(browser, { signedIn: true, projector: true });
     host.page.on("dialog", (d) => void d.dismiss());
     await installAudioProbe(host.context);
     await host.page.goto(`/#/session/host/${sessionId}`);
     await expect(host.page.locator(".host-view__title")).toBeVisible();
-    await seedQuizzes(host.page, [sampleQuiz("oc1", 60)]);
-    await admin.page.getByTestId("media-reload").click();
+      await admin.page.getByTestId("media-reload").click();
 
     // スライドショーとBGM(ループ)を流す
     await admin.page.getByTestId("media-tab-screen").click();

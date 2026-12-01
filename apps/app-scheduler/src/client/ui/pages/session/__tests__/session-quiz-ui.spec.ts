@@ -17,7 +17,7 @@ import SessionConsoleView from "../session-console-view.vue";
 import { makeDevice, makeRouter, registerHostAgent, setupSessionEnv, settle } from "./session-test-kit";
 import type { SessionEnv } from "./session-test-kit";
 import { PORTAL_EVENT_NS } from "@octopus/session-hub";
-import { GetAllQuizzesUseCase, QuizSyncService } from "@octopus/game-quiz";
+import { GetAllQuizzesUseCase, PullQuizzesUseCase } from "@octopus/game-quiz";
 
 let env: SessionEnv;
 
@@ -71,12 +71,12 @@ async function setupHosted() {
   return { meta, agent, device, received, nav, advanced };
 }
 
-function registerQuizList(list: Array<{ id: string; title: string; question: string }>, sync = vi.fn(async () => ({ results: [] }))) {
+function registerQuizList(list: Array<{ id: string; title: string; question: string }>, pull = vi.fn(async () => undefined)) {
   let current = list;
   const execute = vi.fn(async () => current);
   container.register(GetAllQuizzesUseCase, { useValue: { execute } as unknown as GetAllQuizzesUseCase });
-  container.register(QuizSyncService, { useValue: { syncAll: sync } as unknown as QuizSyncService });
-  return { execute, sync, set: (l: typeof list) => (current = l) };
+  container.register(PullQuizzesUseCase, { useValue: { execute: pull } as unknown as PullQuizzesUseCase });
+  return { execute, pull, set: (l: typeof list) => (current = l) };
 }
 
 async function mountConsole(sessionId: string) {
@@ -121,15 +121,14 @@ describe("管理コンソールのクイズ操作", () => {
     expect(nav).toEqual([{ path: "/quiz/q1/play?demo=1" }]);
   });
 
-  it("この端末にクイズが無ければ Drive から取り込んで読み直す。取り込めなければ「クイズがありません」", async () => {
+  it("この端末にクイズが無ければサーバーから取り込んで読み直す。取り込めなければ「クイズがありません」", async () => {
     const { meta } = await setupHosted();
     const list = registerQuizList([]);
-    list.sync.mockImplementation(async () => {
+    list.pull.mockImplementation(async () => {
       list.set([{ id: "q9", title: "取り込んだクイズ", question: "?" }]);
-      return { results: [] };
     });
     const { wrapper } = await mountConsole(meta.id);
-    expect(list.sync).toHaveBeenCalledTimes(1);
+    expect(list.pull).toHaveBeenCalledTimes(1);
     expect(wrapper.find('[data-testid="quiz-select"]').text()).toContain("取り込んだクイズ");
 
     container.clearInstances();

@@ -1,5 +1,7 @@
-import { injectable, inject } from "tsyringe";
+import { inject, injectable } from "tsyringe";
+import type { UploadProgress } from "@octopus/sync-engine";
 import type { Quiz } from "./quiz";
+import type { QuizItem } from "./quiz-record";
 import { QuizRepository } from "./quiz-repository";
 
 /** クイズの取得・保存・削除(リポジトリへの窓口)。 */
@@ -15,15 +17,16 @@ export class QuizService {
     return await this.quizRepo.getAllQuizzes();
   }
 
-  async addQuiz(quiz: Quiz): Promise<void> {
-    return await this.quizRepo.saveQuiz(quiz);
+  async saveQuiz(quiz: Quiz, seen: QuizItem | undefined, onProgress?: (p: UploadProgress) => void): Promise<void> {
+    return await this.quizRepo.saveQuiz(quiz, seen, onProgress);
   }
 
-  async updateQuiz(quiz: Quiz): Promise<void> {
-    return await this.quizRepo.saveQuiz(quiz);
+  async deleteQuizzes(items: readonly QuizItem[]): Promise<void> {
+    return await this.quizRepo.deleteQuizzes(items);
   }
 
-  async deleteQuizzes(ids: readonly string[]): Promise<void> {
-    return await this.quizRepo.deleteQuizzes(ids);
+  /** サーバーの一覧と素材を、この端末の控えに取り込む。 */
+  async pull(): Promise<void> {
+    return await this.quizRepo.pull();
   }
 }

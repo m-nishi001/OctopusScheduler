@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { InMemoryKeyValueStorage, createFakeBlobApiClient } from "@octopus/infrastructures/testing";
+import { FixedConcurrencyPolicy, InMemoryKeyValueStorage, createFakeBlobApiClient } from "@octopus/infrastructures/testing";
 import { createHashedBlobStore, StorageModule } from "@octopus/infrastructures/compositions";
 import { LocalStorageService } from "@octopus/client-common/storage/local-storage-service";
 import { readZip } from "@octopus/table-io";
@@ -21,10 +21,10 @@ Blob.prototype.arrayBuffer ??= function (this: Blob) {
 };
 
 const store = createHashedBlobStore(StorageModule.Quiz);
-const deps = { storage: new InMemoryKeyValueStorage() };
+let deps = { storage: new InMemoryKeyValueStorage() };
 const api = {
-  getRecord: async () => store.getRecord(deps, { fileName: QUIZ_RECORD_FILE }),
-  saveRecord: async (a: { json: string }) => store.saveRecord(deps, { fileName: QUIZ_RECORD_FILE, json: a.json }, quizRecordHashes),
+  getRecord: async () => store.getVersionedRecord(deps, { fileName: QUIZ_RECORD_FILE }),
+  saveRecord: async (a: { baseVersion: number; json: string }) => store.saveVersionedRecord(deps, { fileName: QUIZ_RECORD_FILE, ...a }, quizRecordHashes),
   existsBlobs: async (a: { hashes: string[] }) => store.exists(deps, a),
   putBlob: async (a: { hash: string; dataUrl: string }) => store.put(deps, a),
   getBlob: async (a: { hash: string }) => store.get(deps, a),
@@ -47,6 +47,7 @@ describe("クイズ一覧の書き出し・取込", () => {
     exportFrom(
       {
         readRecord: () => r.readRecord(),
+        readLatest: () => r.readLatest(),
         applyImport: (...args) => r.applyImport(...args),
         blobOf: async (hash) => {
           for (const f of created) if ((await hashBlob(f)) === hash) return f;
@@ -59,12 +60,13 @@ describe("クイズ一覧の書き出し・取込", () => {
   beforeEach(async () => {
     await new LocalStorageService("quiz-game", "QuizData").clear();
     await new LocalStorageService("quiz-game-blobs", "Blobs").clear();
-    repo = new QuizRepository(api as any, createFakeBlobApiClient(store, deps));
+    deps = { storage: new InMemoryKeyValueStorage() };
+    repo = new QuizRepository(api as any, createFakeBlobApiClient(store, deps), new FixedConcurrencyPolicy(5));
   });
 
   /** 10問が同じBGMを使う一覧を作る。 */
   async function seedShared() {
-    for (let i = 1; i <= 10; i++) await repo.saveQuiz(makeQuiz(`q${i}`, wav("shared.wav", "BGMDATA")));
+    for (let i = 1; i <= 10; i++) await repo.saveQuiz(makeQuiz(`q${i}`, wav("shared.wav", "BGMDATA")), undefined);
   }
 
   it("同じBGMを10問が使っていても、素材の索引は1つで、ZIP の素材も1つ", async () => {
@@ -118,8 +120,8 @@ describe("クイズ一覧の書き出し・取込", () => {
   });
 
   it("置き換えは、ファイルに無いクイズを消し、使われなくなった素材は索引から消える", async () => {
-    await repo.saveQuiz(makeQuiz("keep", wav("keep.wav", "K")));
-    await repo.saveQuiz(makeQuiz("drop", wav("drop.wav", "D")));
+    await repo.saveQuiz(makeQuiz("keep", wav("keep.wav", "K")), undefined);
+    await repo.saveQuiz(makeQuiz("drop", wav("drop.wav", "D")), undefined);
     const csv = (await exportQuizzes(repo, { includeMedia: false })).bytes;
     const onlyKeep = new TextDecoder().decode(csv).split("\r\n").filter((l) => !l.startsWith("drop,")).join("\r\n");
     const preview = await previewQuizImport({ table: csvFile(onlyKeep), media: [], mode: "replace" }, { repo });
@@ -160,5 +162,13 @@ describe("クイズ一覧の書き出し・取込", () => {
   it("CSV でも ZIP でもないファイルは、プレビューの段階でエラーを返す", async () => {
     expect(await previewQuizImport({ table: new File(["not a zip"], "x.zip"), media: [], mode: "upsert" }, { repo })).toMatchObject({ ok: false });
     expect(await previewQuizImport({ table: csvFile("ID,名前\n1,a\n"), media: [], mode: "upsert" }, { repo })).toMatchObject({ ok: false });
+  });
+
+  it("プレビューのあとに他の人が保存していたら、取り込まずに「プレビューし直してください」", async () => {
+    const preview = await previewQuizImport({ table: csvFile("ID,タイトル,問題\n,T,Q\n"), media: [], mode: "upsert" }, { repo });
+    if (!preview.ok) throw new Error("preview");
+    await repo.saveQuiz(makeQuiz("other", null), undefined);
+    await expect(preview.apply(() => undefined)).rejects.toThrow("プレビューし直してください");
+    expect((await repo.readLatest()).data.quizzes.map((q) => q.id)).toEqual(["other"]);
   });
 });

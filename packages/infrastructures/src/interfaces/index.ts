@@ -11,3 +11,4 @@ export * from "./secret-provider";
 export * from "./concurrency-policy";
 export * from "./domain-error";
 export * from "./blob-limits";
+export * from "./versioned-record";

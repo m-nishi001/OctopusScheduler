@@ -1,8 +1,8 @@
 // quiz-game 機能モジュールの公開 API。
 export { default as quizGameRoutes } from "./control/router";
 export { Container as QuizContainer } from "./control/container";
-// 管理コンソールのクイズ選択と、ホスト端末のデータ準備(Driveからの取り込み)に使う。
-export { SyncService as QuizSyncService } from "./control/sync/sync-service";
+// 管理コンソールのクイズ選択と、ホスト端末のデータ準備(サーバーからの取り込み)に使う。
+export { PullQuizzesUseCase } from "./control/use-cases/pull-quizzes-use-case";
 export { GetAllQuizzesUseCase } from "./control/use-cases/get-all-quizzes-use-case";
 // ホスト端末のエントリー画面(アプリ側で用意する)が、クイズの進行(状態の公開・Enter/「次へ」)に加わるために使う。
 export { useQuizStep } from "./ui/composables/use-quiz-step";

@@ -5,6 +5,8 @@
  */
 import { saveFile } from "@octopus/client-common/blob/save-file";
 import type { FileToSave } from "@octopus/client-common/blob/save-file";
+import { uploadProgressText } from "@octopus/sync-engine/commit-record";
+import type { UploadProgress } from "@octopus/sync-engine/commit-record";
 import { hashBlob } from "@octopus/sync-engine/hash-blob";
 import { mapPool } from "@octopus/sync-engine/pool/promise-pool";
 import type { PoolOptions } from "@octopus/sync-engine/pool/promise-pool";
@@ -17,9 +19,17 @@ import { headerOptionCount, maxOptionNo, QUIZ_CSV_NAME, quizAdapter, quizHeaders
 
 /** 書き出し・取込が使うクイズの窓口(`QuizRepository` がそのまま満たす)。 */
 export interface QuizTableRepository {
+  /** 手元の一覧(書き出し用)。 */
   readRecord(): Promise<QuizRecord>;
+  /** サーバーの最新の一覧と版(取込のプレビュー用)。 */
+  readLatest(): Promise<{ version: number; data: QuizRecord }>;
   blobOf(hash: string): Promise<Blob | null>;
-  applyImport: (next: QuizRecord["quizzes"], newFiles: ReadonlyMap<string, ImportedFile>) => Promise<void>;
+  applyImport: (
+    previewVersion: number,
+    next: QuizRecord["quizzes"],
+    newFiles: ReadonlyMap<string, ImportedFile>,
+    onProgress?: (progress: UploadProgress) => void
+  ) => Promise<void>;
 }
 
 export interface QuizTableIoDeps {
@@ -73,8 +83,8 @@ export async function previewQuizImport(input: QuizImportInput, deps: QuizTableI
 
   // CSV が指していて、選ばれたファイルにある素材だけ、ハッシュを並列に計算する。
   const referenced = referencedMedia(parsed, files);
-  const [record, hashes] = await Promise.all([
-    deps.repo.readRecord(),
+  const [{ version, data: record }, hashes] = await Promise.all([
+    deps.repo.readLatest(),
     mapPool(referenced, async (name) => [name, await hashBlob(files.get(name)!)] as const, deps.pool),
   ]);
   const incoming = new Map(hashes);
@@ -97,7 +107,7 @@ export async function previewQuizImport(input: QuizImportInput, deps: QuizTableI
       if (!plan.ok) throw new Error("エラーの行があるため取り込めません");
       onProgress("クイズを更新しています");
       const newFiles = new Map([...changed].map((name) => [name, { blob: files.get(name)!, hash: incoming.get(name)! }] as const));
-      await deps.repo.applyImport(plan.next, newFiles);
+      await deps.repo.applyImport(version, plan.next, newFiles, (p) => onProgress(uploadProgressText(p)));
       await deps.afterImport?.();
       const c = plan.counts;
       return {

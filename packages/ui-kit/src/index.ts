@@ -29,6 +29,7 @@ export type {
     TableImportStatus,
 } from './components/table-io/types';
 export { default as UiToolbar } from './components/ui-toolbar/ui-toolbar.vue';
+export { default as UiNotice } from './components/ui-notice/ui-notice.vue';
 export { default as UiBusyOverlay } from './components/ui-busy-overlay/ui-busy-overlay.vue';
 export { default as SyncStatusIndicator } from './components/sync-status-indicator/sync-status-indicator.vue';
 export type { SyncLogItem, SyncStatus } from './components/sync-status-indicator/sync-status-indicator.vue';

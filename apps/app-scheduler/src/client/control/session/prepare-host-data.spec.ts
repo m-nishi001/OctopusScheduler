@@ -1,7 +1,7 @@
 import "reflect-metadata";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { container } from "tsyringe";
-import { QuizSyncService } from "@octopus/game-quiz";
+import { PullQuizzesUseCase } from "@octopus/game-quiz";
 import { AssetRepository } from "@model/asset/asset-repository";
 import { AssetSource } from "../media/asset-source";
 import { prepareHostData } from "./prepare-host-data";
@@ -13,10 +13,19 @@ const emptySync = { syncAll: vi.fn(async () => ({ results: [] })) };
 
 beforeEach(() => {
   container.clearInstances();
-  container.registerInstance(QuizSyncService, emptySync as never);
+  container.registerInstance(PullQuizzesUseCase, { execute: vi.fn(async () => undefined) } as never);
   container.registerInstance(JackpotSyncService, emptySync as never);
 });
 afterEach(() => vi.restoreAllMocks());
+
+describe("prepareHostData: クイズの取り込み", () => {
+  it("取り込みに失敗したら、失敗した項目として返す", async () => {
+    container.registerInstance(AssetRepository, { listRemote: async () => [] } as never);
+    container.registerInstance(AssetSource, { prefetchAll: async () => undefined } as never);
+    container.registerInstance(PullQuizzesUseCase, { execute: async () => { throw new Error("offline"); } } as never);
+    await expect(prepareHostData()).resolves.toEqual({ ok: false, errors: ["クイズ: offline"] });
+  });
+});
 
 describe("prepareHostData: 素材の先読み", () => {
   it("サーバーの一覧を 1 回だけ取り、先読みに渡す(進行は待たせない)", async () => {

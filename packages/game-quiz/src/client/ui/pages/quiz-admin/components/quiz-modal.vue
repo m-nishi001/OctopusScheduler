@@ -7,6 +7,8 @@
             <QuizOptionsTable :options="currentQuiz.options" @add="addOption" @edit="editOption"
                 @remove="removeOption" />
         </form>
+        <UiNotice v-if="failure" class="failure" :message="failure.message" :action-label="failure.stale ? '最新を読み込む' : undefined"
+            data-testid="quiz-save-error" @action="emit('reload')" />
         <template #footer>
             <UiButton :disabled="saving" @click="closeModal">キャンセル</UiButton>
             <UiButton type="submit" variant="primary" form="quiz-form" :loading="saving">保存</UiButton>
@@ -17,7 +19,8 @@
 </template>
 
 <script setup lang="ts">
-import { UiButton, UiDialog } from '@octopus/ui-kit';
+import { UiButton, UiDialog, UiNotice } from '@octopus/ui-kit';
+import type { SaveFailure } from '@octopus/composables/use-save';
 import { ref, onMounted } from 'vue';
 import QuizOptionModal from './quiz-option-modal.vue';
 import QuizBasicFields from './quiz-basic-fields.vue';
@@ -31,11 +34,15 @@ const props = defineProps<{
     currentQuiz: QuizDto;
     /** 保存中。終わるまで、保存し直すことも閉じることもできない。 */
     saving?: boolean;
+    /** 直前の保存の失敗(入力は残したまま、その場に理由を出す)。 */
+    failure?: SaveFailure | null;
 }>();
 
 const emit = defineEmits<{
     save: [quiz: QuizDto];
     close: [];
+    /** 他の人が更新していたので、最新を読み込み直したい。 */
+    reload: [];
 }>();
 
 const showOptionModal = ref(false);

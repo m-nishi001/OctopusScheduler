@@ -214,14 +214,13 @@ const putBlob = (module, hash, text, token = ADMIN_TOKEN) =>
   });
 const getBlob = (module, hash, token = ADMIN_TOKEN) =>
   fetch(`${BASE}/blobs/${module}/${hash}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-const quizRecord = (...hashes) =>
-  JSON.stringify({
-    updatedAt: Date.now(),
-    data: {
-      quizzes: [{ id: "smoke-q", title: "t", options: hashes.map((_, i) => ({ no: i + 1, image: `p${i}.png` })), bgm: null }],
-      media: Object.fromEntries(hashes.map((hash, i) => [`p${i}.png`, { hash, mime: "image/png", size: 2 }])),
-    },
-  });
+const quizData = (...hashes) => ({
+  quizzes: [{ id: "smoke-q", title: "t", options: hashes.map((_, i) => ({ no: i + 1, image: `p${i}.png` })), bgm: null }],
+  media: Object.fromEntries(hashes.map((hash, i) => [`p${i}.png`, { hash, mime: "image/png", size: 2 }])),
+});
+const quizVersion = async () => JSON.parse((await rpc("quizGame_getRecord", {}, ADMIN_TOKEN)).json ?? '{"version":0}').version;
+const saveQuiz = async (data, baseVersion) =>
+  rpc("quizGame_saveRecord", { baseVersion: baseVersion ?? (await quizVersion()), json: JSON.stringify(data) }, ADMIN_TOKEN);
 check("ファイルを管理者のトークン無しで上げることはできない", (await putBlob("quiz-game", blobHashA, "v1", null)).status === 401);
 check("中身と違うハッシュのファイルは断られる", (await putBlob("quiz-game", blobHashB, "v1")).status === 400);
 check("ファイルをバイナリで上げられる", (await putBlob("quiz-game", blobHashA, "v1")).status === 204);
@@ -230,17 +229,16 @@ const blobNow = await getBlob("quiz-game", blobHashA);
 check("ハッシュのファイルは保存した内容がそのまま取れる(バイナリ)", (await blobNow.text()) === "v1" && blobNow.headers.get("content-type") === "image/png");
 check("ファイルの取得には長期キャッシュと ETag が付く", blobNow.headers.get("cache-control") === "private, max-age=31536000, immutable" && blobNow.headers.get("etag") === `"${blobHashA}"`);
 check("ファイルの取得にも管理者のトークンが要る", (await getBlob("quiz-game", blobHashA, null)).status === 401);
-await rpc("quizGame_saveRecord", { json: quizRecord(blobHashA, blobHashB) }, ADMIN_TOKEN);
-await rpc("quizGame_saveRecord", { json: quizRecord(blobHashB) }, ADMIN_TOKEN);
+const saved = await saveQuiz(quizData(blobHashA, blobHashB));
+const staleVersion = saved.version - 1;
+const conflict = await saveQuiz(quizData(), staleVersion);
+check("古い版を元にした保存は断られ、現在のレコードが返る(何も消えない)", conflict.result === "conflict" && JSON.parse(conflict.json).version === saved.version, JSON.stringify(conflict));
+await saveQuiz(quizData(blobHashB));
 const blobExists = await rpc("quizGame_existsBlobs", { hashes: [blobHashA, blobHashB] }, ADMIN_TOKEN);
 check("一覧から外れたファイルだけが、一覧を書くときに消える", JSON.stringify(blobExists.existing) === JSON.stringify([blobHashB]), JSON.stringify(blobExists));
-try {
-  await rpc("quizGame_saveRecord", { json: quizRecord(blobHashA) }, ADMIN_TOKEN);
-  check("参照先のファイルが無い一覧は保存できない", false);
-} catch (e) {
-  check("参照先のファイルが無い一覧は保存できない", /not stored/.test(e.message), e.message);
-}
-await rpc("quizGame_saveRecord", { json: JSON.stringify({ updatedAt: Date.now(), data: { quizzes: [], media: {} } }) }, ADMIN_TOKEN);
+const missing = await saveQuiz(quizData(blobHashA));
+check("参照先のファイルが無い一覧は保存できない", missing.result === "missing-blobs" && missing.hashes[0] === blobHashA, JSON.stringify(missing));
+await saveQuiz(quizData());
 const blobGone = await rpc("quizGame_existsBlobs", { hashes: [blobHashB] }, ADMIN_TOKEN);
 check("一覧を空にすると、ファイルも残らない", blobGone.existing.length === 0, JSON.stringify(blobGone));
 

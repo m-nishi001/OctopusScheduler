@@ -65,6 +65,23 @@ describe('TableImportDialog', () => {
         expect(q('table-import-close')).not.toBeNull();
     });
 
+    it('他の人が先に更新していたら、その文言だけを出してプレビューを捨て、「プレビューし直す」で読み直す', async () => {
+        const stale = Object.assign(new Error('他の人が更新しました。上書きはしていません。プレビューし直してください'), { name: 'StaleEditError' });
+        const onPreview = vi.fn().mockResolvedValue(okPreview([row(2, 'a', 'add')], vi.fn().mockRejectedValue(stale)));
+        await open(onPreview);
+        await pickCsv();
+        confirmButton().click();
+        await flushPromises();
+        expect(q('table-import-stale')?.textContent).toContain('プレビューし直してください');
+        expect(q('table-import-error')).toBeNull();
+        expect(confirmButton().disabled).toBe(true);
+        q('table-import-stale')!.querySelector('button')!.click();
+        await flushPromises();
+        expect(onPreview).toHaveBeenCalledTimes(2);
+        expect(q('table-import-stale')).toBeNull();
+        expect(confirmButton().disabled).toBe(false);
+    });
+
     it('エラーの行が1つでもあれば確定できない(取り込める行があっても)', async () => {
         await open(vi.fn().mockResolvedValue(okPreview([row(2, 'n1', 'add'), row(3, '', 'error', '名前が空です')])));
         await pickCsv();

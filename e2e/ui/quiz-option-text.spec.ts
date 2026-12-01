@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { expect, newDevice, seedQuizzes, seedStore, test } from "./fixtures";
+import { expect, newDevice, seedQuizzes, test } from "./fixtures";
 
 /**
  * 会場スクリーンの選択肢は、司会者が読み上げるので省略しない。
@@ -31,16 +31,9 @@ const quizOf = (id: string, image: string | null) => ({
 });
 
 async function openHost(page: Page, quizId: string, image: boolean) {
+  await seedQuizzes(page, [quizOf(quizId, image ? IMAGE_NAME : null)], image ? [{ name: IMAGE_NAME, mime: "image/svg+xml", body: IMAGE }] : []);
   await page.goto("/#/sessions");
   await expect(page.getByPlaceholder("例: 夏祭りイベント")).toBeVisible();
-  if (image) await seedStore(page, "quiz-game-blobs", "Blobs", [{ id: IMAGE_HASH, value: { $blob: IMAGE.toString("base64"), type: "image/svg+xml" } }]);
-  if (image) {
-    const media = { [IMAGE_NAME]: { hash: IMAGE_HASH, mime: "image/svg+xml", size: IMAGE.length } };
-    const data = { quizzes: [quizOf(quizId, IMAGE_NAME)], media };
-    await seedStore(page, "quiz-game", "QuizData", [{ id: "record", value: { data, updatedAt: Date.now() } }]);
-  } else {
-    await seedQuizzes(page, [quizOf(quizId, null)]);
-  }
 }
 
 /** 画面上の選択肢カードの、守れていない条件の一覧(空なら合格)。 */
