@@ -165,6 +165,14 @@ export class SessionConnection implements TransportSource {
     return this.current;
   }
 
+  /**
+   * この端末が入室している(復帰しようとしている)セッションのID。`state.session` と違い、復帰を始めた直後
+   * (サーバーの返事の前)から分かる。入室していなければ null。
+   */
+  get joinedSessionId(): string | null {
+    return this.creds?.sessionId ?? null;
+  }
+
   subscribe(listener: (state: ConnectionState) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

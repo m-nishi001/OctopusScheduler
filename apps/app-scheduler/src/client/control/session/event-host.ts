@@ -194,11 +194,12 @@ export function registerEventHost(agent: HostAgent, options: EventHostOptions = 
     }
   }, null);
 
-  // ホストとして(再)接続したら、保存してあるイベントを公開し直す。
+  // ホストとして(再)接続したら、保存してあるイベントを公開し直す。サーバーの返事は待たない: 再読み込みの直後に
+  // 開く出題画面は、回答の回のキーにイベントのIDを入れる。復元が遅れると別の回になり、集めた回答が失われる。
   let restoredFor: string | null = null;
   const unsubscribe = agent.connection.subscribe((state) => {
-    const sessionId = state.session?.id ?? null;
-    if (state.phase !== "connected" || state.role !== "host" || !sessionId) {
+    const sessionId = agent.connection.joinedSessionId;
+    if (state.role !== "host" || !sessionId) {
       if (state.phase === "idle") restoredFor = null;
       return;
     }

@@ -358,8 +358,22 @@ test.describe("クイズ（参加者ポータル）", () => {
       await expect(admin.page.getByTestId("now")).toContainText("受付終了");
     };
 
-    // ホストの再読み込み
+    // ホストの再読み込み。接続の確認(サーバーの返事)より先に出題画面が受付を開いても、同じ回になる(順序を固定する)
+    const releases: Array<() => void> = [];
+    let held = true;
+    await host.page.routeWebSocket(/\/ws\//, (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((message) => {
+        if (held) releases.push(() => ws.send(message));
+        else ws.send(message);
+      });
+    });
+    const opened = host.page.waitForResponse((r) => r.url().endsWith("/rpc") && (r.request().postData() ?? "").includes("sessionHub_openRound"));
     await host.page.reload();
+    const openedBody = (await opened).request().postData()!;
+    held = false;
+    for (const release of releases.splice(0)) release();
+    expect(openedBody, "回のキーには、発生中のイベントのIDが入ったまま").toMatch(/qz7:live:[0-9a-f-]{36}/);
     await expectClosedScreen();
 
     // 別の画面へ移ってから、同じ問題を「出題」し直す
