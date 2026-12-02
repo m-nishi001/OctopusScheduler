@@ -84,6 +84,7 @@
                                     <option v-for="q in quizzes" :key="q.id" :value="q.id">{{ q.title || q.question }}</option>
                                 </select>
                             </label>
+                            <UiButton v-if="quizPullFailed" variant="secondary" :disabled="quizLoading" data-testid="quiz-reload" @click="loadQuizzes">再取得</UiButton>
                             <UiButton variant="primary" :disabled="busyStart !== null || !canSend || !selectedQuizId" :loading="busyStart === 'quiz'"
                                 data-testid="start-quiz" @click="startQuiz">
                                 このクイズを始める
@@ -288,6 +289,7 @@ const { busy: busyRemove, run: runRemove } = useBusy<string>(reportError);
 const eventTitle = ref('');
 const quizzes = ref<Array<{ id: string; title: string; question: string }>>([]);
 const quizLoading = ref(false);
+const quizPullFailed = ref(false);
 const selectedQuizId = ref('');
 const nowMs = ref(Date.now());
 
@@ -589,20 +591,27 @@ const endEvent = () => sendEvent('end');
 async function showCachedQuizzes() {
     const all = await container.resolve(GetAllQuizzesUseCase).execute();
     quizzes.value = all.map((x) => ({ id: x.id, title: x.title, question: x.question }));
-    if (!selectedQuizId.value && quizzes.value.length > 0) selectedQuizId.value = quizzes.value[0].id;
+    if (!quizzes.value.some((q) => q.id === selectedQuizId.value) && quizzes.value.length > 0) selectedQuizId.value = quizzes.value[0].id;
 }
 
-/** クイズの一覧。この端末に無ければサーバーから取り込んで読み直す(スマホの管理端末は初回は空のため)。 */
+/**
+ * クイズの一覧。端末の控えをまず出し(速く見せる)、入室のたびにサーバーの最新を取り込んで置き換える。
+ * 取り込めなければ控えを残したまま通知し、「再取得」で再試行できる(サーバーが正、端末の控えは使い捨て)。
+ */
 async function loadQuizzes() {
     quizLoading.value = true;
+    quizPullFailed.value = false;
     try {
         await showCachedQuizzes();
-        if (quizzes.value.length === 0) {
-            await container.resolve(PullQuizzesUseCase).execute();
-            await showCachedQuizzes();
-        }
     } catch {
         quizzes.value = [];
+    }
+    try {
+        await container.resolve(PullQuizzesUseCase).execute();
+        await showCachedQuizzes();
+    } catch {
+        quizPullFailed.value = true;
+        toast.error('クイズの最新を取得できませんでした。通信状況を確認して「再取得」してください');
     } finally {
         quizLoading.value = false;
     }
