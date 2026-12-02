@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { acceptConfirm, addParticipant, adminRpc, createSession, expect, loginByQr, newDevice, openAdvanced, removeParticipant, route, sampleQuiz, seedJackpot, seedQuizzes, test } from "./fixtures";
+import { acceptConfirm, addParticipant, adminRpc, createSession, expect, loginByQr, newDevice, openAdvanced, removeParticipant, route, sampleQuiz, seedJackpot, expectJackpotPulled, seedQuizzes, test } from "./fixtures";
 import { advanceUntilStop, pressMain } from "./helpers/jackpot-console";
 import { expectQuizConsole, expectQuizStep } from "./helpers/quiz-console";
 
@@ -59,6 +59,10 @@ test("ジャックポット: メンバー抽選・景品抽選の演出中に中
   const { admin, host, sessionId, pageErrors } = await open(browser, "中断抽選");
   // デモ抽選の設定は既定(ON)のまま入れる。設定はサーバーに同期されて、あとの spec(console-one-click の既定の確認)に残るため
   await seedJackpot(host.page, { prizes: PRIZES, demoDraw: true });
+  // 開いてあるホストの控えは入れる前のもの。開き直すホストの準備(サーバーの取り込み)で、入れたレコードを取り込むまで待つ
+  await host.page.reload();
+  await expect(host.page.locator(".host-view__title")).toBeVisible({ timeout: 60_000 });
+  await expectJackpotPulled(host.page, request);
   await adminRpc(request, "sessionHub_setPortalSession", { sessionId, published: true });
   await adminRpc(request, "sessionHub_ensureJackpotPlan", { sessionId, plan: { kakuhenTimings: [1], reservedPrizeIds: [PRIZES[3].id] } });
   const guests = await Promise.all(ids.map((id, i) => loginByQr(browser, id, keys[i])));
