@@ -16,6 +16,7 @@ export interface PollIntervalPolicy {
 
 export const POLL_POLICIES: Record<DeviceRole, PollIntervalPolicy> = {
   host: { activeMs: 1000, idleMaxMs: 4000 },
+  mirror: { activeMs: 1000, idleMaxMs: 4000 },
   admin: { activeMs: 2000, idleMaxMs: 6000 },
   client: { activeMs: 3000, idleMaxMs: 15000 },
 };

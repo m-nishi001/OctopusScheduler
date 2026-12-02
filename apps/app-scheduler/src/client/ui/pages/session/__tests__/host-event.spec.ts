@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { container } from "tsyringe";
-import { entryRoundKey, parseHubErrorCode, readPortalEvent } from "@octopus/session-hub";
+import { HostAgent, entryRoundKey, parseHubErrorCode, readPortalEvent } from "@octopus/session-hub";
 import { createSessionDrawPool, registerEventHost } from "../../../../control/session/event-host";
 import type { EventStorage } from "../../../../control/session/event-host";
 import { makeDevice, registerHostAgent, setupSessionEnv, settle } from "./session-test-kit";
@@ -69,6 +69,29 @@ describe("registerEventHost", () => {
     await admin.conn.issue("event", "end");
     await settle(5000);
     expect((await dataOf())?.quiz).toBeUndefined();
+  });
+
+  it("副ホストは event.abort を受けても、画面を離れず、受付の締切もスライスの取り下げもしない(書き込みは主ホストだけ)", async () => {
+    const { meta, admin, published } = await scene();
+    const mirrorDevice = makeDevice(env.hub, { memberId: "admin1" });
+    const mirrorAgent = new HostAgent(mirrorDevice.conn);
+    const leaveToLobby = vi.fn(async () => undefined);
+    registerEventHost(mirrorAgent, { ...options(memoryStorage()), leaveToLobby });
+    await mirrorDevice.conn.joinOperator({ sessionId: meta.id, role: "mirror", label: "副" });
+    await admin.conn.issue("event", "start", { title: "クイズ大会" });
+    await settle(5000);
+    const closeRound = vi.spyOn(mirrorAgent.connection, "closeRound");
+    const clearSlice = vi.spyOn(mirrorAgent, "clearSlice");
+
+    await admin.conn.issue("event", "abort");
+    await settle(8000);
+
+    expect(mirrorAgent.isPrimary).toBe(false);
+    expect(leaveToLobby).not.toHaveBeenCalled();
+    expect(closeRound).not.toHaveBeenCalled();
+    expect(clearSlice).not.toHaveBeenCalled();
+    expect(mirrorAgent.aborting).toBe(false);
+    expect(await published()).toBeNull(); // 主ホストの側の取り下げは別(主ホストの abort は上のテスト)
   });
 
   it("event.abort は、受付を締め切り、イベントとクイズの状態を外してロビーへ戻る(画面を離れる間は中断中の印が立つ)", async () => {

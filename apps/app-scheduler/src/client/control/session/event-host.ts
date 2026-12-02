@@ -156,6 +156,8 @@ export function registerEventHost(agent: HostAgent, options: EventHostOptions = 
   };
 
   const abort = async (sessionId: string | null, event: PortalEvent | null): Promise<void> => {
+    // 副ホストは読み取り専用: 締切・スライスの取り下げ(書き込み)はしない。ロビーへ戻るのは、主ホストが公開する画面(session.path)に従う
+    if (!agent.isPrimary) return;
     // 開いている受付(エントリー・クイズの回答)は、画面を離れる前に控える
     const round = agent.connection.state.round;
     const openKeys = new Set([...(event?.entry?.open ? [event.entry.key] : []), ...(round?.open ? [round.key] : [])]);

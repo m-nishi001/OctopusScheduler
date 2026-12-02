@@ -14,6 +14,7 @@ import type { SoundSystem } from "@octopus/client-common/audio/sound-system";
 import { AudioControl, SoundSystemToken } from "../media/audio";
 import { EventReturn } from "./event-return";
 import { registerEventHost } from "./event-host";
+import { registerMirrorFollow } from "./mirror-follow";
 import { registerMediaCommands } from "../media/host-media-commands";
 import { registerMediaSyncPublisher } from "../media/media-sync-publisher";
 import { registerPlaybackPublisher } from "../media/playback-publisher";
@@ -67,10 +68,14 @@ function defaultDeps(): HostAgentSetupDeps {
  *   - 鳴っている曲を、状態 `playback` として公開する(曲が変わったときと、ホストとして入室したとき)
  *   - 公開された音量(状態 `audio`)を、音の中心に反映する
  *   - 画面遷移のたびに、いまの画面(`session.path`)を状態として公開する
+ *   - 副ホスト(読み取り専用のミラー)は、公開された画面に合わせて移る(`registerMirrorFollow`)。書き込みは HostAgent が止める
  */
 export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaultDeps()): HostAgent {
   const agent = container.resolve(HostAgent);
   agent.setReturnPathSource(() => deps.eventReturn.take());
+
+  // 副ホストの画面を主ホストに合わせる(副ホストでない間は何もしない)
+  registerMirrorFollow(agent, router);
 
   // 管理端末が「見ていた画面」(expectedPath)を付けてきた操作は、ホストがもう別の画面なら破棄する。
   // 遅れて届いた主ボタンが、次の画面の操作として扱われて画面を飛ばすのを防ぐ。付いていない操作は従来どおり通す。

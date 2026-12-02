@@ -153,3 +153,42 @@ describe("QuizRoundGateway", () => {
     expect(await gateway.answers("none", "live")).toBeNull();
   });
 });
+
+describe("QuizRoundGateway(副ホスト)", () => {
+  async function mirrorScene() {
+    const hub = makeHub();
+    const meta = await svc.createSession(hub.deps, { name: "x" }, "a");
+    const primaryDevice = makeDevice(hub, { memberId: "a" });
+    const primary = new HostAgent(primaryDevice.conn);
+    await primaryDevice.conn.joinOperator({ sessionId: meta.id, role: "host", label: "主" });
+    const device = makeDevice(hub, { memberId: "a" });
+    const mirror = new HostAgent(device.conn);
+    await device.conn.joinOperator({ sessionId: meta.id, role: "mirror", label: "副" });
+    container.register(HostAgent, { useValue: mirror });
+    return { primary, device, gateway: new QuizRoundGateway() };
+  }
+
+  it("受付は開かず、主ホストが公開する締切を待って、同じ締切にする。締め切りも送らない", async () => {
+    const { primary, device, gateway } = await mirrorScene();
+    const opened = gateway.open("q1", "live", OPTIONS, 20);
+    await primary.publishSlice("quiz", buildQuizHostState({ page: "play", quizId: "q1", roundKey: "q1:live", phase: "answering", deadlineMs: Date.now() + 15_000 }));
+    await tick(2000);
+    const round = await opened;
+    expect(round?.key).toBe("q1:live");
+    expect(round!.remainingMs).toBeGreaterThan(12_000);
+    expect(round!.remainingMs).toBeLessThanOrEqual(15_000);
+    await gateway.close("q1", "live");
+    expect(device.api.calls.openRound ?? 0).toBe(0);
+    expect(device.api.calls.closeRound ?? 0).toBe(0);
+  });
+
+  it("主ホストがもう締め切っていれば残り0、次の画面へ進んでいれば null", async () => {
+    const { primary, gateway } = await mirrorScene();
+    await primary.publishSlice("quiz", buildQuizHostState({ page: "play", quizId: "q1", roundKey: "q1:live", phase: "closed" }));
+    await tick(5000);
+    expect((await gateway.open("q1", "live", OPTIONS, 20))?.remainingMs).toBe(0);
+    await primary.publishSlice("quiz", buildQuizHostState({ page: "answer", quizId: "q1" }));
+    await tick(5000);
+    expect(await gateway.open("q1", "live", OPTIONS, 20)).toBeNull();
+  });
+});

@@ -37,11 +37,12 @@ import { buildCycle, buildSkipCycle } from "./draw-cycle";
 import { kakuhenFinalPrize } from "./kakuhen-session";
 import { useLotteryBgm } from "./use-lottery-bgm";
 import { throwIfCancelled } from "./cancellation";
-import { DrawFlowController, type NextCycle } from "./draw-flow-controller";
+import { DrawFlowController, type DrawFlowDeps, type NextCycle } from "./draw-flow-controller";
 import { createHostPublisher } from "./host-publisher";
 import { performNext, performResume, type DrawOutcome, type NextCycleResult } from "./perform-draw";
 import { CycleSource } from "./cycle-source";
 import { MemberPhotoCache } from "@octopus/accounts";
+import { createDrawMirrorLink } from "./mirror-draw-link";
 import { reelCandidates } from "./member-draw/member-reel";
 
 // 本抽選画面の配線。画面の状態(ref)とサービスを集めて、進行(DrawFlowController)と
@@ -127,7 +128,10 @@ export function useDrawOrchestrator() {
   // 参加者への公開用: 当選者を「停止演出が終わるまで」見せないために、どこまで見えたかを追跡する
   const queue = new ActionQueue();
   const revealTracker = new RevealTracker();
-  queue.onDequeue = (label) => revealTracker.onAction(label);
+  queue.onDequeue = (label) => {
+    revealTracker.onAction(label);
+    link.stepStarted();
+  };
 
   /** 保存先から最後に読み直した時刻。 */
   let storeLoadedAtMs = 0;
@@ -357,11 +361,8 @@ export function useDrawOrchestrator() {
         // 元のサイクルに残数の確認が残っていた(当選ダイアログの途中)ときだけ、組み直したサイクルにも残す
         const withRemaining = !queue.isEmpty();
         revealTracker.reset();
-        showPrizeWinningDialog.value = false;
-        showHalfRemainingDialog.value = false;
-        kakuhenOverlayVisible.value = false;
-        void sound.screen.stop();
-        void prizeLotteryBgm.stop();
+        resetStage();
+        link.cue.retake(current.drawId);
         latestResult.value = { ...skipped.result, wonPrize: prize };
         startPrefetch(); // 先読みで確定済みの次の抽選は捨てずに拾い直す(prepareNextCycle)
         excludedMemberIds.value = excluded;
@@ -386,6 +387,15 @@ export function useDrawOrchestrator() {
         return null;
       }
     });
+  };
+
+  /** 組み直すサイクルの前に、いまの演出のダイアログと音を片付ける。 */
+  const resetStage = () => {
+    showPrizeWinningDialog.value = false;
+    showHalfRemainingDialog.value = false;
+    kakuhenOverlayVisible.value = false;
+    void sound.screen.stop();
+    void prizeLotteryBgm.stop();
   };
 
   const onDrawError = (e: unknown) => {
@@ -450,7 +460,38 @@ export function useDrawOrchestrator() {
     if (next) void router.push(to(SCREEN_PATH[next]));
   };
 
-  flow = new DrawFlowController({
+  /** 副ホストとの同期。主ホストは合図を公開し、副ホストは合図に合わせて同じ進行をする。 */
+  const link = createDrawMirrorLink({
+    flow: () => flow,
+    demoDraw: isDemoDraw,
+    result: () => latestResult.value,
+    counts: () => currentPrizeCounts.value,
+    round: () => demoRound.value,
+    setRound: (round) => (demoRound.value = round),
+    store: () => drawService.store,
+    members: () => members.value,
+    prizes: () => prizes.value,
+    performDeps,
+    preload: preloadMemberImages,
+    apply: applyOutcome,
+    skipSteps: (outcome) => {
+      const withRemaining = !queue.isEmpty();
+      updateSelectedPrize(outcome.result.isKakuhen ? kakuhenFinalPrize(outcome.winner) : outcome.winner);
+      return buildSkipCycle(ctx, withRemaining);
+    },
+    resetStage: () => {
+      revealTracker.reset();
+      resetStage();
+      memberAnimKey.value++;
+    },
+    showWaiting: showMemberWaiting,
+    acceptWaiting: () => {
+      waitingFromPhase = null;
+    },
+    leaveWaiting: leaveMemberWaiting,
+  });
+
+  const flowDeps: DrawFlowDeps = {
     queue,
     nextCycle,
     nextReady: () => cycleSource.state.kind === "ready" || (isDemoDraw && demoDrawn >= demoRounds),
@@ -462,6 +503,7 @@ export function useDrawOrchestrator() {
       if (isDemoDraw) return leaveToNext();
       endReason.value = reason;
       eligibleMembers.value = progress.eligibleMembers;
+      link.cue.ended(reason, progress.eligibleMembers);
     },
     // 終了後の「次へ」・Enter・OK は、次の画面へ進む(本抽選は結果の画面。エンディングへは結果の画面から進む。デモ抽選は本抽選)
     onLeave: () => {
@@ -471,9 +513,11 @@ export function useDrawOrchestrator() {
     onStarted: () => {
       void demoBgm.stop();
       host.hold();
+      link.cue.pressStarted();
     },
     onSettled: publishHostState,
-  });
+  };
+  flow = new DrawFlowController(link.flowDeps(flowDeps));
 
   const handleKeyDown = (ev: KeyboardEvent) => {
     if (ev.key === "Enter") advance();
@@ -521,6 +565,13 @@ export function useDrawOrchestrator() {
         await demoBgm.play(demo.bgm); // 読み込んで鳴らし始めるまで待つ(以前と同じ。抽選が始まって止めるのは、そのあと)
         if (disposed) return;
       }
+      // 副ホストは抽選しない(確変の予定・途中の抽選の公開もしない)。主ホストの合図を待つ
+      if (link.mirror) {
+        if (disposed) return;
+        flow.ready = true;
+        link.start();
+        return;
+      }
       await drawService.initializeStateIfNeeded(prizes.value, kakuhenPlan);
       if (disposed) return;
       // 確定済みで公開されていない抽選(再読み込み前に演出の途中だったもの)は、古い分を公開済みにして、最後の1件だけ引き直さずに同じ結果で演出し直す
@@ -563,6 +614,7 @@ export function useDrawOrchestrator() {
     flow.cancel();
     clearTimeout(noticeTimer);
     cycleSource.invalidate();
+    link.dispose();
     void sound.screen.stop();
     void prizeLotteryBgm.stop();
     disposePrizeImages();

@@ -29,6 +29,7 @@ import { usePrizeOrchestrator } from '../../composables/use-prize-orchestrator';
 import { useRankingReveal } from '../../composables/use-ranking-reveal';
 import { useQuizSession } from '../../composables/use-quiz-session';
 import { useQuizSound } from '../../composables/use-quiz-sound';
+import { useMirrorData, readPublishedNextStep } from '@octopus/session-hub';
 
 const router = useRouter();
 const route = useRoute();
@@ -90,6 +91,22 @@ const { step: prizeStep, showPrizeDialog, hidePrizeDialog, confirm: confirmPrize
 
 // セッションのホストなら、管理端末の「次へ」(順位発表→賞品→ホーム)でも進める。Enter キーと同じ進行。
 const host = useQuizHost({ advance: { position: prizeStep, run: (step) => advance(step) } });
+
+// 副ホストは、主ホストが賞品の発表へ進んだら、自分の順位発表が終わりしだい同じく進める(戻るのは主ホストの画面の切り替えに合わせる)。
+const mirror = useMirrorData();
+if (mirror) {
+    watch(
+        () => {
+            const published = mirror.value?.quiz as { page?: string; quizId?: string } | undefined;
+            const next = readPublishedNextStep(mirror.value, 'quiz') as { kind?: string } | undefined;
+            const atPrize = published?.page === 'result' && published.quizId === route.params.id && (next?.kind === 'prizeOpening' || next?.kind === 'prizeOpen');
+            return atPrize && rankingFinished.value;
+        },
+        (follow) => {
+            if (follow && prizeStep.value.kind === 'ranking') advance({ kind: 'ranking' });
+        }
+    );
+}
 
 const prizeName = computed(() => currentQuiz.value?.settings?.prizeName || null);
 const prizeImageUrl = ref<string | null>(null);

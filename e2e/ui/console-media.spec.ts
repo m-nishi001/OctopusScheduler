@@ -207,7 +207,7 @@ test.describe("コントロール画面: 音楽・スクリーン", () => {
     const host2 = await newDevice(browser, { signedIn: true, projector: true });
     await installAudioProbe(host2.context);
     await host2.page.goto(`/#/session/host/${sessionId}`);
-    await host2.page.getByRole("button", { name: "引き継ぐ" }).click();
+    await host2.page.getByRole("button", { name: "主ホストを引き継ぐ" }).click();
     await expect(host2.page.locator(".host-view__title")).toBeVisible();
 
     // アップロード前だった素材は、一覧から消える。アップロード済みの素材は残り、新しいホストで再生できる

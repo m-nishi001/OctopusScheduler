@@ -17,7 +17,10 @@ function toJoinResult(meta: SessionMeta, device: Device, head: StoredHead | null
   };
 }
 
-/** ログイン済みの運営者(ホスト/管理)として入室する。呼び出し側が管理者認証を済ませていること。 */
+/**
+ * ログイン済みの運営者(ホスト/副ホスト/管理)として入室する。呼び出し側が管理者認証を済ませていること。
+ * 副ホスト(mirror)は、現在のホスト端末(hostDeviceId)もセッションの状態も変えない。何台でも入れる。
+ */
 export async function joinOperator(
   deps: EngineDeps,
   args: JoinOperatorArgs,
@@ -25,8 +28,8 @@ export async function joinOperator(
 ): Promise<JoinResult> {
   const now = deps.now();
   const meta = await loadMeta(deps.repo, now);
-  if (args.role !== "host" && args.role !== "admin") {
-    throw hubError("INVALID_ARGUMENT", "role は host か admin を指定してください");
+  if (args.role !== "host" && args.role !== "mirror" && args.role !== "admin") {
+    throw hubError("INVALID_ARGUMENT", "role は host か mirror か admin を指定してください");
   }
 
   // 同じ端末としての復帰(リロード)。端末IDはクライアントが採番して送るため、入室の応答が
@@ -52,7 +55,7 @@ export async function joinOperator(
     }
   }
 
-  const label = cleanLabel(args.label, args.role === "host" ? "ホスト" : "管理");
+  const label = cleanLabel(args.label, { host: "ホスト", mirror: "副ホスト", admin: "管理" }[args.role]);
   if (!device) {
     device = {
       deviceId: newDeviceId,
