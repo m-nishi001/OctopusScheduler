@@ -25,7 +25,8 @@
 
 <script lang="ts">
 import { pickStopTarget } from './stop-target';
-import { buildReelLap, reelScale, repeatReel, startButtonCenterY } from './member-reel';
+import { buildReelLap, reelScale, repeatReel, restIndex, sampleReelMembers, startButtonCenterY } from './member-reel';
+import { eligibleOnly } from '@model/member/eligibility';
 import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue';
 import gsap from 'gsap';
 import { container } from 'tsyringe';
@@ -84,29 +85,31 @@ export default {
 
         const displayMembers = ref<MemberDto[]>([]);
 
-        const buildDisplay = () => {
-            const allMembers: MemberDto[] = props.members.slice();
+        /** いま並べている列の当選者(未定で並べたなら null)。 */
+        let lineupWinnerId: string | null = null;
+
+        // 列を作る。顔ぶれは抽選で決まった当選者とダミー(並びはランダム)。ダミーが無ければ、対象の人からランダムに選ぶ。
+        const buildDisplay = (winnerId: string | null = props.memberRes?.winnerId ?? null) => {
+            const visible = Math.max(props.visibleCount ?? 1, 1);
+            const all: MemberDto[] = props.members.slice();
             const planned: DrawMemberResponse | null = props.memberRes;
-            const winner = planned?.winnerId ? allMembers.find((m) => m.id === planned.winnerId) ?? null : null;
-            const others = winner
-                ? (planned!.dummyIds.map((id: string) => allMembers.find((m) => m.id === id)).filter(Boolean) as MemberDto[])
-                : allMembers.slice(0, props.visibleCount);
-            displayMembers.value = repeatReel(buildReelLap(others, winner, props.visibleCount, Math.random));
+            const winner = winnerId ? all.find((m) => m.id === winnerId) ?? null : null;
+            const byId = new Map(eligibleOnly(all).map((m) => [m.id, m]));
+            const dummies = winner && planned?.winnerId === winner.id
+                ? planned.dummyIds.map((id) => byId.get(id)).filter((m): m is MemberDto => !!m)
+                : [];
+            const others = dummies.length
+                ? dummies
+                : sampleReelMembers([...byId.values()].filter((m) => m.id !== winner?.id), winner ? visible - 1 : visible, Math.random);
+            lineupWinnerId = winner?.id ?? null;
+            displayMembers.value = repeatReel(buildReelLap(others, winner, visible, Math.random));
         };
 
         // Ensure the planned winner (if provided) is included in the visible display list.
         // Called from startDraw so stopAt can locate the planned winner among duplicated items.
+        // 待機で並べた列に当選者がいれば作り直さない(START で顔ぶれが切り替わらないように)。
         const ensureWinnerInDisplay = async (winnerId: string | null) => {
-            const visible = Math.max(props.visibleCount ?? 1, 1);
-            if (!winnerId) {
-                buildDisplay();
-                return;
-            }
-
-            const all: MemberDto[] = props.members.slice();
-            const winner = all.find((m) => m.id === winnerId) ?? null;
-            const others = winner ? all.filter((m) => m.id !== winnerId).slice(0, Math.max(visible - 1, 0)) : all.slice(0, visible);
-            displayMembers.value = repeatReel(buildReelLap(others, winner, visible, Math.random, { unique: true }));
+            if (displayMembers.value.length === 0 || (winnerId && lineupWinnerId !== winnerId)) buildDisplay(winnerId);
 
             try {
                 await loadImages();
@@ -218,8 +221,10 @@ export default {
                     bestIdx = i;
                 }
             }
-            centerTrackOnIndex(bestIdx, duration);
-            activeIndex.value = bestIdx;
+            // 回し始める前は、当選者本人を中央に置かない
+            const restIdx = restIndex(displayMembers.value.map((m) => m.id), bestIdx, lineupWinnerId);
+            centerTrackOnIndex(restIdx, duration);
+            activeIndex.value = restIdx;
         };
 
         const positionStartButton = () => {
@@ -259,6 +264,10 @@ export default {
         };
 
         let plannedWinnerId: string | null = null;
+        /** 画面を離れた。以降は回さず、音も鳴らさない。 */
+        let unmounted = false;
+        /** 止まるのを待っている stopAt を、null で終わらせる(画面を離れた・止め直した)。 */
+        let cancelPendingStop: (() => void) | null = null;
 
         const start = (speed = 2400) => {
             if (!track.value || !viewport.value) return;
@@ -284,7 +293,8 @@ export default {
          */
         const stopAt = (memberId: string | null, sec?: number): Promise<string | null> => {
             return new Promise((resolve, reject) => {
-                if (!track.value || !viewport.value) {
+                cancelPendingStop?.();
+                if (unmounted || !track.value || !viewport.value) {
                     resolve(null);
                     return;
                 }
@@ -360,6 +370,7 @@ export default {
                 console.log('[MemberDrawAnimation] stopAt: pattern', stopPattern);
                 const tl = gsap.timeline({
                     onComplete: () => {
+                        cancelPendingStop = null;
                         const id = displayMembers.value[targetChildIdx]?.id ?? null;
                         activeIndex.value = targetChildIdx;
                         emit('stopped', id);
@@ -382,6 +393,11 @@ export default {
                         resolve(id);
                     }
                 });
+                cancelPendingStop = () => {
+                    cancelPendingStop = null;
+                    tl.kill();
+                    resolve(null);
+                };
                 for (const step of steps) {
                     tl.to(track.value, { x: step.x, duration: step.duration, ease: step.ease }, step.delay ? `+=${step.delay}` : undefined);
                 }
@@ -409,6 +425,7 @@ export default {
                 } catch (e) {
                     console.warn('[MemberDrawAnimation] startDraw: ensureWinnerInDisplay failed', e);
                 }
+                if (unmounted) return;
                 start();
                 void memberBgm.playRandom();
             })();
@@ -418,13 +435,16 @@ export default {
         /** `sec`: 停止から当選者が止まるまでの長さ(秒。管理画面の設定)。省略は止まり方ごとの標準の長さ。 */
         const stopDraw = async (sec?: number): Promise<string | null> => {
             await starting;
+            if (unmounted) return null;
             let id: string | null;
             try {
                 // 結果BGMがあれば、停止が始まったらメンバー抽選BGMをフェードアウトする(止まるのを待たない)。
                 // 結果BGMが空なら、止まるまで流して、止まったらフェードアウトする(結果の表示中は無音)
                 const hold = await holdBgm;
+                if (unmounted) return null;
                 if (!hold) void memberBgm.fadeOut();
                 id = await stopAt(plannedWinnerId || null, sec);
+                if (unmounted) return null;
                 if (hold) void memberBgm.fadeOut();
             } finally {
                 plannedWinnerId = null;
@@ -438,6 +458,7 @@ export default {
         onMounted(async () => {
             buildDisplay();
             await loadImages();
+            if (unmounted) return;
             updateActiveIndex();
             alignTrackToNearestChild(0);
             positionStartButton();
@@ -447,16 +468,21 @@ export default {
         });
 
         onUnmounted(() => {
+            unmounted = true;
             isAnimating.value = false;
+            cancelPendingStop?.();
             if (tweenRef.tween) tweenRef.tween.kill();
             gsap.killTweensOf(track.value);
             stopActiveLoop();
             window.removeEventListener('resize', positionStartButton);
         });
 
-        watch(() => [props.members, props.visibleCount], async () => {
+        // 待機中に抽選の結果(memberRes)が届いたら、START を待たずにその顔ぶれに並べ直す。回っている間は並べ直さない。
+        watch(() => [props.members, props.visibleCount, props.memberRes?.drawId, props.memberRes?.winnerId], async () => {
+            if (isAnimating.value) return;
             buildDisplay();
             await loadImages();
+            if (isAnimating.value) return;
             updateActiveIndex();
             alignTrackToNearestChild(0);
             positionStartButton();

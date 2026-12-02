@@ -56,6 +56,7 @@ const {
     showCelebration: showFullScreenParticles,
     isFinished: rankingFinished,
     reveal: revealRanking,
+    dispose: disposeReveal,
 } = useRankingReveal<DisplayResult>({}, {
     isCelebratable: (r) => !!r.userId,
     // 1位の祝福演出が始まる瞬間に finished を公開する(保存は並行して先に進めてある)
@@ -200,6 +201,7 @@ onMounted(() => {
             currentQuiz.value = null;
             finalResults.value = [];
         }
+        if (disposed) return;
         isLoadingResults.value = false;
         await runResultRevealSequence({
             reveal: (onCelebrate) => {
@@ -215,10 +217,12 @@ onMounted(() => {
 
 onUnmounted(() => {
     disposed = true;
+    disposeReveal();
     restoreScroll?.();
     document.removeEventListener('keydown', handleKeydown);
-    // 順位発表の途中で画面を離れても、結果は残す(発表を見終えるのを待たずに次の画面へ進んだ場合)
-    void recordResult();
+    // 順位発表の途中で画面を離れても、結果は残す(発表を見終えるのを待たずに次の画面へ進んだ場合)。
+    // イベントの中断で離れるときは、ここから保存(失敗すると再試行を繰り返す)を始めない
+    if (!host.isAborting()) void recordResult();
     try {
         if (prizeImageUrl.value && prizeImageUrl.value.startsWith('blob:')) {
             URL.revokeObjectURL(prizeImageUrl.value);

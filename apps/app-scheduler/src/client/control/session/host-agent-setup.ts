@@ -1,4 +1,5 @@
 import { container } from "tsyringe";
+import { nextTick } from "vue";
 import { START_LOCATION, type Router } from "vue-router";
 import {
   HostAgent,
@@ -58,7 +59,7 @@ function defaultDeps(): HostAgentSetupDeps {
  *   - 管理端末からの画面遷移コマンド(`session.navigate`)を実行する。許可リスト外のパスは
  *     ホスト側で必ず拒否する(管理画面を投影画面に開かせない)
  *   - 管理端末の音楽・スクリーンの指示(`media.*`)を受け、ホストで再生・表示する。素材の一覧の差(アップロード前の素材)と再生の失敗は、状態 `media` として公開する
- *   - 管理端末のイベント開始/終了(`event.*`)を受け、参加者ポータルに出すイベントを公開する
+ *   - 管理端末のイベント開始/終了/中断(`event.*`)を受け、参加者ポータルに出すイベントを公開する(中断はロビーへ戻す)
  *   - ゲーム以外の画面からゲームの画面へ入るとき、開始前の画面を覚え、背景BGMを一時停止する。
  *     ゲームの終了画面からゲーム以外の画面(開始前の画面。無ければロビー)へ戻ったら、エントリー受付を締め切ってイベントを終了する(運営の手動操作を不要にする)。
  *     終了画面に入った時点では終了しない(クイズの順位発表はイベントとクイズの状態が生きている間に行う)
@@ -94,8 +95,15 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
     await router.push(path);
   }, null);
 
-  // 参加者ポータルに出すイベント(管理端末の `event.start` / `event.end`)
-  registerEventHost(agent);
+  // 参加者ポータルに出すイベント(管理端末の `event.start` / `event.end` / `event.abort`)
+  registerEventHost(agent, {
+    leaveToLobby: async () => {
+      const lobby = agent.lobbyPath;
+      if (!lobby) return;
+      await router.push(lobby);
+      await nextTick(); // 離れた画面の後片付け(タイマー・音・公開の取り下げ)が済むまで待つ
+    },
+  });
 
   // 管理端末の音楽・スクリーンの指示(`media.*`)。再生できなかったら、管理端末へ知らせる。
   // あわせて、ホストの素材の一覧とサーバーの一覧の差(アップロード前の素材など)を公開する。

@@ -1,5 +1,6 @@
 import {
   ENTRY_OPTIONS,
+  PORTAL_EVENT_ABORT,
   PORTAL_EVENT_CLOSE_ENTRY,
   PORTAL_EVENT_END,
   PORTAL_EVENT_ENSURE_ENTRY,
@@ -64,6 +65,8 @@ export interface EventHostOptions {
   storage?: EventStorage;
   now?: () => number;
   newId?: () => string;
+  /** 中断のとき、ゲームの画面を閉じてロビーへ移る(画面の後片付けが終わるまで解決しない)。 */
+  leaveToLobby?: () => Promise<void>;
 }
 
 const defaultNewId = (): string =>
@@ -77,6 +80,7 @@ const defaultNewId = (): string =>
  *   - `event.end`             : イベントを終了する(受付中のエントリーも締め切る)
  *   - `event.openEntry`       : エントリー受付を開始する。締切後なら、エントリー済みの人を残したまま再開する
  *   - `event.closeEntry`      : エントリー受付を締め切る
+ *   - `event.abort`           : 進行中・演出中でもロビーへ戻し、開いている回答の受付を締め切って、イベントを終える(結果などのデータは残す。リセットはしない)
  *   - `event.ensureEntry`     : まだ受付を始めていないイベントだけ、受付を開始する(クイズのエントリー画面が自動で呼ぶ)
  *   - `event.removeEntrant { memberId }` : エントリーしたメンバーをひとり取り消す(間違ったエントリーを外す)。ジャックポットに当選済みの人は、サーバーが拒否する
  * 発生中のイベントはセッションごとにタブ(sessionStorage)へ保存し、ホストがリロード・再接続しても公開し直す。
@@ -138,6 +142,37 @@ export function registerEventHost(agent: HostAgent, options: EventHostOptions = 
     await save(sessionId, { ...event, entry: { ...event.entry, key, open: true } });
   };
 
+  /** ホスト側で保存しているイベントを消す(ホストのリロードで公開し直さないように)。 */
+  const forget = (sessionId: string | null): void => {
+    if (!sessionId) return;
+    storage.remove(keyFor(sessionId));
+    storage.remove(entrantsKey(sessionId));
+  };
+
+  /** スライスを外す。順位発表の画面を開いたまま終えても、参加者の順位の全面表示が残らないよう、クイズの状態も外す。 */
+  const clearEventSlices = async (): Promise<void> => {
+    await agent.clearSlice(PORTAL_EVENT_NS);
+    await agent.clearSlice(QUIZ_NAMESPACE);
+  };
+
+  const abort = async (sessionId: string | null, event: PortalEvent | null): Promise<void> => {
+    // 副ホストは読み取り専用: 締切・スライスの取り下げ(書き込み)はしない。ロビーへ戻るのは、主ホストが公開する画面(session.path)に従う
+    if (!agent.isPrimary) return;
+    // 開いている受付(エントリー・クイズの回答)は、画面を離れる前に控える
+    const round = agent.connection.state.round;
+    const openKeys = new Set([...(event?.entry?.open ? [event.entry.key] : []), ...(round?.open ? [round.key] : [])]);
+    // 先に忘れる: ゲームの終了画面を離れたときの締切・終了(host-agent-setup)が、同じイベントをもう一度扱わないように
+    forget(sessionId);
+    // 通信の返事を待たず、まず画面を離れて演出と音を止める
+    try {
+      await agent.whileAborting(options.leaveToLobby ?? (async () => undefined));
+    } catch (error) {
+      console.warn("中断でロビーへ戻れませんでした", error);
+    }
+    await clearEventSlices();
+    for (const key of openKeys) await closeRoundQuietly(key);
+  };
+
   const unregister = agent.router.register(PORTAL_EVENT_NS, async (command) => {
     const sessionId = currentSessionId();
     const event = load(sessionId);
@@ -150,13 +185,10 @@ export function registerEventHost(agent: HostAgent, options: EventHostOptions = 
       await save(sessionId, { id: newId(), title: parsed.title, startedAtMs: now(), pool: parsed.pool });
     } else if (command.type === PORTAL_EVENT_END) {
       if (event?.entry?.open) await closeRoundQuietly(event.entry.key);
-      if (sessionId) {
-        storage.remove(keyFor(sessionId));
-        storage.remove(entrantsKey(sessionId));
-      }
-      await agent.clearSlice(PORTAL_EVENT_NS);
-      // 順位発表の画面を開いたままイベントを終えても、参加者の順位の全面表示が残らないようにする
-      await agent.clearSlice(QUIZ_NAMESPACE);
+      forget(sessionId);
+      await clearEventSlices();
+    } else if (command.type === PORTAL_EVENT_ABORT) {
+      await abort(sessionId, event);
     } else if (command.type === PORTAL_EVENT_OPEN_ENTRY) {
       if (!event || event.entry?.open) return;
       await openEntry(sessionId, event);

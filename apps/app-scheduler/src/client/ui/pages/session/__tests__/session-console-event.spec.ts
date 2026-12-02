@@ -286,3 +286,22 @@ describe("session-console-view: ジャックポットの抽選の対象", () => 
     expect(s.byTestId("pool-hint").exists()).toBe(false);
   });
 });
+
+describe("session-console-view: イベントを中断", () => {
+  it("イベントが無くてもボタンは出ていて、確認で取りやめれば何もせず、中断を選ぶとイベントが終わる", async () => {
+    const s = await consoleScene();
+    expect(s.byTestId("abort-event").attributes("disabled")).toBeUndefined();
+    await s.startEvent("抽選会");
+
+    await s.byTestId("abort-event").trigger("click");
+    expect(confirmQueue[0]?.message ?? "").toContain("データは消えません");
+    resolveConfirm(false);
+    await settle(8000);
+    expect(s.byTestId("event-state").text()).toContain("抽選会");
+
+    await s.byTestId("abort-event").trigger("click");
+    resolveConfirm(true);
+    await settle(8000);
+    expect(s.byTestId("event-state").text()).toContain("イベントは開催していません");
+  });
+});

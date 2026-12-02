@@ -8,6 +8,7 @@
                 @import="importOpen = true" />
             <UiButton icon="play" :disabled="!selectedEvents.length" :loading="executing"
                 @click.prevent="onExecute">実行</UiButton>
+            <UiButton v-if="executing" variant="danger" data-testid="interrupt-events" @click.prevent="scheduledRun.interrupt()">中断(Esc)</UiButton>
         </UiToolbar>
 
         <DataTable :columns="columns" :rows="rows" row-key="id" selectable v-model:selected="selectedEvents"
@@ -39,7 +40,8 @@ import type { DataTableColumn } from '@octopus/ui-kit';
 import { ref, onMounted, onBeforeUnmount, computed } from 'vue';
 import { container } from 'tsyringe';
 import { AppEventService } from '../../../../control/app-event/app-event-service';
-import { executeAppEvent, type AppEvent, type AppEventType } from '../../../../control/app-event/app-event';
+import type { AppEvent, AppEventType } from '../../../../control/app-event/app-event';
+import { ScheduledEventRun } from '../../../../control/app-event/scheduled-event-run';
 import { AssetService } from '../../../../control/asset/asset-service';
 import { eventTableIo } from '../../../../control/event-table/event-table-io';
 import EventTypeSelectionDialog from './dialogs/event-type-selection-dialog.vue';
@@ -51,8 +53,9 @@ const events = ref<AppEvent[]>([]);
 const loading = ref(false);
 const selectedEvents = ref<string[]>([]);
 const deleting = ref(false);
-const executing = ref(false);
-const interruptFlag = ref(false);
+/** 実行の状態は画面の外(ScheduledEventRun)に持つ。実行中に別の画面へ移っても、戻れば中断できる。 */
+const scheduledRun = container.resolve(ScheduledEventRun);
+const executing = computed(() => scheduledRun.running.value);
 const showTypeSelection = ref(false);
 /** 開いている追加・編集ダイアログの種類(閉じていれば null)。 */
 const dialogType = ref<AppEventType | null>(null);
@@ -94,19 +97,6 @@ function getTypeLabel(type: string): string {
         case 'ScreenEvent': return 'スクリーン';
         case 'TransitionPageEvent': return '画面遷移';
         default: return type;
-    }
-}
-
-/** 開始してから終了するまでの待ち時間(ミリ秒)。 */
-function calculateWaitTime(event: AppEvent): number {
-    const baseTime = 5000; // 5秒
-    switch (event.type) {
-        case 'AudioEvent':
-            return baseTime + (event.fadeOutSec || 0) * 1000;
-        case 'ScreenEvent':
-            return baseTime;
-        case 'TransitionPageEvent':
-            return baseTime + (event.fadeOutDuration || 0) * 1000;
     }
 }
 
@@ -160,51 +150,11 @@ async function onDialogSaved() {
 
 async function onExecute() {
     if (!selectedEvents.value.length || executing.value) return;
-    executing.value = true;
-    interruptFlag.value = false;
-
     const selectedEventObjects = events.value.filter(ev => selectedEvents.value.includes(ev.id));
-
-    // ESC リスナー追加
-    const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
-            interruptFlag.value = true;
-            event.preventDefault();
-        }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-
     try {
-        for (const event of selectedEventObjects) {
-            if (interruptFlag.value) break;
-
-            // 開始実行
-            await executeAppEvent(event, true);
-
-            // 待機時間計算
-            const waitTime = calculateWaitTime(event);
-            await new Promise(resolve => {
-                const timeout = setTimeout(resolve, waitTime);
-                // 中断チェック
-                const checkInterrupt = () => {
-                    if (interruptFlag.value) {
-                        clearTimeout(timeout);
-                        resolve(void 0);
-                    } else {
-                        setTimeout(checkInterrupt, 100);
-                    }
-                };
-                checkInterrupt();
-            });
-
-            // 終了実行
-            await executeAppEvent(event, false);
-        }
+        await scheduledRun.run(selectedEventObjects);
     } catch (e) {
         toast.error('実行中にエラーが発生しました: ' + (e instanceof Error ? e.message : String(e)));
-    } finally {
-        executing.value = false;
-        document.removeEventListener('keydown', handleKeyDown);
     }
 }
 

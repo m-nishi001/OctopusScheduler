@@ -6,6 +6,7 @@ import type { SoundSystem } from "@octopus/client-common/audio/sound-system";
 import type { LotteryBgmPlayer } from "./use-lottery-bgm";
 import type { RouletteItem } from "./roulette/roulette-image-loader";
 import type { RoulettePrizeDto } from "./roulette/roulette-prize-preparer";
+import { delay } from "./action-queue";
 
 interface Readable<T> {
   readonly value: T;
@@ -49,7 +50,13 @@ export interface DrawContext {
   prizeStopSec: number;
   /** 演出の待ち(秒)。省略すると実際に待つ。テストで差し替える。 */
   wait?: (seconds: number) => Promise<void>;
+  /** 進行の打ち切り(画面を離れた)。打ち切られたら、待ちを即やめ、画面・音に触れない。 */
+  readonly signal?: AbortSignal;
 }
+
+/** ステップの中の待ち(秒)。打ち切られたら `DrawCancelledError` で即やめる。 */
+export const waitOf = (ctx: DrawContext): ((seconds: number) => Promise<void>) => (seconds) =>
+  ctx.wait ? ctx.wait(seconds) : delay(seconds, ctx.signal);
 
 /** 抽選の進行に必要な状態が足りない(想定外)。握りつぶさず、原因が分かる名前で止める。 */
 export class DrawStateError extends Error {

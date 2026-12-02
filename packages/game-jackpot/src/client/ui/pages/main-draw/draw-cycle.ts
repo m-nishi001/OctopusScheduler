@@ -1,6 +1,6 @@
-import { delay, pause, step, type Step } from "./action-queue";
+import { pause, step, type Step } from "./action-queue";
 import { SHOW_PRIZE_RESULT } from "@model/jackpot-host-state";
-import { requireSelectedPrize, type DrawContext } from "./draw-context";
+import { requireSelectedPrize, waitOf, type DrawContext } from "./draw-context";
 import { kakuhenPrizeSteps } from "./kakuhen-session";
 import { operatorStoppedSpinSteps } from "./prize-spin";
 import { SETTLE_SEC } from "./settle-sec";
@@ -38,15 +38,15 @@ function memberSteps(ctx: DrawContext): Step[] {
     step(() => {
       ctx.phase.value = "member";
     }),
-    pause(SETTLE_SEC.memberStage, ctx.wait),
+    pause(SETTLE_SEC.memberStage, waitOf(ctx)),
     step(() => ctx.memberAnim.value?.startDraw(ctx.result.value?.wonMember?.id ?? null)),
-    pause(SETTLE_SEC.spinning, ctx.wait),
+    pause(SETTLE_SEC.spinning, waitOf(ctx)),
     step(() => ctx.memberAnim.value?.stopDraw(ctx.memberStopSec), "stopMemberDraw"),
-    pause(SETTLE_SEC.stopped, ctx.wait),
+    pause(SETTLE_SEC.stopped, waitOf(ctx)),
     step(() => {
       ctx.phase.value = "prize";
     }),
-    pause(SETTLE_SEC.prizeStage, ctx.wait),
+    pause(SETTLE_SEC.prizeStage, waitOf(ctx)),
   ];
 }
 
@@ -64,7 +64,7 @@ function winningDialogSteps(ctx: DrawContext): Step[] {
     step(() => {
       ctx.showPrizeWinningDialog.value = true;
     }),
-    pause(SETTLE_SEC.dialog, ctx.wait),
+    pause(SETTLE_SEC.dialog, waitOf(ctx)),
     step(() => {
       ctx.showPrizeWinningDialog.value = false;
     }),
@@ -81,7 +81,7 @@ export function remainingSteps(ctx: DrawContext): Step[] {
       const counts = ctx.prizeCounts.value;
       if (counts && crossedHalf(counts)) {
         ctx.showHalfRemainingDialog.value = true;
-        await (ctx.wait ?? delay)(3);
+        await waitOf(ctx)(3);
         ctx.showHalfRemainingDialog.value = false;
       }
     }),

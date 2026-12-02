@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MemberDto } from "@control/member/dto/member-dto";
-import { REEL_REPEAT, buildReelLap, emptyReelMember, reelScale, repeatReel, startButtonCenterY } from "./member-reel";
+import { REEL_REPEAT, buildReelLap, emptyReelMember, reelCandidates, reelScale, repeatReel, restIndex, sampleReelMembers, startButtonCenterY } from "./member-reel";
 
 const member = (id: string): MemberDto => ({ id, name: id.toUpperCase(), rank: 5 }) as MemberDto;
 const ids = (list: MemberDto[]) => list.map((m) => m.id);
@@ -25,16 +25,53 @@ describe("buildReelLap", () => {
     expect(buildReelLap(others, null, 1, () => 0)).toHaveLength(3);
   });
 
-  it("unique を指定すると同じ id を1つにまとめる(最初のものを残す)", () => {
-    const dup = [member("a"), member("b"), member("a")];
-    expect(ids(buildReelLap(dup, null, 3, () => 0, { unique: true }))).toEqual(["a", "b"]);
-    expect(ids(buildReelLap(dup, null, 3, () => 0))).toEqual(["a", "b", "a"]);
-  });
-
   it("渡した配列を書き換えない", () => {
     const input = [member("a")];
     buildReelLap(input, member("w"), 3, () => 0);
     expect(ids(input)).toEqual(["a"]);
+  });
+});
+
+describe("reelCandidates", () => {
+  const roster = [member("a"), { ...member("b"), eligible: false }, member("c"), member("d")];
+
+  it("対象外と飛ばした人を除く(当選済みの人は残る)", () => {
+    expect(ids(reelCandidates(roster, ["c"], null))).toEqual(["a", "d"]);
+  });
+
+  it("いま演出する当選者は、確定後に対象外になっていても残す", () => {
+    expect(ids(reelCandidates(roster, [], "b"))).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("sampleReelMembers", () => {
+  const pool = ["a", "b", "c", "d"].map(member);
+
+  it("乱数で順が変わる(先頭固定にならない)。渡した配列は書き換えない", () => {
+    expect(ids(sampleReelMembers(pool, 2, () => 0))).toEqual(["b", "c"]);
+    expect(ids(sampleReelMembers(pool, 2, () => 0.999))).toEqual(["a", "b"]);
+    expect(ids(pool)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("足りなければ繰り返して埋める。候補がいなければ空", () => {
+    expect(ids(sampleReelMembers(pool.slice(0, 2), 5, () => 0.999))).toEqual(["a", "b", "a", "b", "a"]);
+    expect(sampleReelMembers([], 5, () => 0)).toEqual([]);
+  });
+});
+
+describe("restIndex", () => {
+  it("中央が当選者でなければ、そのまま", () => {
+    expect(restIndex(["a", "w", "b"], 0, "w")).toBe(0);
+    expect(restIndex(["a", "w", "b"], 1, null)).toBe(1);
+  });
+
+  it("中央が当選者なら、右の枠にずらす(右が無ければ左)", () => {
+    expect(restIndex(["a", "w", "b"], 1, "w")).toBe(2);
+    expect(restIndex(["a", "w"], 1, "w")).toBe(0);
+  });
+
+  it("当選者しか並んでいなければ、そのまま", () => {
+    expect(restIndex(["w", "w"], 0, "w")).toBe(0);
   });
 });
 

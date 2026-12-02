@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { container } from "tsyringe";
-import { entryRoundKey, parseHubErrorCode, readPortalEvent } from "@octopus/session-hub";
+import { HostAgent, entryRoundKey, parseHubErrorCode, readPortalEvent } from "@octopus/session-hub";
 import { createSessionDrawPool, registerEventHost } from "../../../../control/session/event-host";
 import type { EventStorage } from "../../../../control/session/event-host";
 import { makeDevice, registerHostAgent, setupSessionEnv, settle } from "./session-test-kit";
@@ -69,6 +69,60 @@ describe("registerEventHost", () => {
     await admin.conn.issue("event", "end");
     await settle(5000);
     expect((await dataOf())?.quiz).toBeUndefined();
+  });
+
+  it("副ホストは event.abort を受けても、画面を離れず、受付の締切もスライスの取り下げもしない(書き込みは主ホストだけ)", async () => {
+    const { meta, admin, published } = await scene();
+    const mirrorDevice = makeDevice(env.hub, { memberId: "admin1" });
+    const mirrorAgent = new HostAgent(mirrorDevice.conn);
+    const leaveToLobby = vi.fn(async () => undefined);
+    registerEventHost(mirrorAgent, { ...options(memoryStorage()), leaveToLobby });
+    await mirrorDevice.conn.joinOperator({ sessionId: meta.id, role: "mirror", label: "副" });
+    await admin.conn.issue("event", "start", { title: "クイズ大会" });
+    await settle(5000);
+    const closeRound = vi.spyOn(mirrorAgent.connection, "closeRound");
+    const clearSlice = vi.spyOn(mirrorAgent, "clearSlice");
+
+    await admin.conn.issue("event", "abort");
+    await settle(8000);
+
+    expect(mirrorAgent.isPrimary).toBe(false);
+    expect(leaveToLobby).not.toHaveBeenCalled();
+    expect(closeRound).not.toHaveBeenCalled();
+    expect(clearSlice).not.toHaveBeenCalled();
+    expect(mirrorAgent.aborting).toBe(false);
+    expect(await published()).toBeNull(); // 主ホストの側の取り下げは別(主ホストの abort は上のテスト)
+  });
+
+  it("event.abort は、受付を締め切り、イベントとクイズの状態を外してロビーへ戻る(画面を離れる間は中断中の印が立つ)", async () => {
+    const storage = memoryStorage();
+    const meta = await env.repo.create({ name: "受付会場" });
+    const { agent } = registerHostAgent(env);
+    const aborting: boolean[] = [];
+    const leaveToLobby = vi.fn(async () => void aborting.push(agent.aborting));
+    registerEventHost(agent, { ...options(storage), leaveToLobby });
+    await agent.connection.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
+    const admin = makeDevice(env.hub, { memberId: "admin2" });
+    await admin.conn.joinOperator({ sessionId: meta.id, role: "admin", label: "A" });
+    const dataOf = async () => (await env.hub.deps.repoFor(meta.id).getState())?.data as Record<string, unknown> | undefined;
+
+    await admin.conn.issue("event", "start", { title: "クイズ大会" });
+    await admin.conn.issue("event", "openEntry");
+    await agent.publishSlice("quiz", { page: "play" });
+    await settle(8000);
+    const key = readPortalEvent(await dataOf())!.entry!.key;
+    expect((await agent.connection.getAnswers(key)).round.open).toBe(true);
+
+    await admin.conn.issue("event", "abort");
+    await settle(8000);
+
+    expect(leaveToLobby).toHaveBeenCalledTimes(1);
+    expect(aborting).toEqual([true]);
+    expect(agent.aborting).toBe(false);
+    expect((await dataOf())?.event).toBeUndefined();
+    expect((await dataOf())?.quiz).toBeUndefined();
+    expect((await agent.connection.getAnswers(key)).round.open).toBe(false);
+    expect(storage.data.size).toBe(0);
   });
 
   it("タイトルを整えて公開し、空・不正なペイロードは無視する", async () => {

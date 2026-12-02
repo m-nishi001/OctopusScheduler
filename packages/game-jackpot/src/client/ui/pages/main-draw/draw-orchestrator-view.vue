@@ -4,7 +4,7 @@
         <div class="orchestrator container mx-auto p-6 jp-stage-host">
 
             <DrawResultDialog v-if="showPrizeWinningDialog && selectedPrize" title="景品当選" :prize="selectedPrize"
-                primaryLabel="次へ" />
+                :showPrizeName="showPrizeName" primaryLabel="次へ" />
 
             <HalfRemainingDialog v-if="showHalfRemainingDialog" :visible="showHalfRemainingDialog" />
             <EndDialog v-if="endReason" :reason="endReason" :eligible-members="eligibleMembers" @close="advance" />
