@@ -73,19 +73,19 @@ function defaultDeps(): HostAgentSetupDeps {
  */
 export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaultDeps()): HostAgent {
   const agent = container.resolve(HostAgent);
-  // 最新化の準備状態(操作端末の開始ボタンが見る)。取り込み中だけ false。画面(`session.path`)と同じ状態で公開する。
-  let ready = true;
+  // 最新化の準備状態(操作端末の開始ボタンが見る)。最新化から画面を開き終えるまでの間だけ false。画面(`session.path`)と同じ状態で公開する。
+  // 開き終えるまで false にするのは、画面が変わる前に次の開始操作が届いて、順序が入れ替わるのを防ぐため。
+  let busy = 0;
   const publishSession = () => {
-    if (agent.active) void agent.publishSlice("session", buildSessionSlice(router.currentRoute.value.fullPath, ready));
+    if (agent.active) void agent.publishSlice("session", buildSessionSlice(router.currentRoute.value.fullPath, busy === 0));
   };
-  // 取り込みを1回分実行し、前後で準備状態を公開する。失敗しても本番は止めず、結果だけ返す。
-  const refresh = async () => {
-    ready = false;
+  const whilePreparing = async <T>(work: () => Promise<T>): Promise<T> => {
+    busy++;
     publishSession();
     try {
-      return await prepareHostData();
+      return await work();
     } finally {
-      ready = true;
+      busy--;
       publishSession();
     }
   };
@@ -111,13 +111,15 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
     if (router.currentRoute.value.fullPath === target) return;
     // 画面を開く前に、最新のデータを取り込む(復帰時の取り込みが続いていれば、それと同じ1回分を待つ)。
     // 失敗しても本番は止めず、そのまま開く(失敗の表示と再試行は開始前の画面が持つ)。
-    try {
-      const result = await refresh();
-      if (!result.ok) console.warn("最新データの取り込みに失敗したまま画面を開きます", result.errors);
-    } catch (error) {
-      console.warn("最新データの取り込みに失敗したまま画面を開きます", error);
-    }
-    await router.push(path);
+    await whilePreparing(async () => {
+      try {
+        const result = await prepareHostData();
+        if (!result.ok) console.warn("最新データの取り込みに失敗したまま画面を開きます", result.errors);
+      } catch (error) {
+        console.warn("最新データの取り込みに失敗したまま画面を開きます", error);
+      }
+      await router.push(path);
+    });
   }, null);
 
   // 参加者ポータルに出すイベント(管理端末の `event.start` / `event.end` / `event.abort`)
@@ -141,7 +143,7 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
 
   router.afterEach((to, from) => {
     if (!agent.active) return; // プレビューなど、ホストとして接続していないときは何もしない
-    void agent.publishSlice("session", buildSessionSlice(to.fullPath, ready));
+    void agent.publishSlice("session", buildSessionSlice(to.fullPath, busy === 0));
     const enteringGame = !isGameRoute(from) && isGameRoute(to);
     const leavingGame = isGameRoute(from) && !isGameRoute(to);
     if (enteringGame && from !== START_LOCATION) {
@@ -161,6 +163,6 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
   });
 
   // リロード後に自動でホストへ復帰したときも、各ゲームのデータを取り込み直す(失敗しても本番の進行は止めない)。
-  if (agent.restore()) void refresh().catch((error) => console.warn("最新データの取り込みに失敗しました", error));
+  if (agent.restore()) void whilePreparing(prepareHostData).catch((error) => console.warn("最新データの取り込みに失敗しました", error));
   return agent;
 }
