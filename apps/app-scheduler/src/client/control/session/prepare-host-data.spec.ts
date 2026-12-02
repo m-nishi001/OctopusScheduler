@@ -46,7 +46,7 @@ describe("prepareHostData: 同時呼び出し", () => {
     container.registerInstance(AssetRepository, { pull: async () => undefined } as never);
     let release!: () => void;
     jackpotPull.execute.mockClear();
-    jackpotPull.execute.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    jackpotPull.execute.mockImplementationOnce(() => new Promise<undefined>((resolve) => { release = () => resolve(undefined); }));
     const first = prepareHostData();
     const second = prepareHostData();
     expect(second).toBe(first);
