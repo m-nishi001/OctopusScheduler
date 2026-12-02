@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { putItem, replaceAtVersion, StaleEditError } from "../put-item";
+import { putItem, replaceAtVersion, SaveInputError, StaleEditError } from "../put-item";
 
 type Item = { id: string; v: string; extra?: string };
 const a: Item = { id: "a", v: "1" };
@@ -54,5 +54,14 @@ describe("replaceAtVersion(取込: プレビューで読んだ版のままのと
         throw new Error("broken");
       })
     ).toThrow(StaleEditError);
+  });
+});
+
+describe("SaveInputError", () => {
+  it("利用者が直せる入力の誤り。画面はメッセージをそのまま出す", () => {
+    const e = new SaveInputError("名前が空です");
+    expect(e).toBeInstanceOf(Error);
+    expect(e.name).toBe("SaveInputError");
+    expect(e.message).toBe("名前が空です");
   });
 });

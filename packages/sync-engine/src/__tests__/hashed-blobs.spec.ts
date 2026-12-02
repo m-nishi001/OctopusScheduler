@@ -54,6 +54,14 @@ describe("downloadMissingBlobs / collectGarbage", () => {
     expect(await local.has("h2")).toBe(true);
   });
 
+  it("get は置いたファイルを返し、無ければ null。clear で全部消える", async () => {
+    await local.put("h1", blobOf("one"));
+    expect(await local.get("h1")).not.toBeNull();
+    expect(await local.get("none")).toBeNull();
+    await local.clear();
+    expect(await local.has("h1")).toBe(false);
+  });
+
   it("collectGarbage は、参照されていない古いファイルだけを消す(書いたばかりのものは残す)", async () => {
     await local.put("keep", blobOf("1"));
     await local.put("old", blobOf("2"));
