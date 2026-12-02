@@ -32,7 +32,9 @@ export class DrawStateInitializer {
     const won = new Set((await store.results()).map((r) => r.wonPrize?.id).filter(Boolean));
     // 確変なし(決め方「なし」)なら、取り置かない。確変対応ありの景品も、ふつうの景品として通常の演出で当たる
     const reservedPrizeIds = plan.mode === "none" ? [] : prizes.filter((p) => isDrawablePrize(p) && isKakuhenPrize(p) && !won.has(p.id)).map((p) => p.id);
-    const kakuhenTimings = this.prizeReservationService.calculateKakuhenTimings(prizes.length, plan, reservedPrizeIds.length);
+    // おまかせは実際に抽選する回(当選対象の景品の数)から選ぶ。当選対象でない景品まで数えると、引かれない回が選ばれて最後の回に偏る
+    const turns = plan.mode === "auto" ? prizes.filter(isDrawablePrize).length : prizes.length;
+    const kakuhenTimings = this.prizeReservationService.calculateKakuhenTimings(turns, plan, reservedPrizeIds.length);
     return store.ensurePlan(kakuhenTimings, reservedPrizeIds);
   }
 }

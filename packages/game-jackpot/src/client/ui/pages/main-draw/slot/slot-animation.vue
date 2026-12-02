@@ -69,9 +69,14 @@ export default {
         // 止まった時刻(跳ね返りの経過時間を求める。跳ね返っていないリールは null)
         const settledAt: Array<number | null> = Array.from({ length: REEL_COUNT }, () => null);
         let stopTimers: Array<ReturnType<typeof setTimeout>> = [];
+        /** 止まるのを待っている stopSpin の呼び出し。画面を離れた・回し直した・止め直したら、null で終わらせる(宙に浮かせない)。 */
+        let pendingStop: ((id: string | null) => void) | null = null;
+        let unmounted = false;
         const clearStopTimers = () => {
             stopTimers.forEach(clearTimeout);
             stopTimers = [];
+            pendingStop?.(null);
+            pendingStop = null;
         };
         const prefersReducedMotion = () =>
             typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -160,6 +165,7 @@ export default {
         }));
 
         const startSpin = async () => {
+            if (unmounted) return;
             rebuildLoops();
             clearStopTimers();
             hit.value = false;
@@ -185,6 +191,7 @@ export default {
         // どのリールも別の並びなので、先に止まったリールを見ても、他のリールの並びからは当選景品を見分けられない。
         // 全体の長さは、親の指定する時間 `durationSec`(秒。管理画面の設定)。無ければ既定。`occurrence` は使わない。
         const stopSpin = async (durationSec?: number, targetPrizeId?: string | null) => {
+            if (unmounted) return null;
             const targetId = targetPrizeId ?? props.selectedPrize?.id ?? null;
             if (targetId === null || loops.value.some((loop) => !loop.some((item) => item.id === targetId))) {
                 throw new Error(`スロットに、止める景品(${targetId ?? '指定なし'})がありません`);
@@ -195,6 +202,7 @@ export default {
             // 止め始めた時刻の印(テストが、止まり方の長さを、描画のコマ落ちに左右されずに測れる)
             if (typeof performance !== 'undefined' && typeof performance.mark === 'function') performance.mark('slot-stop-spin');
             return new Promise<string | null>((resolve) => {
+                pendingStop = resolve;
                 let stoppedCount = 0;
                 const beginDecel = (index: number) => {
                     const reel = reels.value[index];
@@ -223,6 +231,7 @@ export default {
                         spinning.value = false;
                         hit.value = true;
                         stopTimers.push(setTimeout(() => {
+                            pendingStop = null;
                             emit('stopped', targetId);
                             resolve(targetId);
                         }, HOLD_AFTER_STOP_MS));
@@ -258,6 +267,7 @@ export default {
         });
 
         onUnmounted(() => {
+            unmounted = true;
             window.removeEventListener('resize', updateSize);
             clearStopTimers();
             if (animationId !== null) {

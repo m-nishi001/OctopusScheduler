@@ -41,6 +41,8 @@ export interface PerformDrawDeps {
    * 反映は、そのサイクルを始めるときに呼び出し側が行う。
    */
   buildPrizeItems(prizes: RoulettePrizeDto[]): Promise<RouletteItem[]>;
+  /** 進行の打ち切り。打ち切られていたら、抽選を確定しない。 */
+  signal?: AbortSignal;
 }
 
 export interface DrawOutcome {
@@ -67,7 +69,7 @@ export type NextCycleResult =
  * ルーレットの材料まで用意する。演出は、これが成功してから始める。失敗したら例外を投げる(状態は呼び出し側が反映する)。
  */
 export async function performNext(deps: PerformDrawDeps): Promise<NextCycleResult> {
-  const next = await deps.drawService.drawNext({ memberRequestCount: 10, prizeRequestCount: 8 });
+  const next = await deps.drawService.drawNext({ memberRequestCount: 10, prizeRequestCount: 8 }, deps.signal);
   if (next.kind === "finished") return next;
   return { kind: "draw", outcome: await prepareOutcome(deps, next.outcome) };
 }

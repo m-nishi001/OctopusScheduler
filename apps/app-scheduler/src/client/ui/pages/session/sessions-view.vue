@@ -43,6 +43,7 @@
                 <template #cell-actions="{ row }">
                     <div class="sessions__actions">
                         <UiButton size="sm" :disabled="row.status === 'closed'" @click="openHost(row.id)">ホストとして開く</UiButton>
+                        <UiButton size="sm" variant="ghost" :disabled="row.status === 'closed'" @click="openMirror(row.id)">副ホストとして開く</UiButton>
                         <UiButton size="sm" variant="primary" :disabled="row.status === 'closed'" @click="openConsole(row.id)">
                             操作する
                         </UiButton>
@@ -207,6 +208,7 @@ async function closeOne(row: SessionSummary) {
 }
 
 const openHost = (id: string) => router.push(`/session/host/${id}`);
+const openMirror = (id: string) => router.push(`/session/host/${id}?mirror=1`);
 const openConsole = (id: string) => router.push(`/session/console/${id}`);
 
 let timer: ReturnType<typeof setInterval> | null = null;

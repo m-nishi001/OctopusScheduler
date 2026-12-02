@@ -29,6 +29,7 @@ import { useScreenMedia } from '../../composables/use-screen-media';
 import { useJackpotSession } from '../../composables/use-jackpot-session';
 import { useJackpotHost } from '../../composables/use-jackpot-host';
 import { buildJackpotDescriptionState } from '@model/jackpot-host-state';
+import { readJackpotState, useMirrorData } from '@octopus/session-hub';
 import { parseDescriptionSettings, stepPage } from '@model/screen-config/description-setting';
 import { parseDemoDrawSettings } from '@model/screen-config/demo-draw-setting';
 import { nextScreen, SCREEN_PATH } from '@model/screen-flow';
@@ -95,6 +96,16 @@ export default {
 		watch([ready, index, total], () => {
 			if (ready.value) host.publish(buildJackpotDescriptionState(index.value, total.value));
 		}, { immediate: true });
+
+		// 副ホストは、主ホストが公開しているページに合わせる(主ホストの Enter・管理端末の前後の操作のどれにも追従する)
+		const mirror = useMirrorData();
+		if (mirror) {
+			watch([ready, () => readJackpotState(mirror.value)], ([isReady, published]) => {
+				if (isReady && published?.page === 'description' && published.index !== undefined && published.index < total.value) {
+					index.value = Math.max(0, published.index);
+				}
+			}, { immediate: true });
+		}
 
 		const handleKey = (e: KeyboardEvent) => {
 			if (e.key === 'Enter') next();

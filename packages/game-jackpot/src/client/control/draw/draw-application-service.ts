@@ -9,6 +9,7 @@ import type { PrizeCounts } from "../../model/draw/half-remaining";
 import type { DrawResultDto } from "./dto/draw-result-dto";
 import { toDrawProgress, type DrawProgress } from "./dto/draw-progress";
 import type { Member } from "../../model/member/member";
+import { eligibleOnly } from "../../model/member/eligibility";
 import { CryptoIdGenerator } from "../../model/common/crypto-id-generator";
 import {
   DrawConflictError,
@@ -119,7 +120,7 @@ export class DrawApplicationService {
     // 飛ばした(不在の)人は、もう抽選の対象ではない。当選済みの人と違い、「対象の N 名全員」の数にも入れない
     const excluded = new Set(await this.store.excludedMemberIds());
     const won = new Set(results.map((r) => r.wonMember?.id).filter(Boolean));
-    const pool = allMembers.filter((m) => (eligible === null || eligible.has(m.id)) && !excluded.has(m.id));
+    const pool = eligibleOnly(allMembers).filter((m) => (eligible === null || eligible.has(m.id)) && !excluded.has(m.id));
     const remainingMembers = pool.filter((m) => !won.has(m.id)).length;
     return toDrawProgress(remainingPrizes, remainingMembers, results.length, pool.length);
   }
@@ -129,11 +130,11 @@ export class DrawApplicationService {
    * 抽選の対象の一覧とメンバー名簿は1回だけ取得し、終了の判定と抽選で共有する(取得は通信になることがある)。
    * 終了なら抽選せずに `finished` を返す。
    */
-  async drawNext(request: { memberRequestCount: number; prizeRequestCount: number } = DEFAULT_REQUEST): Promise<DrawNextResult> {
+  async drawNext(request: { memberRequestCount: number; prizeRequestCount: number } = DEFAULT_REQUEST, signal?: AbortSignal): Promise<DrawNextResult> {
     const inputs = await this.fetchInputs();
     const progress = await this.progressWith(inputs);
     if (progress.endReason) return { kind: "finished", progress };
-    const outcome = await this.executeDraw(request, inputs);
+    const outcome = await this.executeDraw(request, inputs, signal);
     // 進み具合は抽選の前のもの(今回の当選者もまだ候補に数えている)。当選者を飛ばしたときに引き直せるのは、ほかの候補
     return { kind: "drawn", progress, outcome: { ...outcome, spareMembers: Math.max(0, progress.remainingMembers - 1) } };
   }
@@ -147,12 +148,15 @@ export class DrawApplicationService {
    */
   async executeDraw(
     request: { memberRequestCount: number; prizeRequestCount: number } = DEFAULT_REQUEST,
-    inputs?: DrawInputs
+    inputs?: DrawInputs,
+    signal?: AbortSignal
   ): Promise<DrawOutcomeParts> {
     const store = this.store;
     for (let attempt = 0; ; attempt++) {
       const computed = await this.computeDrawResult(request, inputs);
       const result = mapToDrawResult(computed.prizeRes.drawId, computed.winnerMember, computed.winnerPrize, computed.prizeRes.isKakuhen ?? false);
+      // 打ち切られた(画面を離れた・中断した)抽選は、確定しない
+      signal?.throwIfAborted();
       try {
         await store.commit(result);
         return { result, prizeRes: computed.prizeRes, memberRes: computed.memberRes, prizeCounts: await this.prizeCountsAfterDraw() };
@@ -395,9 +399,9 @@ export class DrawApplicationService {
 
   /** 演出し直すときのリールのダミー。対象の一覧が取れなければ(見せ用なので)全メンバーから選ぶ。 */
   private async dummyMemberPool(allMembers: Member[]): Promise<Member[]> {
-    // 飛ばした人はリールに流さない(不在の人が、また回って見えないように)
+    // 抽選の対象でない人と飛ばした人は、リールに流さない(不在の人が、また回って見えないように)
     const excluded = await this.store.excludedMemberIds();
-    const present = allMembers.filter((m) => !excluded.includes(m.id));
+    const present = eligibleOnly(allMembers).filter((m) => !excluded.includes(m.id));
     try {
       const eligibleIds = await this.drawPool.getEligibleMemberIds();
       if (eligibleIds === null) return present;

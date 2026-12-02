@@ -207,13 +207,15 @@ describe('useAnswerWindow', () => {
       };
       const scope = effectScope();
       const window = scope.run(() => useAnswerWindow(deps))!;
-      const starting = window.start({ quizId: 'q1', timeLimit: 2, options: OPTIONS, scope: 'live' });
+      const onOpened = vi.fn();
+      const starting = window.start({ quizId: 'q1', timeLimit: 2, options: OPTIONS, scope: 'live', onOpened });
 
       scope.stop(); // 通信の返事を待つ間に画面を離れる
       release({ key: 'q1:live', open: true, deadlineMs: 0, remainingMs: 2000 });
       await starting;
       await vi.advanceTimersByTimeAsync(10_000);
 
+      expect(onOpened).not.toHaveBeenCalled(); // 離れた画面の状態を公開し直さない
       expect(deps.gateway.close).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(0); // 離れたあとに動くタイマーが残らない
     });

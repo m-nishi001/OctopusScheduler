@@ -13,7 +13,6 @@ vi.mock("../../../../control/auth/auth-session", () => ({
 }));
 
 import SessionHostView from "../session-host-view.vue";
-import { SoundSystemToken } from "../../../../control/media/audio";
 import { makeDevice, makeRouter, registerHostAgent, setupSessionEnv, settle } from "./session-test-kit";
 import type { SessionEnv } from "./session-test-kit";
 
@@ -29,8 +28,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-async function mountHost(sessionId: string) {
-  const router = makeRouter(`/session/host/${sessionId}`);
+async function mountHost(sessionId: string, query = "") {
+  const router = makeRouter(`/session/host/${sessionId}${query}`);
   await router.isReady();
   // route.params.id を読む画面なので、パスを持つルートで描画する
   const wrapper = mount(SessionHostView, { global: { plugins: [router], stubs: { teleport: true } } });
@@ -39,45 +38,6 @@ async function mountHost(sessionId: string) {
 }
 
 describe("session-host-view", () => {
-  /** 自動再生の制限を真似た音の中心。 */
-  function fakeAudio(initial: "suspended" | "running") {
-    let state = initial;
-    /** 利用者の操作の中でだけ解除できる(操作が無いと、ブラウザは resume を認めない)。 */
-    let gesture = false;
-    const listeners = new Set<() => void>();
-    const audio = {
-      get audioState() { return state; },
-      unlock: vi.fn(async () => { if (!gesture) return; state = "running"; listeners.forEach((l) => l()); }),
-      allowGesture: () => { gesture = true; },
-      onAudioStateChange: (l: () => void) => { listeners.add(l); return () => listeners.delete(l); },
-    };
-    container.register(SoundSystemToken, { useValue: audio });
-    return audio;
-  }
-
-  it("音の制限(suspended)が残っている間だけ、クリックを促す案内を出し、クリックで解除して消す", async () => {
-    const meta = await env.repo.create({ name: "音" });
-    registerHostAgent(env);
-    const audio = fakeAudio("suspended");
-    const { wrapper } = await mountHost(meta.id);
-    expect(wrapper.find('[data-testid="host-audio-hint"]').text()).toContain("クリック");
-    audio.allowGesture();
-    await wrapper.find(".host-view").trigger("pointerdown");
-    await settle();
-    expect(audio.unlock).toHaveBeenCalled();
-    expect(wrapper.find('[data-testid="host-audio-hint"]').exists()).toBe(false);
-  });
-
-  it("音が出せる状態(running)なら、案内は出さず、解除もしない", async () => {
-    const meta = await env.repo.create({ name: "音" });
-    registerHostAgent(env);
-    const audio = fakeAudio("running");
-    const { wrapper } = await mountHost(meta.id);
-    await wrapper.find(".host-view").trigger("pointerdown");
-    expect(wrapper.find('[data-testid="host-audio-hint"]').exists()).toBe(false);
-    expect(audio.unlock).not.toHaveBeenCalled();
-  });
-
   it("ホストとして入室し、セッション名・参加者の人数・ログインの案内を表示する(参加コードやQRは出さない)", async () => {
     const meta = await env.repo.create({ name: "夏祭り" });
     const { agent } = registerHostAgent(env);
@@ -141,8 +101,8 @@ describe("session-host-view", () => {
 
     expect(agent.active).toBe(false);
     expect(wrapper.text()).toContain("先客PC");
-    expect(wrapper.text()).toContain("引き継ぎますか");
-    const confirmBtn = wrapper.findAll("button").find((b) => b.text() === "引き継ぐ")!;
+    expect(wrapper.text()).toContain("主ホストが接続中です");
+    const confirmBtn = wrapper.findAll("button").find((b) => b.text() === "主ホストを引き継ぐ")!;
     await confirmBtn.trigger("click");
     await settle();
     expect(agent.active).toBe(true);
@@ -243,5 +203,46 @@ describe("session-host-view", () => {
     await settle(100);
     expect(agent.active).toBe(true);
     expect(wrapper.find('[data-testid="replaced"]').exists()).toBe(false);
+  });
+
+  it("副ホストとして開くと、主ホストを追い出さずに接続し、副ホストと表示する", async () => {
+    const meta = await env.repo.create({ name: "x" });
+    const primary = makeDevice(env.hub, { memberId: "admin1" });
+    await primary.conn.joinOperator({ sessionId: meta.id, role: "host", label: "主PC" });
+    const { agent } = registerHostAgent(env);
+    const { wrapper } = await mountHost(meta.id, "?mirror=1");
+
+    expect(agent.mirroring).toBe(true);
+    expect(wrapper.find('[data-testid="host-mirror"]').text()).toContain("副ホスト");
+    expect(wrapper.text()).toContain("副ホストをやめる");
+    const stored = await env.hub.deps.repoFor(meta.id).getMeta();
+    expect(stored?.hostDeviceId).toBe(primary.conn.state.deviceId);
+  });
+
+  it("主ホストの接続中に出る確認で「副ホストとして参加する」を選ぶと、副ホストになる", async () => {
+    const meta = await env.repo.create({ name: "x" });
+    const primary = makeDevice(env.hub, { memberId: "admin1" });
+    await primary.conn.joinOperator({ sessionId: meta.id, role: "host", label: "主PC" });
+    const { agent } = registerHostAgent(env);
+    const { wrapper, router } = await mountHost(meta.id);
+    await wrapper.findAll("button").find((b) => b.text() === "副ホストとして参加する")!.trigger("click");
+    await settle(100);
+
+    expect(agent.mirroring).toBe(true);
+    expect(router.currentRoute.value.fullPath).toBe(`/session/host/${meta.id}?mirror=1`);
+    const stored = await env.hub.deps.repoFor(meta.id).getMeta();
+    expect(stored?.hostDeviceId).toBe(primary.conn.state.deviceId);
+  });
+
+  it("主ホストのタブを副ホストに切り替えるのは、確認してから(拒否したら主ホストのまま)", async () => {
+    const meta = await env.repo.create({ name: "x" });
+    const { agent } = registerHostAgent(env);
+    await agent.connection.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
+    confirmMock.mockResolvedValueOnce(false);
+    const { router } = await mountHost(meta.id, "?mirror=1");
+
+    expect(confirmMock).toHaveBeenCalled();
+    expect(agent.isPrimary).toBe(true);
+    expect(router.currentRoute.value.fullPath).toBe(`/session/host/${meta.id}`);
   });
 });

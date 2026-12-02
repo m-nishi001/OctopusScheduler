@@ -23,6 +23,36 @@ export interface RoundAnswers {
 }
 
 /**
+ * 副ホスト: 受付は主ホストが開く。主ホストが公開する出題画面の状態を待って、同じ締切でカウントダウンする。
+ * 受付が締め切られていれば残り0。主ホストが先に次の画面へ進んでいたら null。
+ */
+function followPrimaryRound(agent: HostAgent, quizId: string): Promise<OpenedRound | null> {
+  return new Promise((resolve) => {
+    let unsubscribe: (() => void) | null = null;
+    let done = false;
+    const check = (): void => {
+      const { roomState, serverOffsetMs } = agent.connection.state;
+      const state = roomState?.data[NAMESPACE] as QuizHostState | undefined;
+      if (done || !state || state.quizId !== quizId) return;
+      let round: OpenedRound | null = null;
+      if (state.page === "play" && state.phase === "answering" && state.roundKey && state.deadlineMs !== null) {
+        round = { key: state.roundKey, open: true, deadlineMs: state.deadlineMs, remainingMs: state.deadlineMs - (Date.now() + serverOffsetMs) };
+      } else if (state.page === "play" && state.phase === "closed") {
+        round = { key: state.roundKey ?? "", open: false, deadlineMs: Date.now() + serverOffsetMs, remainingMs: 0 };
+      } else if (state.page !== "answer" && state.page !== "result") {
+        return;
+      }
+      done = true;
+      unsubscribe?.();
+      resolve(round);
+    };
+    unsubscribe = agent.connection.subscribe(check);
+    check();
+    if (done) unsubscribe();
+  });
+}
+
+/**
  * クイズの回答受付(参加者の回答の収集)と、ホスト/管理/参加者への状態公開の窓口。
  *
  * この端末がセッションのホストとして接続している場合だけ動き、そうでなければ何もしない
@@ -53,6 +83,7 @@ export class QuizRoundGateway {
   ): Promise<OpenedRound | null> {
     const agent = this.agent();
     if (!agent?.active) return null;
+    if (agent.mirroring) return followPrimaryRound(agent, quizId);
     const key = this.roundKey(quizId, scope);
     const result = await agent.connection.openRound(
       key,
@@ -65,7 +96,7 @@ export class QuizRoundGateway {
 
   async close(quizId: string, scope: QuizSessionScope): Promise<void> {
     const agent = this.agent();
-    if (!agent?.active) return;
+    if (!agent?.active || agent.mirroring) return;
     await agent.connection.closeRound(this.roundKey(quizId, scope));
   }
 

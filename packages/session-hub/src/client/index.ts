@@ -14,6 +14,7 @@ export type { SessionTransport, TransportSource } from "./model/transport";
 export { createBrowserDeviceStore, MemoryDeviceStore } from "./model/device-store";
 export type { DeviceStore } from "./model/device-store";
 export { useSessionConnection, useConnectionState } from "./ui/use-session-connection";
+export { useMirrorData } from "./ui/use-mirror-data";
 export { useRoundAnswers, MIN_ANSWERS_REFRESH_MS } from "./ui/use-round-answers";
 export type { RoundAnswers } from "./ui/use-round-answers";
 export { ISessionHubApiToken } from "../server/session-hub-api-contract";

@@ -74,9 +74,19 @@
                 </div>
 
                 <div class="config-item">
+                    <label class="kakuhen-check">
+                        <input type="checkbox" v-model="showPrizeName" data-testid="show-prize-name-checkbox" />
+                        <span>当選発表で景品名を表示する</span>
+                    </label>
+                    <div class="hint">
+                        外すと、景品の当選発表で景品名を出さず、その分の場所も当選画像に使います。画像が無い景品は「景品当選」の見出しだけになります。
+                    </div>
+                </div>
+
+                <div class="config-item">
                     <label>確変の決め方</label>
                     <select v-model="kakuhenMode" class="admin-input" data-testid="kakuhen-mode">
-                        <option value="auto">おまかせ（景品の真ん中あたりで、確変対応ありの景品の数だけ続けて）</option>
+                        <option value="auto">おまかせ（確変対応ありの景品の数だけ、ランダムな回で発生）</option>
                         <option value="none">なし（確変を起こさない。確変対応ありの景品も通常の演出で当たる）</option>
                         <option value="fixed">回を指定</option>
                     </select>
@@ -138,6 +148,7 @@ import { JackpotRepository } from '@model/jackpot-repository';
 import { countKakuhenPrizes } from '@model/prize/prize-kakuhen';
 import type { KakuhenMode } from '@model/draw/kakuhen-plan';
 import { parseParticipantStop, DEFAULT_PARTICIPANT_STOP } from '@model/draw/participant-stop';
+import { parseShowPrizeName, DEFAULT_SHOW_PRIZE_NAME } from '@model/draw/show-prize-name';
 import { clampMemberStopSec, clampPrizeStopSec, parseMemberStopSec, parsePrizeStopSec, DEFAULT_MEMBER_STOP_SEC, DEFAULT_PRIZE_STOP_SEC, MIN_STOP_SEC, MAX_STOP_SEC } from '@model/draw/stop-sec';
 
 /** 抽選BGMに設定できる曲数。 */
@@ -165,6 +176,7 @@ interface DrawConfigForm {
     memberStopSec: number | string;
     prizeStopSec: number | string;
     participantStop: boolean;
+    showPrizeName: boolean;
     /** 確変にする回の入力欄の文字（カンマ区切り）。保存時に回の一覧にする。 */
     kakuhenTimingsText: string;
 }
@@ -179,6 +191,7 @@ const decodeConfig = (cfg: any): DrawConfigForm => {
         memberStopSec: parseMemberStopSec(cfg),
         prizeStopSec: parsePrizeStopSec(cfg),
         participantStop: parseParticipantStop(cfg),
+        showPrizeName: parseShowPrizeName(cfg),
         kakuhenTimingsText: plan.fixedTimings.join(', '),
     };
 };
@@ -195,6 +208,7 @@ const { form, media: draft, saving, failure, progress, saveStatus, save, reloadL
             memberStopSec: DEFAULT_MEMBER_STOP_SEC,
             prizeStopSec: DEFAULT_PRIZE_STOP_SEC,
             participantStop: DEFAULT_PARTICIPANT_STOP,
+            showPrizeName: DEFAULT_SHOW_PRIZE_NAME,
             kakuhenTimingsText: '',
         },
         decode: decodeConfig,
@@ -212,6 +226,7 @@ const localConfig = form.view;
 const memberStopSec = computed({ get: () => localConfig.value.memberStopSec, set: (v) => form.set('memberStopSec', v) });
 const prizeStopSec = computed({ get: () => localConfig.value.prizeStopSec, set: (v) => form.set('prizeStopSec', v) });
 const participantStop = computed({ get: () => localConfig.value.participantStop, set: (v) => form.set('participantStop', v) });
+const showPrizeName = computed({ get: () => localConfig.value.showPrizeName, set: (v) => form.set('showPrizeName', v) });
 const kakuhenMode = computed({ get: () => localConfig.value.kakuhenMode, set: (v) => form.set('kakuhenMode', v) });
 const kakuhenTimingsText = computed({ get: () => localConfig.value.kakuhenTimingsText, set: (v) => form.set('kakuhenTimingsText', v) });
 

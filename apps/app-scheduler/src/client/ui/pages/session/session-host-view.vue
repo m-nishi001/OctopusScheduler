@@ -1,10 +1,10 @@
 <template>
-    <div class="host-view" @pointerdown="unlockAudio" @keydown="unlockAudio">
+    <div class="host-view">
         <header class="host-view__header">
             <ConnectionBanner :phase="state.phase" :failure-count="state.failureCount" />
             <div class="host-view__tools">
                 <UiButton size="sm" @click="router.push('/sessions')">セッション一覧</UiButton>
-                <UiButton v-if="joined" size="sm" variant="ghost" @click="leave">ホストをやめる</UiButton>
+                <UiButton v-if="joined" size="sm" variant="ghost" @click="leave">{{ isMirror ? '副ホストをやめる' : 'ホストをやめる' }}</UiButton>
             </div>
         </header>
 
@@ -14,6 +14,7 @@
                     {{ state.session.name }}
                     <span v-if="state.session.mode === 'demo'" class="host-view__tag">デモ</span>
                 </h1>
+                <p v-if="isMirror" class="host-view__mirror" data-testid="host-mirror">副ホスト（確認用ミラー）: 主ホストと同じ画面と音を出します。この端末では操作できません。</p>
                 <p class="host-view__count" data-testid="host-count">
                     <span class="host-view__count-num">{{ state.presence?.clientCount ?? 0 }}</span>
                     <span class="host-view__count-unit">人が参加中</span>
@@ -23,17 +24,15 @@
                 </p>
                 <p class="host-view__presence">管理端末 {{ state.presence?.admins.length ?? 0 }} 台</p>
                 <p class="host-view__hint" data-testid="prepare-status">{{ prepareText }}</p>
-                <p v-if="audioLocked" class="host-view__audio" role="status" data-testid="host-audio-hint">
-                    音を出すには、この画面を一度クリックしてください。
-                </p>
-                <p class="host-view__hint">この画面は管理端末からの操作で切り替わります。</p>
+                <p class="host-view__hint">{{ isMirror ? 'この画面は主ホストに合わせて切り替わります。' : 'この画面は管理端末からの操作で切り替わります。' }}</p>
             </template>
 
             <template v-else-if="state.phase === 'replaced' && state.session?.id === sessionId">
                 <p class="host-view__error" role="alert" data-testid="replaced">
                     別の端末がこのセッションのホストを引き継ぎました。この端末は操作を受け付けません。
                 </p>
-                <UiButton variant="primary" :loading="joining" @click="join(true)">この端末をホストに戻す</UiButton>
+                <UiButton variant="primary" :loading="joining" @click="takeOver">この端末をホストに戻す</UiButton>
+                <UiButton :loading="joining" @click="joinAsMirror">副ホストとして参加する</UiButton>
             </template>
 
             <template v-else-if="errorMessage">
@@ -44,24 +43,27 @@
             <p v-else class="host-view__hint">ホストとして接続しています…</p>
         </main>
 
-        <UiDialog v-model="takeoverOpen" title="ホストを引き継ぎますか?" size="sm" confirm-label="引き継ぐ" :loading="joining"
-            @confirm="join(true)">
+        <UiDialog v-model="takeoverOpen" title="主ホストが接続中です" size="sm">
             <p>{{ takeoverMessage }}</p>
-            <p>引き継ぐと、これまでのホスト端末はコマンドを受け取れなくなります。</p>
+            <p>副ホストは、主ホストをそのままにして同じ画面と音を出します(別の部屋・別のスクリーン用)。</p>
+            <p>主ホストを引き継ぐと、これまでのホスト端末はコマンドを受け取れなくなります。</p>
+            <template #footer>
+                <UiButton :disabled="joining" @click="takeoverOpen = false">キャンセル</UiButton>
+                <UiButton :loading="joining" @click="takeOver">主ホストを引き継ぐ</UiButton>
+                <UiButton variant="primary" :loading="joining" @click="joinAsMirror">副ホストとして参加する</UiButton>
+            </template>
         </UiDialog>
     </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { container } from 'tsyringe';
 import { UiButton, UiDialog, useConfirm } from '@octopus/ui-kit';
 import { HostAgent, parseHubErrorCode, stripHubErrorCode, useConnectionState } from '@octopus/session-hub';
 import { useAuthSession } from '../../../control/auth/auth-session';
 import { prepareHostData } from '../../../control/session/prepare-host-data';
-import { SoundSystemToken } from '../../../control/media/audio';
-import type { SoundSystem } from '@octopus/client-common/audio/sound-system';
 import ConnectionBanner from './components/connection-banner.vue';
 
 const route = useRoute();
@@ -85,20 +87,11 @@ const prepareText = computed(() => {
     return '';
 });
 
-/**
- * 管理端末の指示で鳴らす音は、利用者の操作なしの再生になる。ブラウザの自動再生の制限で無音にならないよう、
- * この画面のクリックなどの操作の中で音を出せる状態にしておく。リロード後の自動復帰では操作が無いので、
- * 制限が残っている間(suspended)だけ、クリックを促す案内を出す。
- */
-const sound = container.isRegistered(SoundSystemToken) ? container.resolve<SoundSystem>(SoundSystemToken) : null;
-const audioState = ref(sound?.audioState ?? 'running');
-const audioLocked = computed(() => audioState.value === 'suspended');
-const stopWatchingAudio = sound?.onAudioStateChange(() => { audioState.value = sound.audioState; });
-function unlockAudio() {
-    if (!sound || sound.audioState === 'running') return;
-    void sound.unlock().then(() => { audioState.value = sound.audioState; });
-}
-onUnmounted(() => stopWatchingAudio?.());
+/** この端末で開く役割。`?mirror=1`、またはこのセッションの副ホストとして接続中なら副ホスト。 */
+const role = ref<'host' | 'mirror'>(
+    route.query.mirror === '1' || (agent.connection.state.role === 'mirror' && agent.connection.state.session?.id === sessionId.value) ? 'mirror' : 'host',
+);
+const isMirror = computed(() => role.value === 'mirror');
 
 async function prepare() {
     prepareState.value = 'running';
@@ -108,19 +101,18 @@ async function prepare() {
 }
 
 const joined = computed(
-    () => state.value.role === 'host' && state.value.session?.id === sessionId.value && state.value.phase !== 'idle' && state.value.phase !== 'ended' && state.value.phase !== 'unauthorized' && state.value.phase !== 'replaced',
+    () => state.value.role === role.value && state.value.session?.id === sessionId.value && state.value.phase !== 'idle' && state.value.phase !== 'ended' && state.value.phase !== 'unauthorized' && state.value.phase !== 'replaced',
 );
 
 function deviceLabel(): string {
     const who = currentMember.value?.name ?? '管理者';
-    return `${who}のホスト端末`;
+    return isMirror.value ? `${who}の副ホスト端末` : `${who}のホスト端末`;
 }
 
 async function join(takeover: boolean) {
     if (joining.value) return;
     joining.value = true;
     errorMessage.value = '';
-    unlockAudio(); // 「ホストに戻す」などのクリックの中で呼ばれたときに、音を出せる状態にする
     try {
         // 別のセッションのホストとして接続中なら、切り替える前に確認する。
         const current = state.value.session;
@@ -135,8 +127,19 @@ async function join(takeover: boolean) {
                 return;
             }
             agent.connection.leave();
+        } else if (isMirror.value && agent.active && agent.isPrimary && current) {
+            // このタブが主ホストのまま副ホストになると、主ホストがいなくなる
+            const ok = await confirm({
+                title: '副ホストへの切り替え',
+                message: 'この端末はこのセッションの主ホストです。副ホストに切り替えると、主ホストがいなくなります。切り替えますか?',
+                confirmLabel: '切り替える',
+            });
+            if (!ok) {
+                await showRole('host');
+                return;
+            }
         }
-        await agent.connection.joinOperator({ sessionId: sessionId.value, role: 'host', label: deviceLabel(), takeover });
+        await agent.connection.joinOperator({ sessionId: sessionId.value, role: role.value, label: deviceLabel(), takeover });
         takeoverOpen.value = false;
         await agent.publishSlice('session', { path: route.fullPath });
         void prepare();
@@ -152,6 +155,23 @@ async function join(takeover: boolean) {
     } finally {
         joining.value = false;
     }
+}
+
+/** 開く役割を切り替える。アドレスにも残し、リロードしても同じ役割で開く。 */
+async function showRole(next: 'host' | 'mirror') {
+    role.value = next;
+    await router.replace({ path: route.path, query: next === 'mirror' ? { mirror: '1' } : {} });
+}
+
+async function takeOver() {
+    await showRole('host');
+    await join(true);
+}
+
+async function joinAsMirror() {
+    takeoverOpen.value = false;
+    await showRole('mirror');
+    await join(false);
 }
 
 function leave() {
@@ -207,6 +227,6 @@ onMounted(() => {
 .host-view__count-unit { font-size: clamp(1rem, 3vmin, 2rem); font-weight: 800; }
 .host-view__guide { margin: 0; max-width: 40em; line-height: 1.8; font-size: clamp(1rem, 2.6vmin, 1.5rem); opacity: 0.85; }
 .host-view__hint { margin: 0; opacity: 0.6; }
-.host-view__audio { margin: 0; padding: 6px 14px; border-radius: 8px; background: rgba(255, 179, 0, 0.18); color: #ffd54f; }
+.host-view__mirror { margin: 0; padding: 6px 14px; border-radius: 8px; background: rgba(79, 195, 247, 0.18); color: #81d4fa; font-weight: 700; }
 .host-view__error { color: #ff8a80; max-width: 40em; }
 </style>
