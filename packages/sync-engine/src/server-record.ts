@@ -103,6 +103,29 @@ export class ServerRecord<T> {
     return this.pulling;
   }
 
+  /** 一覧にあって端末に無いファイルを取る。取れたら変更を知らせる。 */
+  private async fetchMissing(data: T): Promise<void> {
+    const { local, remote, hashesOf, pool } = this.options;
+    let got = false;
+    try {
+      await downloadMissingBlobs(
+        {
+          has: (h) => local.has(h),
+          get: (h) => local.get(h),
+          put: async (h, blob) => {
+            await local.put(h, blob);
+            got = true;
+          },
+        },
+        remote.blobs,
+        hashesOf(data),
+        pool
+      );
+    } finally {
+      if (got) this.changed();
+    }
+  }
+
   private async pullOnce(): Promise<void> {
     const { cache, local, remote, decode, hashesOf, pool } = this.options;
     const latest = decodeRecord(await remote.record.read(), decode);
@@ -150,6 +173,8 @@ export class ServerRecord<T> {
         this.options.pool
       );
       if (await this.options.cache.replaceIfNewer(saved)) this.changed();
+      // 保存の前に他の端末が足した分は、一覧に入ったがファイルがまだ手元に無い。続けて取る(取れなくても次の pull で揃う)
+      await this.fetchMissing((await this.options.cache.read())?.data ?? saved.data);
     } catch (e) {
       console.warn(`[${this.options.kind}] saved on the server, but failed to update this device`, e);
     }
