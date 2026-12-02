@@ -154,6 +154,26 @@ describe("setupHostAgent: session.navigate", () => {
     expect(received).toEqual(["advance", "back"]);
   });
 
+  it("最新化の間だけ準備状態 session.ready を false で公開し、終わったら true に戻す", async () => {
+    const { admin, meta } = await hostedScene();
+    let release!: () => void;
+    vi.mocked(prepareHostData).mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ ok: true, errors: [] }); }));
+    await admin.conn.issue("session", "navigate", { path: "/jackpot-opening" });
+    await settle(1000);
+    expect((await env.hub.deps.repoFor(meta.id).getState())?.data).toMatchObject({ session: { ready: false } });
+    release();
+    await settle(5000);
+    expect((await env.hub.deps.repoFor(meta.id).getState())?.data).toMatchObject({ session: { path: "/execute/jackpot-opening", ready: true } });
+  });
+
+  it("最新化が失敗しても準備状態は true に戻る", async () => {
+    const { admin, meta } = await hostedScene();
+    vi.mocked(prepareHostData).mockRejectedValueOnce(new Error("boom"));
+    await admin.conn.issue("session", "navigate", { path: "/jackpot-opening" });
+    await settle(5000);
+    expect((await env.hub.deps.repoFor(meta.id).getState())?.data).toMatchObject({ session: { ready: true } });
+  });
+
   it("遷移のたびに現在の画面を状態として公開する", async () => {
     const { router, meta } = await hostedScene();
     await router.push("/jackpot-ending");

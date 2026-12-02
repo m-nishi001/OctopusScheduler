@@ -85,21 +85,21 @@
                                 </select>
                             </label>
                             <UiButton v-if="quizPullFailed" variant="secondary" :disabled="quizLoading" data-testid="quiz-reload" @click="loadQuizzes">再取得</UiButton>
-                            <UiButton variant="primary" :disabled="busyStart !== null || !canSend || !selectedQuizId" :loading="busyStart === 'quiz'"
+                            <UiButton variant="primary" :disabled="busyStart !== null || !canStart || !selectedQuizId" :loading="busyStart === 'quiz'"
                                 data-testid="start-quiz" @click="startQuiz">
                                 このクイズを始める
                             </UiButton>
                         </div>
                         <div class="console__start-card" data-testid="jackpot-panel">
                             <p class="console__sub">ジャックポット抽選</p>
-                            <UiButton variant="primary" :disabled="busyStart !== null || !canSend" :loading="busyStart === 'jackpot'"
+                            <UiButton variant="primary" :disabled="busyStart !== null || !canStart" :loading="busyStart === 'jackpot'"
                                 data-testid="start-jackpot" @click="startJackpot">
                                 ジャックポットを始める
                             </UiButton>
                         </div>
                         <div class="console__start-card" data-testid="entry-start-card">
                             <p class="console__sub">参加者のエントリー受付</p>
-                            <UiButton variant="primary" :disabled="busyStart !== null || !canSend" :loading="busyStart === 'entry'"
+                            <UiButton variant="primary" :disabled="busyStart !== null || !canStart" :loading="busyStart === 'entry'"
                                 data-testid="start-entry" @click="startEntry">
                                 エントリー受付を始める
                             </UiButton>
@@ -179,7 +179,7 @@
 
                     <h3 class="console__h3">ホストの画面を直接切り替える</h3>
                     <div class="console__presets" data-testid="presets">
-                        <UiButton v-for="p in presets" :key="p.path" :disabled="busyPath !== null || !canSend" :loading="busyPath === p.path"
+                        <UiButton v-for="p in presets" :key="p.path" :disabled="busyPath !== null || !canStart" :loading="busyPath === p.path"
                             @click="navigate(p.path)">
                             {{ p.label }}
                         </UiButton>
@@ -187,7 +187,7 @@
 
                     <h3 class="console__h3">クイズの画面を直接切り替える</h3>
                     <div class="console__presets">
-                        <UiButton v-for="p in quizPages" :key="p.page" :disabled="busyPath !== null || !canSend || !selectedQuizId"
+                        <UiButton v-for="p in quizPages" :key="p.page" :disabled="busyPath !== null || !canStart || !selectedQuizId"
                             :loading="busyPath === quizPath(p.page)" @click="navigate(quizPath(p.page), p.page === 'entry' ? ensureQuizEvent : undefined)">
                             {{ p.label }}
                         </UiButton>
@@ -263,6 +263,7 @@ import { describeProgress } from './console-guidance';
 import type { QuizProgress } from './console-guidance';
 import { enterTriggers, resolveConsoleKey } from './console-keys';
 import { useBusy } from '@octopus/composables/use-busy';
+import { readHostReady } from '@model/session/host-ready';
 
 const props = defineProps<{ connection?: SessionConnection }>();
 
@@ -399,6 +400,9 @@ const recentEntrants = computed(() => [...entryRoster.answers.value].reverse().s
 const entryTime = (atMs: number): string => new Date(atMs).toLocaleTimeString('ja-JP', { hour12: false });
 const log = computed(() => [...state.value.recentCommands].reverse().slice(0, 15));
 const canSend = computed(() => state.value.phase === 'connected' || state.value.phase === 'reconnecting');
+/** 開始・画面遷移の操作。ホストが最新化している間は押せない(ホストが公開する準備状態 `session.ready`)。 */
+const hostReady = computed(() => readHostReady(state.value.roomState?.data));
+const canStart = computed(() => canSend.value && hostReady.value);
 
 /** 「いま」の説明と、主ボタン(押すと起きることの予告つき)。 */
 const guidance = computed(() =>
