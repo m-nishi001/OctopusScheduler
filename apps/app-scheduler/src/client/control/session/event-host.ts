@@ -289,7 +289,19 @@ function loadEntrantSnapshot(storage: EventStorage, sessionId: string, key: stri
 /** ジャックポットのメンバー拡張設定(抽選対象のフラグ)を取得する。取得できなければ例外。 */
 export type EligibilityLoader = () => Promise<ReadonlyMap<string, { eligible?: boolean }>>;
 
-const defaultEligibilityLoader: EligibilityLoader = () => container.resolve(MemberRepository).readExtras();
+/** 抽選のたびにサーバーの最新を読む(開きっぱなしのホストでも、管理画面での変更が反映される)。読めなければ端末の控えを使う。 */
+export function createEligibilityLoader(repository: Pick<MemberRepository, "readLatestExtras" | "readExtras">): EligibilityLoader {
+  return async () => {
+    try {
+      return (await repository.readLatestExtras()).data;
+    } catch (error) {
+      console.warn("抽選対象の最新を取得できなかったため、端末の控えを使います", error);
+      return repository.readExtras();
+    }
+  };
+}
+
+const defaultEligibilityLoader: EligibilityLoader = () => createEligibilityLoader(container.resolve(MemberRepository))();
 
 /**
  * ジャックポットの抽選の対象を、イベントの設定から決める。いずれも、メンバーごとの「抽選対象」フラグが ON の人だけ
