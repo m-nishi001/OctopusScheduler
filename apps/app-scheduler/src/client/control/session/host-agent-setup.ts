@@ -101,6 +101,23 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
     return expected === null || expected === router.currentRoute.value.fullPath;
   });
 
+  // ゲームの画面へ移るときは、開く前に最新のデータを取り込む(復帰時の取り込みが続いていれば、それと同じ1回分を待つ)。
+  // 管理端末の指示・直接URL・Enter のどれで移るときも通る。失敗しても本番は止めず、そのまま開く(失敗の表示と再試行は開始前の画面が持つ)。
+  // 準備中(session.ready=false)は、画面を開き終える(afterEach)まで続ける。guard が終わった時点で戻すと、画面が変わる前に次の開始操作が届くため。
+  const guarded = new WeakSet<object>(); // 準備中として数えた遷移(afterEach は、中断・上書きされた遷移でも1回呼ばれる)
+  router.beforeResolve(async (to, from) => {
+    if (!agent.active || !isGameRoute(to) || to.path === from.path) return;
+    guarded.add(to);
+    busy++;
+    publishSession();
+    try {
+      const result = await prepareHostData();
+      if (!result.ok) console.warn("最新データの取り込みに失敗したまま画面を開きます", result.errors);
+    } catch (error) {
+      console.warn("最新データの取り込みに失敗したまま画面を開きます", error);
+    }
+  });
+
   agent.router.register("session", async (command) => {
     if (command.type !== "navigate") return;
     const path = (command.payload as NavigatePayload | null)?.path;
@@ -109,17 +126,8 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
     // router.resolve はリダイレクトを辿らないので、/execute への振り替えは自分で行ってから比べる。
     const target = router.resolve(toExecutePath(path)).fullPath;
     if (router.currentRoute.value.fullPath === target) return;
-    // 画面を開く前に、最新のデータを取り込む(復帰時の取り込みが続いていれば、それと同じ1回分を待つ)。
-    // 失敗しても本番は止めず、そのまま開く(失敗の表示と再試行は開始前の画面が持つ)。
-    await whilePreparing(async () => {
-      try {
-        const result = await prepareHostData();
-        if (!result.ok) console.warn("最新データの取り込みに失敗したまま画面を開きます", result.errors);
-      } catch (error) {
-        console.warn("最新データの取り込みに失敗したまま画面を開きます", error);
-      }
-      await router.push(path);
-    });
+    // 最新データの取り込みは、下の router guard が行う(直接URLやEnterでの遷移も同じ経路を通る)。
+    await router.push(path);
   }, null);
 
   // 参加者ポータルに出すイベント(管理端末の `event.start` / `event.end` / `event.abort`)
@@ -142,6 +150,7 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
   registerAudioVolumeSync(agent, () => (container.isRegistered(SoundSystemToken) ? container.resolve<SoundSystem>(SoundSystemToken) : null));
 
   router.afterEach((to, from) => {
+    if (guarded.delete(to)) busy--;
     if (!agent.active) return; // プレビューなど、ホストとして接続していないときは何もしない
     void agent.publishSlice("session", buildSessionSlice(to.fullPath, busy === 0));
     const enteringGame = !isGameRoute(from) && isGameRoute(to);
