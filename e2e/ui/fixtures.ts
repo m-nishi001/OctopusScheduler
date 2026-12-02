@@ -376,6 +376,18 @@ export async function expectJackpotPulled(page: Page, request: APIRequestContext
     .toBeGreaterThanOrEqual(version);
 }
 
+/** この端末の控えのクイズが、サーバーのいまのクイズ(の id)と同じになる(管理画面・ホストの pull が届く)まで待つ。 */
+export async function expectQuizPulled(page: Page, request: APIRequestContext): Promise<void> {
+  const { data } = await readServerQuizRecord<{ quizzes: Array<{ id: string }> }>(request);
+  const ids = data.quizzes.map((q) => q.id).sort();
+  await expect
+    .poll(
+      async () => ((await readStoreValue<{ data: { quizzes: Array<{ id: string }> } }>(page, "quiz-game", "QuizData", "record"))?.data.quizzes ?? []).map((q) => q.id).sort(),
+      { timeout: 60_000 }
+    )
+    .toEqual(ids);
+}
+
 /** E2E用のクイズ(正解は2番)。 */
 export function sampleQuiz(id: string, timeLimit = 60) {
   return {
