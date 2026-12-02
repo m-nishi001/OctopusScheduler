@@ -98,6 +98,22 @@ test.describe("コントロール画面: 音楽・スクリーン", () => {
     for (const d of [admin, host]) await d.context.close();
   });
 
+  test("ホストを替えても、保存済みの曲は新しいホストで再生できる", async ({ browser, request }) => {
+    test.setTimeout(120_000);
+    const { admin, host, sessionId, song } = await scene(browser, request, "メディア(ホスト交代)");
+    const host2 = await newDevice(browser, { signedIn: true, projector: true });
+    host2.page.on("dialog", (d) => void d.dismiss());
+    await installAudioProbe(host2.context);
+    await host2.page.goto(`/#/session/host/${sessionId}`);
+    await host2.page.getByRole("button", { name: "主ホストを引き継ぐ" }).click();
+    await expect(host2.page.locator(".host-view__title")).toBeVisible();
+
+    await admin.page.getByTestId(`media-play-${song.id}`).click();
+    await expect.poll(async () => (await audioProbe(host2.page)).started, { timeout: 30_000 }).toBe(1);
+    expect((await audioProbe(host.page)).started).toBe(0);
+    for (const d of [admin, host, host2]) await d.context.close();
+  });
+
   test("いま流れている曲が欄に並び、1曲だけ止めると、もう1曲が残る。止めた曲は一覧の「再生中」も消える", async ({ browser, request }) => {
     test.setTimeout(120_000);
     const tag = uid();
