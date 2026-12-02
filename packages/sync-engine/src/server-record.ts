@@ -129,9 +129,11 @@ export class ServerRecord<T> {
   private async pullOnce(): Promise<void> {
     const { cache, local, remote, decode, hashesOf, pool } = this.options;
     const latest = decodeRecord(await remote.record.read(), decode);
-    let changed = await cache.replaceIfNewer(latest);
+    // 先にファイルを全部取ってから一覧を置き換える(一覧だけ新しくて画像が無い状態を見せない)。
+    // 取得に失敗したら控えは触らず例外を伝える(中途半端な状態を残さない。次の pull で揃う)。
+    // 控えが新しくて置き換わらない場合に取ったファイルは、後の掃除(猶予つき)で消えるだけで害は無い。
+    let changed = false;
     try {
-      const hashes = hashesOf((await cache.read())?.data ?? latest.data);
       await downloadMissingBlobs(
         {
           has: (h) => local.has(h),
@@ -142,12 +144,13 @@ export class ServerRecord<T> {
           },
         },
         remote.blobs,
-        hashes,
+        hashesOf(latest.data),
         pool
       );
-      await local.collectGarbage?.(new Set(hashes));
+      if (await cache.replaceIfNewer(latest)) changed = true;
+      await local.collectGarbage?.(new Set(hashesOf((await cache.read())?.data ?? latest.data)));
     } finally {
-      // 途中でファイルの取得に失敗しても、変わった分は知らせる
+      // 取得済みのファイルが増えた分は、失敗しても知らせる
       if (changed) this.changed();
     }
   }

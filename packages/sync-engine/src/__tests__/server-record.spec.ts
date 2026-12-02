@@ -242,6 +242,57 @@ describe("ServerRecord.pull と控え", () => {
     eventBus.off("records:changed", listen);
   });
 
+  it("ファイルを全部取ってから一覧を置き換える。取得に失敗したら控えは変わらず pull は失敗し、次の pull で揃う", async () => {
+    const writer = makeDevice(server);
+    await writer.record.commit(add({ id: "a", v: "1", hash: H }), { added: new Map([[H, new Blob(["x"])]]) });
+    const d = makeDevice(server);
+    await d.cache.replaceIfNewer({ version: 0.5, data: [{ id: "old", v: "0" }] });
+    const held = gate();
+    const reached = gate();
+    server.blobs.get.mockImplementationOnce(async () => {
+      reached.open();
+      await held.opened;
+      return new Blob(["x"]);
+    });
+    const pulling = d.record.pull();
+    await reached.opened;
+    expect((await d.record.cached())!.data).toEqual([{ id: "old", v: "0" }]);
+    held.open();
+    await pulling;
+    expect((await d.record.cached())!.data).toEqual([{ id: "a", v: "1", hash: H }]);
+
+    const e = makeDevice(server);
+    server.blobs.get.mockRejectedValueOnce(new Error("down"));
+    await expect(e.record.pull()).rejects.toThrow();
+    expect(await e.record.cached()).toBeNull();
+    await e.record.pull();
+    expect((await e.record.cached())!.version).toBe(1);
+    expect(await e.local.has(H)).toBe(true);
+  });
+
+  it("控えのほうが新しければ置き換えず、掃除は控えの一覧のファイルを残す", async () => {
+    const writer = makeDevice(server);
+    await writer.record.commit(add({ id: "a", v: "1", hash: H }), { added: new Map([[H, new Blob(["x"])]]) });
+    const d = makeDevice(server);
+    const H2 = "b".repeat(32);
+    await d.local.put(H2, new Blob(["y"]));
+    await d.cache.replaceIfNewer({ version: 5, data: [{ id: "n", v: "9", hash: H2 }] });
+    const gc = vi.spyOn(d.local, "collectGarbage");
+    await d.record.pull();
+    expect((await d.record.cached())!.version).toBe(5);
+    expect(gc).toHaveBeenCalledWith(new Set([H2]));
+    expect(await d.local.has(H2)).toBe(true);
+  });
+
+  it("置き換え後の一覧のファイルだけを掃除の対象から外す", async () => {
+    const writer = makeDevice(server);
+    await writer.record.commit(add({ id: "a", v: "1", hash: H }), { added: new Map([[H, new Blob(["x"])]]) });
+    const d = makeDevice(server);
+    const gc = vi.spyOn(d.local, "collectGarbage");
+    await d.record.pull();
+    expect(gc).toHaveBeenCalledWith(new Set([H]));
+  });
+
   it("readLatest はサーバーの最新を返して控えに入れ、ファイルは取らない。変わったときだけ通知する", async () => {
     const writer = makeDevice(server);
     await writer.record.commit(add({ id: "a", v: "1", hash: H }), { added: new Map([[H, new Blob(["x"])]]) });
