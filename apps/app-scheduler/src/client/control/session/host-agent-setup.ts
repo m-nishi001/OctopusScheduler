@@ -92,6 +92,14 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
     // router.resolve はリダイレクトを辿らないので、/execute への振り替えは自分で行ってから比べる。
     const target = router.resolve(toExecutePath(path)).fullPath;
     if (router.currentRoute.value.fullPath === target) return;
+    // 画面を開く前に、最新のデータを取り込む(復帰時の取り込みが続いていれば、それと同じ1回分を待つ)。
+    // 失敗しても本番は止めず、そのまま開く(失敗の表示と再試行は開始前の画面が持つ)。
+    try {
+      const result = await prepareHostData();
+      if (!result.ok) console.warn("最新データの取り込みに失敗したまま画面を開きます", result.errors);
+    } catch (error) {
+      console.warn("最新データの取り込みに失敗したまま画面を開きます", error);
+    }
     await router.push(path);
   }, null);
 
