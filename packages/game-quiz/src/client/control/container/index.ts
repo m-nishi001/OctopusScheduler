@@ -28,7 +28,7 @@ export class Container {
     // ビルド対象(GAS/Cloudflare)ごとに @octopus/infrastructures/platform-api-client が
     // 解決する実装(Viteのresolve.conditions)を登録する。
     container.register(IApiClientToken, { useClass: PlatformApiClient });
-    // 同期エンジンの並列度も同じ仕組みで環境ごとに切り替える。
+    // ファイルを並列に送受信する数も、同じ仕組みで環境ごとに切り替える。
     container.register(IConcurrencyPolicyToken, {
       useClass: PlatformConcurrencyPolicy,
     });

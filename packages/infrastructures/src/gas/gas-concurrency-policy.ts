@@ -2,7 +2,7 @@
  * IConcurrencyPolicy の GAS 実装。
  *
  * `google.script.run` は同時に呼び出せる回数に制限があり、既存の
- * per-file 同期実装(例: AssetRepository.syncAssets)は実測でこの制限に
+ * ファイル単位の送受信は実測でこの制限に
  * 収まるよう concurrency=6 を採用していた。それをファイル単位の同期対象
  * (アセットなど)の標準値として使い、それ以外(1回のリクエストで完結する
  * JSON ブロブ全体の同期対象)は既定値を使う。

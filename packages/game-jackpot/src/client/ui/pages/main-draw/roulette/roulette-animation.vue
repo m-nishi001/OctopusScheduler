@@ -7,7 +7,7 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, onMounted, watch } from 'vue';
+import { defineComponent, onMounted, onUnmounted, watch } from 'vue';
 import { useRouletteAnimation, type RouletteItem, type RouletteAnimationProps } from './roulette-animation-logic';
 import { pickStopPattern } from './roulette-angle-utils';
 import { useRouletteAnimationState } from '../prize-animation-state';
@@ -48,6 +48,23 @@ export default defineComponent({
             rouletteProps
         );
 
+        /** 止まったあとの余韻の待ち。画面を離れたら、タイマーを消して待ちを終わらせる。 */
+        let finishHold: (() => void) | null = null;
+        let unmounted = false;
+        onUnmounted(() => {
+            unmounted = true;
+            finishHold?.();
+        });
+        const holdResult = () =>
+            new Promise<void>((resolve) => {
+                const timer = setTimeout(() => finishHold?.(), 1000);
+                finishHold = () => {
+                    clearTimeout(timer);
+                    finishHold = null;
+                    resolve();
+                };
+            });
+
         const stopSpin = async (
             durationSec?: number,
             targetPrizeId?: string | null,
@@ -57,7 +74,9 @@ export default defineComponent({
             const stopPattern = pickStopPattern();
             console.log('[RouletteAnimation] stop pattern', stopPattern);
             const result = await logicStopSpin(durationSec, targetPrizeId, occurrence, stopPattern);
-            await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+            if (unmounted) return result;
+            await holdResult();
+            if (unmounted) return result;
             emit('stopped', result);
             return result;
         };

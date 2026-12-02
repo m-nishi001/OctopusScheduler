@@ -272,3 +272,24 @@ describe("useRouletteAnimator", () => {
     expect(result2).toBe("2"); // 最後の呼び出しが有効
   });
 });
+
+describe("useRouletteAnimator の破棄", () => {
+  it("止まるのを待っている stopSpin は null で終わり、描画の予約が残らない。以降は回らない", async () => {
+    const { mockRaf, mockCancelRaf, executeNextCallback } = createMockRaf();
+    const raf = (cb: FrameRequestCallback) => mockRaf(cb);
+    let draws = 0;
+    const animator = useRouletteAnimator({ raf, cancelRaf: mockCancelRaf, now: () => 0 }, () => draws++);
+    const items = [{ id: "1", index: 0, name: "", imageElement: new Image() }];
+    await animator.startSpin();
+    const stopped = animator.stopSpin("1", items, Math.PI * 2, 3);
+
+    animator.dispose();
+
+    await expect(stopped).resolves.toBeNull();
+    await animator.startSpin();
+    await expect(animator.stopSpin("1", items, Math.PI * 2, 3)).resolves.toBeNull();
+    executeNextCallback();
+    expect(draws).toBe(0);
+    expect(animator.spinning.value).toBe(false);
+  });
+});

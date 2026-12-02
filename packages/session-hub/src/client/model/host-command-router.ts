@@ -25,7 +25,11 @@ export class HostCommandRouter {
   private readonly registrations = new Map<string, Registration>();
   private guard: CommandGuard | null = null;
 
-  constructor(private readonly onNextStepChange: () => void = () => undefined) {}
+  constructor(
+    private readonly onNextStepChange: () => void = () => undefined,
+    /** この端末が処理するコマンドか。false のコマンドは、届いてもローカルで発行しても破棄する(副ホスト)。 */
+    private readonly accepts: (command: Command) => boolean = () => true
+  ) {}
 
   /** 振り分ける前の確認を差し込む。false を返したコマンドは破棄する(例: 古い画面を見て押された主ボタン)。 */
   setGuard(guard: CommandGuard | null): void {
@@ -59,6 +63,7 @@ export class HostCommandRouter {
   }
 
   async dispatch(command: Command): Promise<void> {
+    if (!this.accepts(command)) return;
     if (this.guard && !this.guard(command)) return;
     const registration = this.registrations.get(command.game);
     if (!registration) return;

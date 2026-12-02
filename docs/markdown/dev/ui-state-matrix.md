@@ -18,6 +18,7 @@
 | ジャックポット 景品抽選(参加者) | 当選者の画面 / 当選者以外の画面 | 当選者にだけ(参加者の停止がONのとき)停止ボタンが出る(他の参加者には出ず、送っても拒否される。管理端末はいつでも止められる) | (当選者) 止める | U: use-jackpot-host / session-service / portal-layout |
 | ジャックポット(参加者) | 場面 = member-revealed(自分が当選) | 「あなたがあたりました!」が全面に出る | (操作なし。景品抽選に進むと自動で閉じる。「とじる」で手動でも閉じられる) | U: portal-layout / E: jackpot-five-people |
 | ジャックポット(参加者) | 場面 = prize(景品抽選中) | 「景品抽選中…」。当選者には停止ボタンが出る | (当選者) 止める | U: portal-layout / E: jackpot-five-people |
+| ジャックポット(ホスト) | 景品の当選発表・画面設定「当選発表で景品名を表示する」がON(既定) / OFF | 当選画像を画面いっぱいに出す。ON は景品名も出し、OFF は景品名を出さずその分も画像に使う | 次へ → 次の抽選 | U: show-prize-name / prize-winning-dialog |
 | ジャックポット(ホスト) | 場面 = ended(景品かメンバーが尽きた) | 「おしまい!」。理由ごとの文言(景品が残っていてもメンバーが尽きれば終わる) | 次へ / Enter / OK → 結果の画面へ | U: draw-flow-controller / draw-full-run / end-dialog / E: jackpot-five-people, jackpot-scale |
 | ジャックポット エンディング(ホスト) | 全スライド表示後 | エンディングを最後まで流し終えた | (操作なし) 自動で開始前の画面(無ければロビー)に戻る。イベントはエンディングに入った時点で終了済み。ホストでない(プレビュー)ときは留まり、デモは設定画面へ戻る | U: use-ending-exit / host-agent-setup / E: session-flow, console-one-click |
 | ジャックポット 景品抽選 | ルーレット/スロット 開始〜回転〜停止 | 回転中は絵が動き、止めると当選が発表される | 次へ → 開始 / 止める → 停止 | U: slot-animation.spec / E: jackpot-prize-draw(スクリーンショット列) |

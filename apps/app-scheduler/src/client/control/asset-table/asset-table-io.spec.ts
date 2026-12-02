@@ -58,17 +58,16 @@ async function setup(seed: Seed[], events: AppEvent[] = []) {
   }
   const assets: AssetTableAssets = {
     readEntries: async () => entries,
+    readLatest: async () => ({ version: 7, data: entries }),
     blobOf: async (hash) => blobs.get(hash) ?? null,
-    applyImport: vi.fn(async (files: readonly ImportedAsset[], directories: ReadonlyMap<string, string | undefined> = new Map()) => {
+    applyImport: vi.fn(async (_version: number, files: readonly ImportedAsset[], directories: ReadonlyMap<string, string | undefined> = new Map(), deleteIds: readonly string[] = []) => {
       for (const f of files) {
         blobs.set(f.hash, f.blob);
         const entry: AssetRecordEntry = { id: f.id, name: f.name, mime: f.blob.type, hash: f.hash, size: f.blob.size, uploadedAt: "t", lastUpdated: "t" };
         entries = entries.some((e) => e.id === f.id) ? entries.map((e) => (e.id === f.id ? { ...e, ...entry, name: e.name, directoryId: e.directoryId } : e)) : [...entries, entry];
       }
       entries = entries.map((e) => (directories.has(e.id) ? { ...e, directoryId: directories.get(e.id) } : e));
-    }),
-    deleteAssets: vi.fn(async (ids: string[]) => {
-      entries = entries.filter((e) => !ids.includes(e.id));
+      entries = entries.filter((e) => !deleteIds.includes(e.id));
     }),
   };
   const eventsPort: AssetTableEvents = { getScheduleEvents: async () => events };
@@ -157,7 +156,9 @@ describe("素材の取込", () => {
     const p = await preview(env, `${HEADER}keep.png,\r\n`, [], "replace");
     expect(p.counts).toMatchObject({ unchanged: 1, delete: 1 });
     const result = await p.apply(() => undefined);
-    expect(env.assets.deleteAssets).toHaveBeenCalledWith(["id-gone.png"]);
+    // 追加・更新と削除は、プレビューで読んだ版を前提にした1回の保存
+    expect(env.assets.applyImport).toHaveBeenCalledTimes(1);
+    expect(env.assets.applyImport).toHaveBeenCalledWith(7, [], expect.any(Map), ["id-gone.png"], expect.any(Function));
     expect(env.entries().map((e) => e.name)).toEqual(["keep.png", "used.wav"]);
     expect(result.details[0]).toContain("1 件");
   });

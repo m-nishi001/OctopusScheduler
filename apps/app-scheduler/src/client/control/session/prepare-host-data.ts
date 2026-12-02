@@ -1,8 +1,6 @@
 import { container } from "tsyringe";
 import { PullQuizzesUseCase } from "@octopus/game-quiz";
-import { eventBus } from "@octopus/client-common/events/event-bus";
 import { AssetRepository } from "@model/asset/asset-repository";
-import { AssetSource } from "../media/asset-source";
 
 export interface PrepareResult {
   ok: boolean;
@@ -11,16 +9,13 @@ export interface PrepareResult {
 }
 
 /**
- * 音楽・スクリーンの素材を、小さいものから先に取っておく(指示が来たときに待たないため)。
- * 結果は待たない。失敗しても進行は止めず、警告に残すだけ(指示が来たら `ensure` が取り直す)。
+ * 音楽・スクリーンの素材の控えと中身を、小さいものから先に取っておく(指示が来たときに待たないため)。
+ * 結果は待たない。失敗しても進行は止めず、警告に残すだけ(指示が来たら `AssetSource.ensure` が取り直す)。
  */
 function prefetchMedia(): void {
-  // 素材の一覧(スライドショーはこの端末の一覧を使う)を、定期の同期を待たずに最新にする。
-  eventBus.emit("syncDirty");
   void (async () => {
     try {
-      const metas = await container.resolve(AssetRepository).listRemote();
-      await container.resolve(AssetSource).prefetchAll(metas.map((m) => ({ id: m.driveDataId, size: m.size, fileId: m.fileId })));
+      await container.resolve(AssetRepository).pull();
     } catch (error) {
       console.warn("素材の先読みに失敗しました", error);
     }
@@ -35,7 +30,7 @@ let inFlight: Promise<PrepareResult> | null = null;
  * 投影する端末は、設定(賞品・クイズ・画面・素材)を作った端末とは限らない。ホストとして
  * セッションに入った時点で取り込んでおけば、管理端末の遠隔操作ですぐ本番画面を開ける。
  * クイズもジャックポットも pull だけ(サーバーが正)。
- * あわせて、音楽・スクリーンの素材の先読みを始める(待たない)。
+ * あわせて、音楽・スクリーンの素材の取り込みを始める(待たない)。
  * 同時に何度呼ばれても1回分にまとめる。
  */
 export function prepareHostData(): Promise<PrepareResult> {

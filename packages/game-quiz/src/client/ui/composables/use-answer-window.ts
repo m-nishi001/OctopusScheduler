@@ -87,6 +87,8 @@ export function useAnswerWindow(deps?: UseAnswerWindowDeps) {
     // 受付は出題の瞬間に開く(エントリー画面などに回答されないように)。
     try {
       const round = await gateway.open(args.quizId, args.scope, args.options, args.timeLimit);
+      // 受付を開く通信の間に画面を離れていたら、状態を公開し直さない(onOpened を呼ばない)
+      if (disposed) return;
       // 締め切った回を開き直した(ホストの再読み込み・同じ問題の出し直し): 締切済みとして表示し、時間は数えない
       if (round && !round.open) {
         showClosed();
@@ -97,6 +99,7 @@ export function useAnswerWindow(deps?: UseAnswerWindowDeps) {
         args.onOpened?.(round);
       }
     } catch (e) {
+      if (disposed) return;
       console.error('Failed to open the answer round', e);
       errorMessage.value = '回答の受付を開始できませんでした。';
     }

@@ -28,14 +28,6 @@ export const MAX_BLOBS_PER_EXISTS = 500;
 const BLOB_FILE_NAME = "blob";
 const LOCK_TIMEOUT_MS = 10_000;
 
-/** 一覧が参照しているファイルが、サーバーに無い。リトライしても同じなので DomainError(次の同期でファイルを上げ直してから、また一覧を送る)。 */
-export class MissingBlobsError extends DomainError {
-  constructor(readonly hashes: string[]) {
-    super(`Record refers to blobs that are not stored: ${hashes.join(", ")}`);
-    this.name = "MissingBlobsError";
-  }
-}
-
 export interface HashedBlobDeps {
   storage: IKeyValueStorage;
 }
@@ -81,15 +73,6 @@ export function createHashedBlobStore(module: StorageModuleName) {
 
   const storedHashes = async (deps: HashedBlobDeps): Promise<Set<string>> =>
     new Set((await assets.listMetadata(deps)).map((m) => m.driveDataId));
-
-  const removeBlobs = async (deps: HashedBlobDeps, hashes: string[]): Promise<void> => {
-    await Promise.all(
-      hashes.map(async (hash) => {
-        const prefix = `${module}/${StorageKind.Assets}/${hash}_`;
-        for (const item of await deps.storage.listByPrefix(prefix)) await deps.storage.delete(item.key);
-      })
-    );
-  };
 
   const blobKey = (hash: string): string => makeKey(storageNamespace(module, StorageKind.Assets), encodeLocalName(hash, BLOB_FILE_NAME));
 
@@ -206,49 +189,5 @@ export function createHashedBlobStore(module: StorageModuleName) {
       return deps.lock ? deps.lock.withLock(`record:${key}`, LOCK_TIMEOUT_MS, run) : run();
     },
 
-    /** 保存してある一覧のテキストを、そのまま返す。まだ無ければ null。読み取りの失敗は例外(空と取り違えて実データを上書きされないため)。 */
-    async getRecord(deps: HashedBlobDeps, args: { fileName: string }): Promise<{ json: string | null }> {
-      return { json: await deps.storage.getContentAsText(recordKey(args.fileName)) };
-    },
-
-    /**
-     * 一覧のテキスト(`{ updatedAt, data }`)を、ロックの中でそのまま保存する。
-     * `hashesOf(data)` が一覧の参照するハッシュ。参照先のファイルが無ければ書かずに断り、
-     * 前の一覧にあって新しい一覧に無いハッシュのファイルを消す。
-     */
-    async saveRecord(
-      deps: RecordDeps,
-      args: { fileName: string; json: string },
-      hashesOf: (data: unknown) => string[]
-    ): Promise<void> {
-      const key = recordKey(args.fileName);
-      const next = referencedHashes(args.json, hashesOf);
-      if (!next) throw new DomainError("Record must be JSON of { updatedAt, data }");
-      const run = async (): Promise<void> => {
-        const previous = referencedHashes(await deps.storage.getContentAsText(key), hashesOf) ?? new Set<string>();
-        const wanted = [...next];
-        if (wanted.length > 0) {
-          const stored = await storedHashes(deps);
-          const missing = wanted.filter((h) => !stored.has(h));
-          if (missing.length > 0) throw new MissingBlobsError(missing);
-        }
-        await deps.storage.putText(key, args.json, "application/json");
-        await removeBlobs(deps, [...previous].filter((h) => !next.has(h)));
-      };
-      await (deps.lock ? deps.lock.withLock(`record:${key}`, LOCK_TIMEOUT_MS, run) : run());
-    },
   };
-}
-
-/** 一覧のテキストが参照するハッシュ。`{ updatedAt, data }` として読めないときは null(無いテキストも null)。形の違うハッシュは無視せず例外にはしないが、集めるのは正しい形のものだけ。 */
-function referencedHashes(text: string | null, hashesOf: (data: unknown) => string[]): Set<string> | null {
-  if (!text) return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value) || !("data" in value)) return null;
-  return new Set(hashesOf((value as { data: unknown }).data).filter((h) => BLOB_HASH_PATTERN.test(h)));
 }

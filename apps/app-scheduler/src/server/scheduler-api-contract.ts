@@ -1,7 +1,7 @@
 /**
  * octopus-scheduler(ホスト本体)の GAS エンドポイント契約(唯一の正準定義)。
  */
-import type { ApiCallOptions, BlobRoute } from "@octopus/infrastructures/interfaces";
+import type { ApiCallOptions, BlobRoute, SaveRecordResult, SaveVersionedRecordArgs } from "@octopus/infrastructures/interfaces";
 import type { DriveData, DriveMetadata } from "@octopus/infrastructures/compositions";
 import { StorageModule } from "@octopus/infrastructures/compositions";
 
@@ -114,10 +114,10 @@ export interface OctopusSchedulerApi {
   /** 置き場直下(またはサブフォルダ1階層)のファイルの一覧。スライドショーのフォルダ表示が使う。 */
   getDriveMetaData(folderName?: string, options?: ApiCallOptions): Promise<DriveMetadata[]>;
   getDriveData(dataId: string, options?: ApiCallOptions): Promise<DriveData>;
-  /** 素材の一覧のテキストをそのまま返す。まだ保存されていなければ json は null。 */
+  /** 版付きの素材の一覧(`{ version, data }`)のテキストをそのまま返す。まだ保存されていなければ json は null。 */
   getAssetRecord(args?: undefined, options?: ApiCallOptions): Promise<{ json: string | null }>;
-  /** 素材の一覧(`{ updatedAt, data }` のテキスト)を保存する。参照先のファイルが無ければ断り、一覧から外れたファイルを消す。 */
-  saveAssetRecord(args: { json: string }, options?: ApiCallOptions): Promise<void>;
+  /** 元にした版を添えて素材の一覧を保存する。版が違う・参照先のファイルが無いときは何も書かない。保存できたら、一覧から外れたファイルを消す。 */
+  saveAssetRecord(args: SaveVersionedRecordArgs, options?: ApiCallOptions): Promise<SaveRecordResult>;
   existsAssetBlobs(args: { hashes: string[] }, options?: ApiCallOptions): Promise<{ existing: string[] }>;
   putAssetBlob(args: { hash: string; dataUrl: string }, options?: ApiCallOptions): Promise<void>;
   getAssetBlob(args: { hash: string }, options?: ApiCallOptions): Promise<{ dataUrl: string | null }>;

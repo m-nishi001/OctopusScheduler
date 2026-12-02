@@ -140,6 +140,35 @@ describe("管理コンソールのクイズ操作", () => {
     expect(btn(empty, "出題").attributes("disabled")).toBeDefined();
   });
 
+  it("端末の控えが古くても、入室のたびにサーバーの最新へ置き換わる", async () => {
+    const { meta } = await setupHosted();
+    const list = registerQuizList([{ id: "oc1", title: "古いクイズ", question: "?" }]);
+    list.pull.mockImplementation(async () => {
+      list.set([{ id: "mirror-quiz", title: "最新クイズ", question: "?" }]);
+    });
+    const { wrapper } = await mountConsole(meta.id);
+    expect(list.pull).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-testid="quiz-select"]').findAll("option").map((o) => o.text())).toEqual(["最新クイズ"]);
+    expect((wrapper.find('[data-testid="quiz-select"]').element as HTMLSelectElement).value).toBe("mirror-quiz");
+  });
+
+  it("取り込みに失敗しても控えは残り、「再取得」で最新に置き換えられる", async () => {
+    const { meta } = await setupHosted();
+    const list = registerQuizList([{ id: "oc1", title: "控えのクイズ", question: "?" }]);
+    list.pull.mockRejectedValueOnce(new Error("offline"));
+    const { wrapper } = await mountConsole(meta.id);
+    expect(wrapper.find('[data-testid="quiz-select"]').text()).toContain("控えのクイズ");
+    expect(wrapper.find('[data-testid="quiz-reload"]').exists()).toBe(true);
+
+    list.pull.mockImplementationOnce(async () => {
+      list.set([{ id: "q2", title: "最新クイズ", question: "?" }]);
+    });
+    await wrapper.find('[data-testid="quiz-reload"]').trigger("click");
+    await settle();
+    expect(wrapper.find('[data-testid="quiz-select"]').text()).toContain("最新クイズ");
+    expect(wrapper.find('[data-testid="quiz-reload"]').exists()).toBe(false);
+  });
+
   it("クイズを始める1回で、クイズ名のイベント開催とイントロ画面への切り替えが済む(デモは ?demo=1 付き)", async () => {
     const { meta, agent, nav } = await setupHosted();
     registerQuizList([{ id: "q1", title: "果物クイズ", question: "?" }]);

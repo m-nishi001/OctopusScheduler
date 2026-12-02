@@ -6,10 +6,13 @@
  */
 import { saveFile } from "@octopus/client-common/blob/save-file";
 import type { FileToSave } from "@octopus/client-common/blob/save-file";
+import { uploadProgressText } from "@octopus/sync-engine/commit-record";
+import type { UploadProgress } from "@octopus/sync-engine/commit-record";
 import { hashBlob } from "@octopus/sync-engine/hash-blob";
 import { mapPool } from "@octopus/sync-engine/pool/promise-pool";
 import type { PoolOptions } from "@octopus/sync-engine/pool/promise-pool";
 import { MAX_BLOB_BYTES } from "@octopus/infrastructures/interfaces";
+import type { VersionedRecord } from "@octopus/infrastructures/interfaces";
 import { buildZip, exportTable, parseTable, planImport, explainOversized, flagOversizedRows, readImportFiles, referencedMedia } from "@octopus/table-io";
 import type { ImportMode } from "@octopus/table-io";
 import type { AssetRecordEntry } from "../../../server/scheduler-api-contract";
@@ -21,8 +24,17 @@ import type { EventAssetEntry } from "./event-table";
 /** 書き出し・取込が使う素材の窓口(`AssetService` がそのまま満たす)。 */
 export interface EventTableAssets {
   readEntries(): Promise<AssetRecordEntry[]>;
+  /** サーバーの最新の一覧と版。 */
+  readLatest(): Promise<VersionedRecord<AssetRecordEntry[]>>;
   blobOf(hash: string): Promise<Blob | null>;
-  applyImport(files: readonly ImportedAsset[]): Promise<void>;
+  /** 素材を1回の保存で入れる。版がプレビューと違えば中止する。 */
+  applyImport(
+    previewVersion: number,
+    files: readonly ImportedAsset[],
+    directories?: ReadonlyMap<string, string | undefined>,
+    deleteIds?: readonly string[],
+    onProgress?: (progress: UploadProgress) => void
+  ): Promise<void>;
 }
 
 /** 書き出し・取込が使うイベントの窓口(`AppEventService` がそのまま満たす)。 */
@@ -88,9 +100,9 @@ export async function previewEventImport(input: EventImportInput, deps: EventTab
 
   // CSV が指していて、選ばれたファイルにある素材だけ、ハッシュを並列に計算する。
   const referenced = referencedMedia(parsed, files);
-  const [events, entries, hashes] = await Promise.all([
+  const [events, { version, data: entries }, hashes] = await Promise.all([
     deps.events.getScheduleEvents(),
-    deps.assets.readEntries(),
+    deps.assets.readLatest(),
     mapPool(referenced, async (name) => [name, await hashBlob(files.get(name)!)] as const, deps.pool),
   ]);
 
@@ -130,7 +142,8 @@ export async function previewEventImport(input: EventImportInput, deps: EventTab
     apply: async (onProgress: (message: string) => void) => {
       if (blocked) throw new Error("エラーの行があるため取り込めません");
       onProgress("素材を保存しています");
-      await deps.assets.applyImport(imports.map((c) => c.asset));
+      // イベントより先に素材を保存し終える(まだサーバーに無い素材をイベントが参照しないように)。2段目の失敗は、やり直せば揃う
+      await deps.assets.applyImport(version, imports.map((c) => c.asset), new Map(), [], (p) => onProgress(uploadProgressText(p)));
       onProgress("イベントを更新しています");
       await deps.events.applyImport(plan.upserts, plan.deletes.map((e) => e.id));
       await deps.afterImport?.();

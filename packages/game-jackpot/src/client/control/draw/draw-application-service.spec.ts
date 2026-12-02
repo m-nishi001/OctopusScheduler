@@ -384,6 +384,20 @@ describe("DrawApplicationService", () => {
   });
 
   describe("getDrawProgress", () => {
+    it("抽選の対象でない(eligible: false)人は数えない。対象の人が全員当選したら終了し、ダミーにも出ない", async () => {
+      const members = roster.map((m) => (m.id === "dave" ? { ...m, eligible: false } : m));
+      const { service, store, prizes } = setup({ members });
+      await service.initializeStateIfNeeded(prizes, { mode: "fixed", fixedTimings: [] });
+      for (let i = 0; i < 3; i++) {
+        const next = await service.drawNext(REQUEST);
+        if (next.kind !== "drawn") throw new Error("drawn のはず");
+        expect(next.outcome.memberRes.dummyIds).not.toContain("dave");
+        expect((await service.resumeDraw((await store.unrevealed())[0])).memberRes.dummyIds).not.toContain("dave");
+        await store.reveal(next.outcome.result.drawId);
+      }
+      expect(await service.getDrawProgress()).toMatchObject({ endReason: "members", eligibleMembers: 3, remainingMembers: 0 });
+    });
+
     it("対象の人数(eligibleMembers)を含め、同じセッションの前のイベントの結果も数える", async () => {
       const { service, prizes } = setup({ eligibleMemberIds: ["alice", "bob", "carol"] });
       await service.initializeStateIfNeeded(prizes);

@@ -48,6 +48,9 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { container } from 'tsyringe';
 import { AssetService } from '../../../../../../control/asset/asset-service';
+import { ASSET_RECORD_KIND } from '../../../../../../model/asset/asset-repository';
+import { eventBus } from '@octopus/client-common/events/event-bus';
+import { describeSaveFailure } from '@octopus/composables/use-save';
 import type { ScreenEventDto } from '../../../../../../control/app-event/dto/app-event-dto';
 import type { Asset } from '../../../../../../model/asset/asset';
 import { classifyMedia } from '../../../../../../model/media/media-kind';
@@ -76,6 +79,7 @@ const assets = ref<Asset[]>([]);
 /** まだアップロードしていない、選択済みのファイル。保存のときにアセットになる。 */
 const pendingFile = ref<File | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
+let pendingId = '';
 const mediaAssets = computed(() => assets.value.filter((a) => classifyMedia(a.blob.type, a.name) === formData.kind));
 
 async function refreshAssets() {
@@ -85,12 +89,12 @@ async function refreshAssets() {
         console.error('Failed to load assets:', e);
     }
 }
-const onAssetsUpdated = () => { void refreshAssets(); };
+const onRecordsChanged = ({ kind }: { kind: string }) => { if (kind === ASSET_RECORD_KIND) void refreshAssets(); };
 onMounted(async () => {
     await refreshAssets();
-    window.addEventListener('assets:updated', onAssetsUpdated);
+    eventBus.on('records:changed', onRecordsChanged);
 });
-onBeforeUnmount(() => window.removeEventListener('assets:updated', onAssetsUpdated));
+onBeforeUnmount(() => eventBus.off('records:changed', onRecordsChanged));
 
 // 種類を変えたら、前の種類で選んだものは外す
 watch(() => formData.kind, () => {
@@ -104,6 +108,8 @@ function onFile(event: Event) {
     input.value = '';
     if (!file) return;
     pendingFile.value = file;
+    // 追加する素材の id は、選んだ時点で決める(応答が失われて押し直しても、二重にならない)
+    pendingId = crypto.randomUUID();
     formData.id = '';
 }
 
@@ -113,9 +119,9 @@ const save = async () => {
         const file = pendingFile.value;
         try {
             const now = new Date().toISOString();
-            [id] = await assetService.addAssets([{ id: '', blob: file, name: file.name, uploadedAt: now, lastUpdated: now, size: file.size }]);
+            [id] = await assetService.addAssets([{ id: pendingId, blob: file, name: file.name, uploadedAt: now, lastUpdated: now, size: file.size }]);
         } catch (e) {
-            throw new Error('アセットのアップロードに失敗しました: ' + (e instanceof Error ? e.message : String(e)));
+            throw new Error(describeSaveFailure(e).message);
         }
         formData.id = id;
         pendingFile.value = null;

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import octopusSchedulerRoutes from "../../ui/router";
 import { MAX_STATE_BYTES } from "@octopus/session-hub";
-import { MEDIA_SLICE_BUDGET_BYTES, type CatalogItem } from "./media-catalog";
+import type { CatalogItem } from "./media-catalog";
 import {
   MAX_PLAYBACK_AUDIO,
   PLAYBACK_SLICE_BUDGET_BYTES,
@@ -116,8 +116,8 @@ describe("buildPlaybackSlice と、ルーム状態の予算", () => {
     expect(bytes(slice)).toBeLessThanOrEqual(PLAYBACK_SLICE_BUDGET_BYTES);
   });
 
-  it(`素材の一覧(media)と合わせても、ルーム状態の ${MAX_STATE_BYTES} バイトの半分以下で、画面・イベント・クイズ・結果の分を残す`, () => {
-    expect(MEDIA_SLICE_BUDGET_BYTES + PLAYBACK_SLICE_BUDGET_BYTES).toBeLessThanOrEqual(MAX_STATE_BYTES / 2);
+  it(`ルーム状態の ${MAX_STATE_BYTES} バイトの半分以下で、画面・イベント・クイズ・結果の分を残す`, () => {
+    expect(PLAYBACK_SLICE_BUDGET_BYTES).toBeLessThanOrEqual(MAX_STATE_BYTES / 2);
   });
 
   it("公開の形は、読み取り側(parsePlaybackSlice)でそのまま読める", () => {

@@ -1,8 +1,9 @@
 import type { SoundSource, SoundSystem } from "@octopus/client-common/audio/sound-system";
 import type { DrawContext } from "./draw-context";
+import { throwIfCancelled } from "./cancellation";
 
 /** 景品の当選BGM(確変の当選BGMも含む)を鳴らすのに必要なもの。音の中心の `screen` チャンネルで、1回だけ鳴らす。 */
-type BgmDeps = Pick<DrawContext, "loadBgmBlob"> & { sound: Pick<SoundSystem, "screen"> };
+type BgmDeps = Pick<DrawContext, "loadBgmBlob" | "signal"> & { sound: Pick<SoundSystem, "screen"> };
 
 /** 素材(名前)から曲を作る。中身が無いときは、読み込みで例外(再生側が警告して、演出は止めない)。 */
 function sourceOf(name: string, ctx: Pick<DrawContext, "loadBgmBlob">): SoundSource {
@@ -32,14 +33,17 @@ export function fadeStartDelayMs(stopSec: number, fadeMs: number): number {
 
 /**
  * 停止開始(いま)から `stopSec` 秒後(リールが止まる瞬間)に当選BGMが無音になるようフェードを予約する。
- * 時間で予約するだけで、待たない(音の都合で進行を止めない)。曲が無い(空)ときは何もしない。
+ * 時間で予約するだけで、待たない(音の都合で進行を止めない)。曲が無い(空)ときは何もしない。進行が打ち切られたら予約を消す。
  */
-export function fadeOutWinningBgm(name: string | null | undefined, stopSec: number, ctx: Pick<BgmDeps, "sound">): void {
-  if (!name) return;
+export function fadeOutWinningBgm(name: string | null | undefined, stopSec: number, ctx: Pick<BgmDeps, "sound" | "signal">): void {
+  if (!name || ctx.signal?.aborted) return;
   const fadeMs = Math.min(WINNING_BGM_FADE_MS, Math.max(0, stopSec * 1000));
-  setTimeout(() => {
+  const cancel = () => clearTimeout(timer);
+  const timer = setTimeout(() => {
+    ctx.signal?.removeEventListener("abort", cancel);
     void ctx.sound.screen.stop({ key: name, fadeMs });
   }, fadeStartDelayMs(stopSec, fadeMs));
+  ctx.signal?.addEventListener("abort", cancel, { once: true });
 }
 
 /**
@@ -47,6 +51,7 @@ export function fadeOutWinningBgm(name: string | null | undefined, stopSec: numb
  * 曲が無い(空)ときは何もしない(同じチャンネルで流れている景品抽選BGMを、巻き込んで止めないように)。
  */
 export async function playWinningBgm(name: string | null | undefined, stopSec: number, ctx: BgmDeps): Promise<void> {
+  throwIfCancelled(ctx.signal);
   fadeOutWinningBgm(name, stopSec, ctx);
   await playBgm(name, ctx);
 }

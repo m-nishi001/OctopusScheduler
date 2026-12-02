@@ -32,6 +32,8 @@
                     <UiButton size="sm" data-testid="open-host-here" @click="router.push(lobbyPath(sessionId))">この端末をホストにする</UiButton>
                 </p>
 
+                <VolumePanel :connection="connection" :can-send="canSend" :room-data="state.roomState?.data" />
+
                 <!-- 主ボタンは常に1つ。押すと何が起きるかを予告する -->
                 <div v-if="guidance.main" class="console__main" data-testid="next-panel">
                     <UiButton variant="primary" class="console__main-button" :disabled="busyMain || !canSend || !!guidance.main.disabled" :loading="busyMain"
@@ -62,6 +64,14 @@
                     </div>
                 </div>
 
+                <!-- 途中で打ち切る: 進行中・演出中・結果の画面でも、いつでも押せる -->
+                <div class="console__abort">
+                    <UiButton variant="danger" :disabled="busyEvent !== null || !canSend" :loading="busyEvent === 'abort'"
+                        data-testid="abort-event" @click="abortEvent">
+                        イベントを中断
+                    </UiButton>
+                </div>
+
                 <!-- 始める: ワンクリックでイベント開催〜対象の画面まで -->
                 <section class="console__start" data-testid="start-panel">
                     <h2 class="console__h2">{{ guidance.game ? '別のものを始める' : '始める' }}</h2>
@@ -74,6 +84,7 @@
                                     <option v-for="q in quizzes" :key="q.id" :value="q.id">{{ q.title || q.question }}</option>
                                 </select>
                             </label>
+                            <UiButton v-if="quizPullFailed" variant="secondary" :disabled="quizLoading" data-testid="quiz-reload" @click="loadQuizzes">再取得</UiButton>
                             <UiButton variant="primary" :disabled="busyStart !== null || !canSend || !selectedQuizId" :loading="busyStart === 'quiz'"
                                 data-testid="start-quiz" @click="startQuiz">
                                 このクイズを始める
@@ -223,6 +234,7 @@ import { PageShell, UiButton, toast, useConfirm } from '@octopus/ui-kit';
 import {
     ADVANCE_COMMAND,
     MAX_EVENT_TITLE_LENGTH,
+    PORTAL_EVENT_ABORT,
     PORTAL_EVENT_CLOSE_ENTRY,
     PORTAL_EVENT_END,
     PORTAL_EVENT_NS,
@@ -245,6 +257,7 @@ import type { SessionConnection } from '@octopus/session-hub';
 import { useAuthSession } from '../../../control/auth/auth-session';
 import ConnectionBanner from './components/connection-banner.vue';
 import MediaPanel from './components/media-panel.vue';
+import VolumePanel from './components/volume-panel.vue';
 import { describeHostPresence } from './connection-labels';
 import { describeProgress } from './console-guidance';
 import type { QuizProgress } from './console-guidance';
@@ -269,13 +282,14 @@ const { busy: busyPath, run: runPath } = useBusy<string>(reportError);
 const { busy: mainKey, run: runMainOrBack } = useBusy<'main' | 'back'>(reportError);
 const busyMain = computed(() => mainKey.value !== null);
 const { busy: busyStart, run: runStart } = useBusy<'quiz' | 'jackpot' | 'entry'>(reportError);
-const { busy: busyEvent, run: runEvent } = useBusy<'start' | 'end'>(reportError);
+const { busy: busyEvent, run: runEvent } = useBusy<'start' | 'end' | 'abort'>(reportError);
 const { busy: busyEntry, run: runEntry } = useBusy<'openEntry' | 'closeEntry'>(reportError);
 const { busy: busyPool, run: runPool } = useBusy<DrawPool>(reportError);
 const { busy: busyRemove, run: runRemove } = useBusy<string>(reportError);
 const eventTitle = ref('');
 const quizzes = ref<Array<{ id: string; title: string; question: string }>>([]);
 const quizLoading = ref(false);
+const quizPullFailed = ref(false);
 const selectedQuizId = ref('');
 const nowMs = ref(Date.now());
 
@@ -555,6 +569,21 @@ const sendPool = (mode: DrawPool) =>
         await connection.issue(PORTAL_EVENT_NS, PORTAL_EVENT_SET_POOL, { mode });
     });
 
+/** 進行中のクイズ・抽選を打ち切って、会場の画面をロビーへ戻す。結果などのデータは消さない。 */
+async function abortEvent() {
+    if (busyEvent.value !== null) return;
+    const ok = await confirm({
+        title: 'イベントを中断しますか?',
+        message: '会場の画面は、進行中の演出を打ち切ってロビーに戻ります。イベントとエントリー受付は終わります。抽選の結果などのデータは消えません。続けますか?',
+        confirmLabel: '中断する',
+        danger: true,
+    });
+    if (!ok) return;
+    await runEvent('abort', async () => {
+        await connection.issue(PORTAL_EVENT_NS, PORTAL_EVENT_ABORT);
+    });
+}
+
 const startEvent = () => sendEvent('start');
 const endEvent = () => sendEvent('end');
 
@@ -562,20 +591,27 @@ const endEvent = () => sendEvent('end');
 async function showCachedQuizzes() {
     const all = await container.resolve(GetAllQuizzesUseCase).execute();
     quizzes.value = all.map((x) => ({ id: x.id, title: x.title, question: x.question }));
-    if (!selectedQuizId.value && quizzes.value.length > 0) selectedQuizId.value = quizzes.value[0].id;
+    if (!quizzes.value.some((q) => q.id === selectedQuizId.value) && quizzes.value.length > 0) selectedQuizId.value = quizzes.value[0].id;
 }
 
-/** クイズの一覧。この端末に無ければサーバーから取り込んで読み直す(スマホの管理端末は初回は空のため)。 */
+/**
+ * クイズの一覧。端末の控えをまず出し(速く見せる)、入室のたびにサーバーの最新を取り込んで置き換える。
+ * 取り込めなければ控えを残したまま通知し、「再取得」で再試行できる(サーバーが正、端末の控えは使い捨て)。
+ */
 async function loadQuizzes() {
     quizLoading.value = true;
+    quizPullFailed.value = false;
     try {
         await showCachedQuizzes();
-        if (quizzes.value.length === 0) {
-            await container.resolve(PullQuizzesUseCase).execute();
-            await showCachedQuizzes();
-        }
     } catch {
         quizzes.value = [];
+    }
+    try {
+        await container.resolve(PullQuizzesUseCase).execute();
+        await showCachedQuizzes();
+    } catch {
+        quizPullFailed.value = true;
+        toast.error('クイズの最新を取得できませんでした。通信状況を確認して「再取得」してください');
     } finally {
         quizLoading.value = false;
     }
@@ -627,6 +663,7 @@ onUnmounted(() => {
 .console__sub.is-warn { color: #ffb300; opacity: 1; }
 .console__warn { margin: 0; padding: 8px 12px; border-radius: 8px; background: rgba(255, 179, 0, 0.15); color: #ffd54f; }
 .console__error { margin: 0; color: #ff8a80; }
+.console__abort { display: flex; justify-content: flex-end; }
 .console__main { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .console__skip { display: flex; flex-direction: column; gap: 6px; align-items: stretch; margin-top: 8px; }
 .console__back { display: flex; flex-direction: column; gap: 6px; align-items: stretch; margin-top: 4px; }

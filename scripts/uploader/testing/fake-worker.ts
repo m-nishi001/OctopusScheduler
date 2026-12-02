@@ -54,18 +54,13 @@ export async function startFakeWorker() {
 
   const blobRoute = createBlobRoute({ isAdmin: async (token) => token === TOKEN, storage: () => storage, stores });
 
-  const record = (module: keyof typeof stores, fileName: string, hashesOf: (data: unknown) => string[]) => ({
-    get: () => stores[module].getRecord(deps, { fileName }),
-    save: (args: { json: string }) => stores[module].saveRecord(deps, { fileName, json: args.json }, hashesOf),
-    exists: (args: { hashes: string[] }) => stores[module].exists(deps, args),
-  });
-  const assets = record(StorageModule.Scheduler, ASSET_RECORD_FILE, assetRecordHashes);
   /** 版付きのレコード1件の読み書き。 */
   const versioned = (module: keyof typeof stores, fileName: string, hashesOf: (data: unknown) => string[]) => ({
     get: () => stores[module].getVersionedRecord(deps, { fileName }),
     save: (args: { baseVersion: number; json: string }) => stores[module].saveVersionedRecord(deps, { fileName, ...args }, hashesOf),
     exists: (args: { hashes: string[] }) => stores[module].exists(deps, args),
   });
+  const assets = versioned(StorageModule.Scheduler, ASSET_RECORD_FILE, assetRecordHashes);
   const jackpot = versioned(StorageModule.Jackpot, JACKPOT_RECORD_FILE, jackpotRecordHashes);
   const memberExtras = versioned(StorageModule.Jackpot, MEMBER_EXTRAS_FILE, () => []);
   const quiz = versioned(StorageModule.Quiz, QUIZ_RECORD_FILE, quizRecordHashes);

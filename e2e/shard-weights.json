@@ -5,6 +5,7 @@
     "jackpot-scale.spec.ts"
   ],
   "ui": {
+    "console-abort.spec.ts": 35,
     "manual-screenshots.spec.ts": 1,
     "jackpot-scale.spec.ts": 477,
     "jackpot-stop-patterns.spec.ts": 311,
@@ -44,6 +45,7 @@
     "jackpot-screen-flow.spec.ts": 190
   },
   "gas": {
+    "console-abort.spec.ts": 35,
     "manual-screenshots.spec.ts": 1,
     "jackpot-scale.spec.ts": 525,
     "jackpot-stop-patterns.spec.ts": 481,

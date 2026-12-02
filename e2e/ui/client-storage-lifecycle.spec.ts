@@ -1,11 +1,11 @@
-import { ADMIN_ID, ADMIN_PASSWORD, adminRpc, expect, markFirstPulled, newDevice, readDeviceState, readServerQuizRecord, readStoreValue, saveServerQuizRecord, seedStore, test } from "./fixtures";
+import { ADMIN_ID, ADMIN_PASSWORD, adminRpc, expect, newDevice, readDeviceState, readServerQuizRecord, readStoreValue, saveServerQuizRecord, seedStore, test } from "./fixtures";
 import type { Device } from "./fixtures";
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
 
 /**
  * 端末のデータ(IndexedDB・sessionStorage)の後始末。正はサーバーで、端末は消えてもよいものとして扱う。
  * - サーバーの環境(instanceId)が変わったら、端末の古いデータを消す。古いデータはサーバーへ送らない。
- * - クイズはサーバーが正で、端末は控え。控えがサーバーへ送られることはない(ほかの種類は、最初の同期が成功するまでサーバー側を正とする。単体テストで確かめる)。
+ * - サーバーが正で、端末は控え。控えがサーバーへ送られることはない。
  * - ログアウトでは sessionStorage を空にし、IndexedDB は残す。
  * 待つのはすべて、サーバーの記録か端末の記録の状態(固定の時間は待たない)。
  */
@@ -79,7 +79,7 @@ test("環境が変わった端末は、同じタブ・別タブが DB を開い�
   const serverJson = await seedServerQuizzes(request, title);
   const d = await loggedInDevice(browser);
   try {
-    // このタブと別タブで、アプリにデータベースを開かせる(クイズの準備画面が同期する)
+    // このタブと別タブで、アプリにデータベースを開かせる(クイズの準備画面が取り込む)
     await goHash(d.page, "/quiz-admin");
     await expect.poll(() => localQuizTitles(d.page)).toEqual([title]);
     const [other] = await Promise.all([d.page.waitForEvent("popup"), d.page.evaluate(() => void window.open("#/quiz-admin", "_blank"))]);
@@ -90,14 +90,11 @@ test("環境が変わった端末は、同じタブ・別タブが DB を開い�
     await putLocalQuizzes(d.page, "古い環境のクイズ");
     await seedStore(d.page, "octopus-scheduler-asset-blobs", "Blobs", [{ id: "stale-file", value: "old" }]);
     await pretendOldEnvironment(d.page);
-    const before = (await readDeviceState(d.page))!;
 
     // 再読み込みせずに、同じタブでログインし直す(localforage の接続は開いたまま)
     await submitLogin(d.page);
     const after = (await readDeviceState(d.page))!;
     expect(after.instanceId).not.toBe("previous-environment");
-    expect(after.wiping).toBe(false);
-    expect(after.epoch).not.toBe(before.epoch);
     expect(await readStoreValue(d.page, "quiz-game", "QuizData", "record")).toBeNull();
     expect(await readStoreValue(d.page, "octopus-scheduler-asset-blobs", "Blobs", "stale-file")).toBeNull();
 
@@ -133,7 +130,7 @@ test("版の無い以前の形の控えは、日時が新しくても使わな�
 test("ログアウトは sessionStorage を空にして IndexedDB を残し、同じトークンの別タブもログイン画面へ移る。同じ環境への再ログインでは消さない", async ({ browser }) => {
   const d = await loggedInDevice(browser);
   try {
-    await markFirstPulled(d.page);
+    await expect.poll(async () => (await readDeviceState(d.page))?.instanceId ?? null).not.toBeNull();
     await seedStore(d.page, "octopus-cache", "resources", [{ id: "keep-me", value: "kept" }]);
     const state = await readDeviceState(d.page);
     await d.page.evaluate(() => sessionStorage.setItem("octopus.session.client", "dummy"));
@@ -166,7 +163,7 @@ test("ログイン画面の「キャッシュを削除」は、確認してか�
     await expect(d.page.getByTestId("storage-usage")).toContainText("MB");
 
     await d.page.getByTestId("clear-cache").click();
-    await expect(d.page.getByText("未アップロードのデータは破棄されます。続けますか?")).toBeVisible();
+    await expect(d.page.getByText("サーバーのデータは消えません")).toBeVisible();
     await d.page.getByRole("button", { name: "キャンセル" }).click();
     expect(await readStoreValue(d.page, "octopus-cache", "resources", "remove-me")).toBe("x");
 
@@ -175,7 +172,7 @@ test("ログイン画面の「キャッシュを削除」は、確認してか�
     await expect(d.page.getByTestId("clear-cache-message")).toHaveText("キャッシュを削除しました。");
     expect(await readStoreValue(d.page, "octopus-cache", "resources", "remove-me")).toBeNull();
     expect(await d.page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);
-    expect(await readDeviceState(d.page)).toMatchObject({ instanceId: null, wiping: false });
+    expect(await readDeviceState(d.page)).toEqual({ instanceId: null });
   } finally {
     await d.context.close();
   }

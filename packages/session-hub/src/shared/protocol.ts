@@ -123,6 +123,8 @@ export interface JoinResult {
   token: string;
   role: DeviceRole;
   head: { seq: number; stateVersion: number };
+  /** ホストの入室のときだけ: サーバーが記録しているいまの状態(未公開は null)。入り直したホストが、記録を引き継ぐのに使う。 */
+  state?: RoomState | null;
 }
 
 export interface PollArgs extends DeviceCredentials {

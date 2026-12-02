@@ -17,12 +17,13 @@
             <UiButton type="submit" variant="primary" form="scheduled-event-form" :loading="saving">{{ isEdit ? '更新' : '追加' }}</UiButton>
         </template>
     </UiDialog>
+    <UiBusyOverlay :visible="saving" title="サーバーに保存しています" />
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { container } from 'tsyringe';
-import { UiButton, UiDialog, toast } from '@octopus/ui-kit';
+import { UiBusyOverlay, UiButton, UiDialog, toast } from '@octopus/ui-kit';
 import { fromDatetimeLocal, toDatetimeLocal } from '@octopus/client-common/date-utils/date-utils';
 import { AppEventService } from '../../../../../control/app-event/app-event-service';
 import { appEventToDto, createEmptyAppEvent, type AppEvent, type AppEventType } from '../../../../../control/app-event/app-event';

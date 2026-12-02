@@ -107,6 +107,7 @@ export async function openRound(deps: EngineDeps, args: OpenRoundArgs): Promise<
 export async function closeRound(deps: EngineDeps, args: CloseRoundArgs): Promise<RoundSummary> {
   const { device } = await authenticate(deps, args);
   if (device.role === "client") throw hubError("FORBIDDEN", "参加者は受付を締め切れません");
+  if (device.role === "mirror") throw hubError("FORBIDDEN", "副ホストは受付を締め切れません");
   const now = deps.now();
   const round = await deps.repo.getRound();
   if (!round || round.key !== args.key) throw hubError("ROUND_NOT_OPEN", "該当する回答受付がありません");
@@ -171,6 +172,7 @@ export async function submitAnswer(deps: EngineDeps, args: SubmitAnswerArgs): Pr
 export async function removeAnswer(deps: EngineDeps, args: RemoveAnswerArgs): Promise<RemoveAnswerResult> {
   const { device } = await authenticate(deps, args);
   if (device.role === "client") throw hubError("FORBIDDEN", "参加者は回答を取り消せません");
+  if (device.role === "mirror") throw hubError("FORBIDDEN", "副ホストは回答を取り消せません");
   if (typeof args.memberId !== "string" || args.memberId.length === 0) throw hubError("INVALID_ARGUMENT", "memberId が不正です");
   const round = await deps.repo.getRound();
   if (!round || round.key !== args.key) throw hubError("ROUND_NOT_OPEN", "該当する回答受付がありません");

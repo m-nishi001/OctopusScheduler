@@ -2,8 +2,9 @@ import "reflect-metadata";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { FixedConcurrencyPolicy, InMemoryKeyValueStorage, createFakeBlobApiClient } from "@octopus/infrastructures/testing";
 import { createHashedBlobStore, StorageModule } from "@octopus/infrastructures/compositions";
+import type { SaveVersionedRecordArgs } from "@octopus/infrastructures/interfaces";
 import { LocalStorageService } from "@octopus/client-common/storage/local-storage-service";
-import { hashBlob, SyncRunner } from "@octopus/sync-engine";
+import { hashBlob, StaleEditError } from "@octopus/sync-engine";
 import { AssetRepository } from "./asset-repository";
 import type { Asset } from "./asset";
 import { ASSET_RECORD_FILE, assetRecordHashes } from "../../../server/scheduler-api-contract";
@@ -29,20 +30,22 @@ vi.stubGlobal("crypto", {
   randomUUID: () => `uuid-${++uuidCount}`,
 });
 
-/** サーバーの実装(ハッシュのファイル置き場と一覧の保存)をそのまま使う、メモリ上のサーバー。 */
+/** サーバーの実装(ハッシュのファイル置き場と版付きの一覧の保存)をそのまま使う、メモリ上のサーバー。 */
 function makeServer() {
   const store = createHashedBlobStore(StorageModule.Scheduler);
   const deps = { storage: new InMemoryKeyValueStorage() };
   const api = {
-    getAssetRecord: async () => store.getRecord(deps, { fileName: ASSET_RECORD_FILE }),
-    saveAssetRecord: async (a: { json: string }) =>
-      store.saveRecord(deps, { fileName: ASSET_RECORD_FILE, json: a.json }, assetRecordHashes),
+    getAssetRecord: async () => store.getVersionedRecord(deps, { fileName: ASSET_RECORD_FILE }),
+    saveAssetRecord: async (a: SaveVersionedRecordArgs) =>
+      store.saveVersionedRecord(deps, { fileName: ASSET_RECORD_FILE, ...a }, assetRecordHashes),
     existsAssetBlobs: async (a: { hashes: string[] }) => store.exists(deps, a),
     putAssetBlob: async (a: { hash: string; dataUrl: string }) => store.put(deps, a),
     getAssetBlob: async (a: { hash: string }) => store.get(deps, a),
   };
   const blobCount = async () => (await deps.storage.listByPrefix("octopus-scheduler/assets/")).length;
-  return { api, client: createFakeBlobApiClient(store, deps), blobCount };
+  const record = async () => JSON.parse((await api.getAssetRecord()).json ?? '{"version":0,"data":[]}') as { version: number; data: { id: string; name: string }[] };
+  const names = async () => (await record()).data.map((e) => e.name).sort();
+  return { api, client: createFakeBlobApiClient(store, deps), blobCount, record, names };
 }
 
 const asset = (id: string, content: string): Asset => ({
@@ -59,108 +62,146 @@ async function clearLocal() {
   await new LocalStorageService("octopus-scheduler-asset-blobs", "Blobs").clear();
 }
 
-const runner = new SyncRunner(new FixedConcurrencyPolicy(5));
-const sync = async (repo: AssetRepository) => {
-  const results = (await runner.run(await repo.listSyncTargets())).results;
-  for (const r of results) expect(r.error).toBeUndefined();
-  return results;
+const picture = (content: string) => new Blob([content], { type: "image/png" });
+const imported = async (id: string, content: string) => {
+  const blob = picture(content);
+  return { id, name: `${id}.png`, blob, hash: await hashBlob(blob) };
 };
 
 describe("AssetRepository", () => {
   let server: ReturnType<typeof makeServer>;
   let repo: AssetRepository;
+  const newRepo = () => new AssetRepository(server.api as any, server.client, new FixedConcurrencyPolicy(5));
+  const seenOf = async (id: string) => (await repo.getAssetById(id))!.seen!;
 
   beforeEach(async () => {
     await clearLocal();
     server = makeServer();
-    repo = new AssetRepository(server.api as any, server.client);
+    repo = newRepo();
   });
 
-  it("追加した素材を id で読み戻せ、同じ id は置き換わる", async () => {
-    expect(await repo.addAssets([asset("a1", "one"), asset("a2", "two")])).toEqual(["a1", "a2"]);
-    await repo.addAssets([asset("a1", "changed")]);
-    expect((await repo.getAssets()).map((a) => a.id).sort()).toEqual(["a1", "a2"]);
+  it("追加は、サーバーが保存を確かめるまで完了しない。完了すれば、サーバーに一覧とファイルがある", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let arrived!: () => void;
+    const saving = new Promise<void>((resolve) => (arrived = resolve));
+    const original = server.api.saveAssetRecord;
+    server.api.saveAssetRecord = async (a) => {
+      arrived();
+      await gate;
+      return original(a);
+    };
+    let done = false;
+    const adding = repo.addAssets([asset("a1", "one")]).then(() => (done = true));
+    await saving;
+    expect(done).toBe(false);
+    expect(await repo.readEntries()).toEqual([]);
+    release();
+    await adding;
+    expect(await server.names()).toEqual(["a1.png"]);
+    expect(await server.blobCount()).toBe(1);
     expect((await repo.getAssetById("a1"))!.name).toBe("a1.png");
-    expect(await repo.getAssetById("nope")).toBeNull();
   });
 
-  it("applyImport: 新しい素材を追加し、同じ id は中身だけ差し替える(名前・登録日時は残す)。一覧は1回だけ書く", async () => {
-    await repo.addAssets([asset("a1", "one"), asset("keep", "k")]);
-    const before = (await repo.readEntries()).find((e) => e.id === "a1")!;
-    const picture = (content: string) => new Blob([content], { type: "image/png" });
-    const one = picture("changed");
-    const added = picture("brand new");
-    await repo.applyImport([
-      { id: "a1", name: "ignored.png", blob: one, hash: await hashBlob(one) },
-      { id: "n1", name: "new.png", blob: added, hash: await hashBlob(added) },
-    ]);
-    const entries = await repo.readEntries();
-    expect(entries.map((e) => e.id).sort()).toEqual(["a1", "keep", "n1"]);
-    const replaced = entries.find((e) => e.id === "a1")!;
-    expect(replaced).toMatchObject({ name: "a1.png", uploadedAt: before.uploadedAt });
-    expect(replaced.hash).not.toBe(before.hash);
-    expect(entries.find((e) => e.id === "n1")).toMatchObject({ name: "new.png" });
-    expect(await repo.blobOf(replaced.hash)).not.toBeNull();
-    await repo.applyImport([]);
-    expect(await repo.readEntries()).toHaveLength(3);
+  it("追加の保存に失敗したら例外で、端末の控えは変わらない", async () => {
+    server.api.saveAssetRecord = async () => {
+      throw new Error("offline");
+    };
+    await expect(repo.addAssets([asset("a1", "one")])).rejects.toThrow("offline");
+    expect(await repo.readEntries()).toEqual([]);
   });
 
-  it("applyImport: directories で置き場所だけを変えられる(中身は触らない)。未指定は置き場直下に戻す", async () => {
+  it("控えが空・古い端末が追加しても、他の端末の素材は残る", async () => {
+    await repo.addAssets([asset("a1", "one")]);
+    await clearLocal(); // 一度も取り込んでいない端末
+    await newRepo().addAssets([asset("a2", "two")]);
+    expect(await server.names()).toEqual(["a1.png", "a2.png"]);
+    expect(await server.blobCount()).toBe(2);
+  });
+
+  it("追加の保存がぶつかっても、最新に当て直して両方残る", async () => {
+    const original = server.api.saveAssetRecord;
+    server.api.saveAssetRecord = async (a) => {
+      server.api.saveAssetRecord = original;
+      await newRepo().addAssets([asset("other", "other body")]);
+      return original(a);
+    };
+    await repo.addAssets([asset("mine", "mine body")]);
+    expect(await server.names()).toEqual(["mine.png", "other.png"]);
+    expect(await server.blobCount()).toBe(2);
+  });
+
+  it("応答が失われたあとに同じ id で追加し直しても、二重にならない(日時が違っても)", async () => {
+    const original = server.api.saveAssetRecord;
+    server.api.saveAssetRecord = async (a) => {
+      server.api.saveAssetRecord = original;
+      await original(a);
+      throw new Error("response lost");
+    };
+    await expect(repo.addAssets([asset("a1", "one")])).rejects.toThrow("response lost");
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await repo.addAssets([asset("a1", "one")]);
+    expect((await server.record()).version).toBe(1);
+    expect(await repo.readEntries()).toHaveLength(1);
+  });
+
+  it("削除: 表示していた内容を前提にする。他の人が差し替えていたら中止し、まとめて消すときは全部中止する", async () => {
     await repo.addAssets([asset("a1", "one"), asset("a2", "two")]);
+    const seen = [await seenOf("a1"), await seenOf("a2")];
+    const latest = await repo.readLatest();
+    await repo.applyImport(latest.version, [await imported("a2", "changed")]);
+    await expect(repo.deleteAssets(seen)).rejects.toThrow(StaleEditError);
+    expect(await server.names()).toEqual(["a1.png", "a2.png"]);
+
+    await repo.deleteAssets([await seenOf("a1"), await seenOf("a2")]);
+    expect(await server.names()).toEqual([]);
+    expect(await server.blobCount()).toBe(0);
+    await repo.deleteAssets(seen); // すでに無ければ成功
+  });
+
+  it("applyImport: 追加・差し替え(名前・登録日時は残す)・置き場所の変更・削除を、1回の保存で行う", async () => {
+    await repo.addAssets([asset("a1", "one"), asset("gone", "g"), asset("keep", "k")]);
     const before = (await repo.readEntries()).find((e) => e.id === "a1")!;
     const dir = "octopus-scheduler/assets/BGM";
-    await repo.applyImport([], new Map([["a1", dir]]));
-    expect((await repo.readEntries()).find((e) => e.id === "a1")).toMatchObject({ directoryId: dir, hash: before.hash });
-    const novel = new Blob(["n"], { type: "image/png" });
-    await repo.applyImport([{ id: "n1", name: "n.png", blob: novel, hash: await hashBlob(novel) }], new Map([["n1", dir], ["a1", undefined]]));
+    const save = vi.spyOn(server.api, "saveAssetRecord");
+    const { version } = await repo.readLatest();
+    const files = [await imported("a1", "changed"), await imported("n1", "brand new")];
+    await repo.applyImport(version, files, new Map([["keep", dir]]), ["gone"]);
+    expect(save).toHaveBeenCalledTimes(1);
     const entries = await repo.readEntries();
-    expect(entries.find((e) => e.id === "n1")?.directoryId).toBe(dir);
-    expect("directoryId" in entries.find((e) => e.id === "a1")!).toBe(false);
-    expect(entries.find((e) => e.id === "a2")!.directoryId).toBeUndefined();
-  });
-
-  it("同期でサーバーにファイルと一覧が上がり、削除 → 同期でどちらからも消えて、再同期しても戻らない", async () => {
-    await repo.addAssets([asset("a1", "one"), asset("a2", "two"), asset("a3", "three")]);
-    expect((await sync(repo)).map((r) => r.result)).toEqual(["pushed"]);
+    expect(entries.map((e) => e.id).sort()).toEqual(["a1", "keep", "n1"]);
+    expect(entries.find((e) => e.id === "a1")).toMatchObject({ name: "a1.png", uploadedAt: before.uploadedAt, hash: files[0].hash });
+    expect(entries.find((e) => e.id === "keep")!.directoryId).toBe(dir);
     expect(await server.blobCount()).toBe(3);
-
-    await repo.deleteAssets(["a1", "a2", "a3"]); // 同期を待たずに続けて消す
-    await sync(repo);
-    expect(await repo.getAssets()).toEqual([]);
-    expect(JSON.parse((await server.api.getAssetRecord()).json!).data).toEqual([]);
-    expect(await server.blobCount()).toBe(0);
-    await sync(repo);
-    expect(await repo.getAssets()).toEqual([]);
+    // 応答が失われたあとの押し直し(同じプレビュー)は、何もしない
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await repo.applyImport(version, files, new Map([["keep", dir]]), ["gone"]);
+    expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it("別の端末へ同じ id で取り込まれ、そちらで消した結果も元の端末に反映される", async () => {
+  it("applyImport: プレビューのあとに他の端末が変えていたら中止し、何も消さない", async () => {
+    await repo.addAssets([asset("a1", "one")]);
+    const { version } = await repo.readLatest();
+    await newRepo().addAssets([asset("other", "other body")]);
+    await expect(repo.applyImport(version, [await imported("n1", "n")], new Map(), ["a1"])).rejects.toThrow(StaleEditError);
+    expect(await server.names()).toEqual(["a1.png", "other.png"]);
+    expect(await server.blobCount()).toBe(2);
+  });
+
+  it("pull: サーバーの一覧と素材を取り込み、サーバーで消えた素材は一覧からも消える", async () => {
     await repo.addAssets([asset("keep", "k"), asset("drop", "d")]);
-    await sync(repo);
-
     await clearLocal();
-    const other = new AssetRepository(server.api as any, server.client);
-    expect((await sync(other)).map((r) => r.result)).toEqual(["pulled"]);
+    const other = newRepo();
+    await other.pull();
     expect((await other.getAssets()).map((a) => a.id).sort()).toEqual(["drop", "keep"]);
-
-    await other.deleteAssets(["drop"]);
-    await sync(other);
-    expect(await server.blobCount()).toBe(1);
-
-    await clearLocal();
-    const third = new AssetRepository(server.api as any, server.client);
-    await sync(third);
-    expect((await third.getAssets()).map((a) => a.id)).toEqual(["keep"]);
+    await other.deleteAssets([(await other.getAssetById("drop"))!.seen!]);
+    await other.pull();
+    expect((await other.getAssets()).map((a) => a.id)).toEqual(["keep"]);
   });
 
-  it("サーバーにファイルだけが残っていても、素材は現れない", async () => {
-    await server.api.putAssetBlob({ hash: "e".repeat(32), dataUrl: "data:image/png;base64,QUJD" });
-    await sync(repo);
-    expect(await repo.getAssets()).toEqual([]);
-  });
-
-  it("以前の形式のデータは使わずに消す", async () => {
-    await new LocalStorageService("octopus-scheduler", "Asset").save("old", { id: "old" });
-    expect(await repo.getAssets()).toEqual([]);
-    expect((await new LocalStorageService("octopus-scheduler", "Asset").getAll()).size).toBe(0);
+  it("サーバーの一覧の形が違えば、空と扱わず例外", async () => {
+    server.api.getAssetRecord = async () => ({ json: JSON.stringify({ version: 1, data: { broken: true } }) });
+    await expect(repo.pull()).rejects.toThrow();
+    await expect(repo.listRemote()).rejects.toThrow();
   });
 });

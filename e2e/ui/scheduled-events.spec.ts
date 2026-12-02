@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, newDevice, resetScheduleEvents, test } from "./fixtures";
+import { expect, newDevice, resetScheduleEvents, route, test } from "./fixtures";
 
 /** 設定の「イベント」タブ: 予定イベントを追加・編集・削除でき、再読み込みしても残る。 */
 
@@ -156,6 +156,26 @@ test.describe("予定イベント(設定 > イベント)", () => {
     await row(page, "画面遷移").getByRole("button", { name: "削除" }).click();
     await confirmDelete(page);
     await expect(page.getByText("イベントがありません。")).toBeVisible();
+    await d.context.close();
+  });
+
+  test("実行中に別の画面(会場の表示)へ移っても中断でき、中断したら終了の動作は実行しない", async ({ browser }) => {
+    const d = await newDevice(browser, { signedIn: true });
+    const { page } = d;
+    await openEvents(page);
+    await addEvent(page, "スクリーンイベント");
+    await page.locator("#screenKind").selectOption("slideshow");
+    await page.locator("#folder").fill("slides-a");
+    await page.getByRole("button", { name: "追加", exact: true }).last().click();
+    await expect(row(page, "スクリーン")).toHaveCount(1);
+
+    await row(page, "スクリーン").getByRole("checkbox").check();
+    await page.getByRole("button", { name: "実行", exact: true }).click();
+    await expect.poll(() => route(page)).toContain("/execute/show-slideshow");
+    await page.getByTestId("interrupt-events").click();
+    // 中断ボタンが消える = 実行が打ち切られた。終了の動作(画面を消して待機画面へ戻る)は走らないので、表示はそのまま
+    await expect(page.getByTestId("interrupt-events")).toHaveCount(0);
+    expect(await route(page)).toContain("/execute/show-slideshow");
     await d.context.close();
   });
 });

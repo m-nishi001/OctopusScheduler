@@ -5,7 +5,6 @@ import {
 } from "@octopus/infrastructures/interfaces";
 import { PlatformApiClient } from "@octopus/infrastructures/platform-api-client";
 import { PlatformConcurrencyPolicy } from "@octopus/infrastructures/platform-concurrency-policy";
-import { SyncRunner } from "@octopus/sync-engine";
 import {
   OCTOPUS_SCHEDULER_PREFIX,
   OCTOPUS_SCHEDULER_ENDPOINTS,
@@ -18,7 +17,6 @@ import { AssetRepository } from "../../model/asset/asset-repository";
 import { container, instanceCachingFactory } from "tsyringe";
 import { AppEventService } from "../app-event/app-event-service";
 import { AssetService } from "../asset/asset-service";
-import { SyncService } from "../sync/sync-service";
 import { AssetSource } from "../media/asset-source";
 import { AudioControl, SoundSystemToken } from "../media/audio";
 import { LobbyPathToken, ScreenControl } from "../media/screen";
@@ -33,7 +31,7 @@ export class Container {
     // ビルド対象(GAS/Cloudflare)ごとに @octopus/infrastructures/platform-api-client が
     // 解決する実装(Viteのresolve.conditions)を登録する。
     container.register(IApiClientToken, { useClass: PlatformApiClient });
-    // 同期エンジンの並列度も同じ仕組みで環境ごとに切り替える。
+    // ファイルを並列に送受信する数も、同じ仕組みで環境ごとに切り替える。
     container.register(IConcurrencyPolicyToken, {
       useClass: PlatformConcurrencyPolicy,
     });
@@ -50,7 +48,7 @@ export class Container {
       ),
     });
 
-    container.register(AssetRepository, { useClass: AssetRepository });
+    container.registerSingleton(AssetRepository);
     container.register(AppEventRepository, { useClass: AppEventRepository });
 
     container.register(AssetService, { useClass: AssetService });
@@ -64,7 +62,5 @@ export class Container {
     });
     container.registerSingleton(VideoOutput);
     container.registerSingleton(ScreenControl);
-    container.register(SyncRunner, { useClass: SyncRunner });
-    container.register(SyncService, { useClass: SyncService });
   }
 }

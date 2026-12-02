@@ -6,8 +6,7 @@ import { autoStoppedSpinSteps, operatorStoppedSpinSteps, type PrizeSpin } from "
 import type { RouletteItem } from "./roulette/roulette-image-loader";
 import type { RoulettePrizeDto } from "./roulette/roulette-prize-preparer";
 import { waitForWindowEvent } from "./wait-for-window-event";
-
-const sleep = (ms: number) => delay(ms / 1000);
+import { throwIfCancelled } from "./cancellation";
 
 /** 確変の本抽選で当たる景品の見せ方(画像2のセクター・当選画像は「当選画像2」)。ルーレットの複製と、当選ダイアログの景品が共通で使う。 */
 export function kakuhenFinalPrize(winner: PrizeDto): PrizeDto {
@@ -33,6 +32,11 @@ export class KakuhenSession {
 
   constructor(private readonly ctx: DrawContext) {}
 
+  /** 演出の待ち。打ち切られたら即やめる。 */
+  private sleep(ms: number): Promise<void> {
+    return delay(ms / 1000, this.ctx.signal);
+  }
+
   /** 1回目(ダミー)の回転。ダミー当選景品のセクターに止める。 */
   readonly dummySpin: PrizeSpin = {
     prepare: () => this.prepareDummyRoulette(),
@@ -43,7 +47,7 @@ export class KakuhenSession {
 
   /** 2回目(本抽選)の回転。本物の景品の複製のセクターに止め、止まったら元の景品一覧へ戻す。 */
   readonly finalSpin: PrizeSpin = {
-    prepare: () => sleep(KAKUHEN_TIMINGS.FINAL_DRAW_PRE_SPIN_BUFFER_MS),
+    prepare: () => this.sleep(KAKUHEN_TIMINGS.FINAL_DRAW_PRE_SPIN_BUFFER_MS),
     winningBgm: () => this.requireFinal().bgm2,
     stopSec: () => KAKUHEN_TIMINGS.FINAL_SPIN_DOWN_DURATION_MS / 1000,
     target: () => this.finalTarget(),
@@ -91,6 +95,7 @@ export class KakuhenSession {
     }
 
     this.prepared = await ctx.preparePrizes(shown);
+    throwIfCancelled(ctx.signal);
     const anim = ctx.prizeAnim.value;
     try {
       if (anim?.updatePrizes) await anim.updatePrizes(this.prepared);
@@ -98,7 +103,7 @@ export class KakuhenSession {
       console.warn("[Kakuhen] failed to update animation items", e);
     }
     // アニメーション側が内部アイテムを作り終えるのを待つ(止めるときに複製セクターを見つけられるように)
-    await sleep(KAKUHEN_TIMINGS.ANIMATION_ITEM_SYNC_WAIT_MS);
+    await this.sleep(KAKUHEN_TIMINGS.ANIMATION_ITEM_SYNC_WAIT_MS);
   }
 
   private requireFinal(): RoulettePrizeDto {
@@ -118,17 +123,27 @@ export class KakuhenSession {
   }
 
   async showMessage(): Promise<void> {
-    await waitForWindowEvent("kakuhen.finished", KAKUHEN_TIMINGS.MESSAGE_FINISHED_FALLBACK_MS, () => {
-      this.ctx.kakuhenOverlayVisible.value = true;
-    });
-    await sleep(KAKUHEN_TIMINGS.MESSAGE_HOLD_MS);
+    await waitForWindowEvent(
+      "kakuhen.finished",
+      KAKUHEN_TIMINGS.MESSAGE_FINISHED_FALLBACK_MS,
+      () => {
+        this.ctx.kakuhenOverlayVisible.value = true;
+      },
+      this.ctx.signal
+    );
+    await this.sleep(KAKUHEN_TIMINGS.MESSAGE_HOLD_MS);
   }
 
   async hideMessage(): Promise<void> {
-    await waitForWindowEvent("kakuhen.dismissed", KAKUHEN_TIMINGS.MESSAGE_DISMISSED_FALLBACK_MS, () => {
-      this.ctx.kakuhenOverlayVisible.value = false;
-    });
-    await sleep(KAKUHEN_TIMINGS.POST_DISMISS_BUFFER_MS);
+    await waitForWindowEvent(
+      "kakuhen.dismissed",
+      KAKUHEN_TIMINGS.MESSAGE_DISMISSED_FALLBACK_MS,
+      () => {
+        this.ctx.kakuhenOverlayVisible.value = false;
+      },
+      this.ctx.signal
+    );
+    await this.sleep(KAKUHEN_TIMINGS.POST_DISMISS_BUFFER_MS);
   }
 
   /** ダミー(画像1)の当選ダイアログを出す。ダイアログが見る当選景品をダミーに差し替える。 */
@@ -141,7 +156,7 @@ export class KakuhenSession {
       if (this.dummy) ctx.setSelectedPrize(this.dummy as PrizeDto);
     }
     ctx.showPrizeWinningDialog.value = true;
-    await sleep(KAKUHEN_TIMINGS.DUMMY_PRIZE_DIALOG_DISPLAY_MS);
+    await this.sleep(KAKUHEN_TIMINGS.DUMMY_PRIZE_DIALOG_DISPLAY_MS);
   }
 
   closeDummyPrizeDialog(): void {
@@ -172,6 +187,7 @@ export class KakuhenSession {
     const { ctx } = this;
     const original = this.originalPrizes;
     if (!original) return;
+    throwIfCancelled(ctx.signal);
     const restoredItems = await ctx.preparePrizes(original);
     try {
       await ctx.prizeAnim.value?.updatePrizes?.(restoredItems);

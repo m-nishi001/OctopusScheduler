@@ -127,3 +127,23 @@ describe('useRankingReveal', () => {
     expect(displayedResults.value).toEqual(['a', 'b']);
   });
 });
+
+describe('useRankingReveal の破棄', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('dispose で進行中の発表が解決し、タイマーが残らず、それ以上表示も祝福もしない', async () => {
+    vi.useFakeTimers();
+    const onCelebrate = vi.fn();
+    const { displayedResults, isFinished, reveal, dispose } = useRankingReveal(TIMING, { onCelebrate });
+    const done = reveal(['a', 'b', 'c', 'd']);
+
+    dispose();
+    await done;
+    await reveal(['a']);
+
+    expect(displayedResults.value).toEqual(['d']);
+    expect(isFinished.value).toBe(false);
+    expect(onCelebrate).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

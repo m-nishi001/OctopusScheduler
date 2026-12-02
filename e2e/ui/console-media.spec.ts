@@ -1,7 +1,7 @@
 import { adminRpc, createSession, expect, newDevice, route, test } from "./fixtures";
 import type { Browser } from "@playwright/test";
 import { expectNoHorizontalOverflow, VIEWPORTS } from "./helpers/responsive";
-import { addAssetInSettings, audioProbe, deleteLocalBlob, hasLocalBlob, holdDownloads, holdUploads, installAudioProbe, PNG_1X1, removeServerAsset, seedServerAsset, serverHasAsset, silentWav, uid } from "./helpers/media";
+import { addAssetInSettings, audioProbe, deleteLocalBlob, hasLocalBlob, holdDownloads, installAudioProbe, PNG_1X1, removeServerAsset, seedServerAsset, serverHasAsset, silentWav, uid } from "./helpers/media";
 
 /**
  * 管理端末の「音楽・スクリーン」から、ホスト(投影)の画面と音楽を動かす。
@@ -18,7 +18,7 @@ async function scene(browser: Browser, request: import("@playwright/test").APIRe
   const song = { id: `e2esong${tag}`, fileName: `e2e-tone-${tag}.wav`, mime: "audio/wav", body: silentWav() };
   await seedServerAsset(request, image);
   await seedServerAsset(request, song);
-  // ホストが入室する前に入れておく素材(ホストは、この端末の一覧を使うので、入室後にサーバーへ足しても、次の同期まで見えない)
+  // ホストが入室する前に入れておく素材(ホストは、この端末の一覧を使うので、入室後にサーバーへ足しても、次の取り込みまで見えない)
   for (const asset of extraAssets) await seedServerAsset(request, asset);
 
   const admin = await newDevice(browser, { signedIn: true });
@@ -98,6 +98,22 @@ test.describe("コントロール画面: 音楽・スクリーン", () => {
     for (const d of [admin, host]) await d.context.close();
   });
 
+  test("ホストを替えても、保存済みの曲は新しいホストで再生できる", async ({ browser, request }) => {
+    test.setTimeout(120_000);
+    const { admin, host, sessionId, song } = await scene(browser, request, "メディア(ホスト交代)");
+    const host2 = await newDevice(browser, { signedIn: true, projector: true });
+    host2.page.on("dialog", (d) => void d.dismiss());
+    await installAudioProbe(host2.context);
+    await host2.page.goto(`/#/session/host/${sessionId}`);
+    await host2.page.getByRole("button", { name: "主ホストを引き継ぐ" }).click();
+    await expect(host2.page.locator(".host-view__title")).toBeVisible();
+
+    await admin.page.getByTestId(`media-play-${song.id}`).click();
+    await expect.poll(async () => (await audioProbe(host2.page)).started, { timeout: 30_000 }).toBe(1);
+    expect((await audioProbe(host.page)).started).toBe(0);
+    for (const d of [admin, host, host2]) await d.context.close();
+  });
+
   test("いま流れている曲が欄に並び、1曲だけ止めると、もう1曲が残る。止めた曲は一覧の「再生中」も消える", async ({ browser, request }) => {
     test.setTimeout(120_000);
     const tag = uid();
@@ -169,60 +185,27 @@ test.describe("コントロール画面: 音楽・スクリーン", () => {
     for (const d of [admin, host]) await d.context.close();
   });
 
-  test("ホストで素材を追加すると、アップロードが終わる前から管理端末の一覧に出て再生でき、終わったあとも重複しない", async ({ browser, request }) => {
+  test("ホストで素材を追加すると、「再読み込み」を押さなくても、管理端末の一覧に出て再生できる", async ({ browser, request }) => {
     test.setTimeout(150_000);
-    const { admin, host } = await scene(browser, request, "メディア(アップロード前)");
-    const uploads = await holdUploads(host.page);
+    const { admin, host } = await scene(browser, request, "メディア(ホストで追加)");
     const tag = uid();
-    const name = `e2e-pending-${tag}.wav`;
+    const name = `e2e-added-${tag}.wav`;
     await addAssetInSettings(host.page, { name, mimeType: "audio/wav", buffer: Buffer.concat([silentWav(), Buffer.from(tag)]) });
+    // 一覧に出た時点で、サーバーに保存されている
+    expect(await serverHasAsset(request, name)).toBe(true);
 
-    // 再読み込みを押さなくても、アップロード前の素材が管理端末の一覧に出る(サーバーにはまだ無い)
     const rows = admin.page.getByTestId("media-song").filter({ hasText: name });
     await expect(rows).toHaveCount(1, { timeout: 20_000 });
-    expect(await serverHasAsset(request, name)).toBe(false);
-
-    // 再生の指示は、ホストのこの端末にある中身で鳴る(ホストは設定画面にいても鳴らせる)
     await rows.getByRole("button", { name: "再生" }).click();
     await expect.poll(async () => (await audioProbe(host.page)).started, { timeout: 30_000 }).toBe(1);
-
-    // アップロードが終わると、サーバーの一覧に載り、管理端末の一覧は重複せず1件のまま
-    uploads.release();
-    await expect.poll(() => serverHasAsset(request, name), { timeout: 60_000 }).toBe(true);
-    await admin.page.waitForTimeout(3_000);
-    await expect(rows).toHaveCount(1);
     for (const d of [admin, host]) await d.context.close();
-  });
-
-  test("ホストを替えると、アップロード前の素材は一覧から消え、アップロード済みの素材は新しいホストで再生できる", async ({ browser, request }) => {
-    test.setTimeout(150_000);
-    const { admin, host, song, sessionId } = await scene(browser, request, "メディア(ホスト交代)");
-    await holdUploads(host.page); // 旧ホストの素材は、最後までアップロードされない
-    const tag = uid();
-    const name = `e2e-lost-${tag}.wav`;
-    await addAssetInSettings(host.page, { name, mimeType: "audio/wav", buffer: Buffer.concat([silentWav(), Buffer.from(tag)]) });
-    await expect(admin.page.getByTestId("media-song").filter({ hasText: name })).toHaveCount(1, { timeout: 20_000 });
-
-    // 別の端末が、ホストを引き継ぐ
-    const host2 = await newDevice(browser, { signedIn: true, projector: true });
-    await installAudioProbe(host2.context);
-    await host2.page.goto(`/#/session/host/${sessionId}`);
-    await host2.page.getByRole("button", { name: "引き継ぐ" }).click();
-    await expect(host2.page.locator(".host-view__title")).toBeVisible();
-
-    // アップロード前だった素材は、一覧から消える。アップロード済みの素材は残り、新しいホストで再生できる
-    await expect(admin.page.getByTestId("media-song").filter({ hasText: name })).toHaveCount(0, { timeout: 30_000 });
-    await expect(admin.page.getByTestId(`media-play-${song.id}`)).toBeVisible();
-    await admin.page.getByTestId(`media-play-${song.id}`).click();
-    await expect.poll(async () => (await audioProbe(host2.page)).started, { timeout: 60_000 }).toBe(1);
-    for (const d of [admin, host, host2]) await d.context.close();
   });
 
   test("ホストで再生できない素材を指示すると、管理端末にエラーが出る", async ({ browser, request }) => {
     test.setTimeout(120_000);
     const { admin, host, song } = await scene(browser, request, "メディア(再生失敗)");
     await expect.poll(() => hasLocalBlob(host.page, song.body), { timeout: 30_000 }).toBe(true);
-    await host.page.waitForTimeout(4_000); // 入室直後の同期が終わるのを待つ(そのあとの変更を、ホストがすぐ取り込まないようにする)
+    await host.page.waitForTimeout(4_000); // 入室直後の取り込みが終わるのを待つ(そのあとの変更を、ホストがすぐ取り込まないようにする)
     // サーバーから素材を外し、ホストの中身も消す。管理端末の一覧は古いまま(再生できる素材に見える)
     await removeServerAsset(request, song.id);
     await deleteLocalBlob(host.page, song.body);
@@ -231,27 +214,5 @@ test.describe("コントロール画面: 音楽・スクリーン", () => {
     await expect(admin.page.getByTestId("media-playback-error")).toContainText(new RegExp(`${song.fileName}|${song.id}`), { timeout: 30_000 });
     expect((await audioProbe(host.page)).started).toBe(0);
     for (const d of [admin, host]) await d.context.close();
-  });
-});
-
-test.describe("設定: 未アップロードの件数", () => {
-  test("設定を離れてもアップロードは続き、戻ると「未アップロード 0 件」になっている", async ({ browser, request }) => {
-    test.setTimeout(120_000);
-    const device = await newDevice(browser, { signedIn: true });
-    const { page } = device;
-    const uploads = await holdUploads(page);
-    const tag = uid();
-    const name = `e2e-leave-${tag}.png`;
-    await addAssetInSettings(page, { name, mimeType: "image/png", buffer: Buffer.concat([PNG_1X1, Buffer.from(tag)]) });
-    await expect(page.getByTestId("pending-upload")).toHaveText("未アップロード 1 件");
-
-    // 設定を離れてから、アップロードを進める
-    await page.goto("/#/home");
-    uploads.release();
-    await expect.poll(() => serverHasAsset(request, name), { timeout: 60_000 }).toBe(true);
-
-    await page.goto("/#/settings?tab=assets");
-    await expect(page.getByTestId("pending-upload")).toHaveText("未アップロード 0 件");
-    await device.context.close();
   });
 });

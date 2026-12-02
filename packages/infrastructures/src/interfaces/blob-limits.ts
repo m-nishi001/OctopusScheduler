@@ -21,9 +21,3 @@ export class BlobRejectedError extends Error {
     this.name = "BlobRejectedError";
   }
 }
-
-/** 何度送っても同じように断られるエラーか(`BlobRejectedError`、または GAS のサーバーが返す上限超過の文言)。 */
-export function isPermanentBlobError(error: unknown): boolean {
-  if (error instanceof BlobRejectedError) return true;
-  return error instanceof Error && /Blob is too large/.test(error.message);
-}

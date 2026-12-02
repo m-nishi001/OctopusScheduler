@@ -38,7 +38,6 @@
 
         <p v-if="loadError" class="media__sub is-warn" role="alert" data-testid="media-error">素材の一覧を取得できませんでした。「再読み込み」を押してください。</p>
         <p v-if="playbackError" class="media__sub is-warn" role="alert" data-testid="media-playback-error">ホストで再生・表示できませんでした: {{ playbackError }}</p>
-        <p v-if="truncated > 0" class="media__sub is-warn" data-testid="media-truncated">ホストにだけある素材のうち {{ truncated }} 件は、一覧に載せきれていません(アップロードが終わると出ます)。</p>
 
         <!-- 音楽 -->
         <div v-if="tab === 'audio'" class="media__body" data-testid="media-audio">
@@ -112,15 +111,14 @@ import type { SessionConnection } from '@octopus/session-hub';
 import type { DriveMetadata } from '@octopus/infrastructures/compositions';
 import { AssetRepository } from '@model/asset/asset-repository';
 import { COMMAND_MAX_INTERVAL_SEC, COMMAND_MIN_INTERVAL_SEC, DEFAULT_FADE_SEC, MAX_FADE_SEC, MAX_FOLDER_LENGTH, MEDIA_NS, parseMediaCommand } from '../../../../model/media/media-command';
-import { listFolders, mergeCatalog, readMediaSlice, toCatalog, type CatalogItem } from '../../../../model/media/media-catalog';
+import { listFolders, readMediaSlice, toCatalog, type CatalogItem } from '../../../../model/media/media-catalog';
 import { describeNowPlaying, readPlaybackSlice, readSessionPath, screenFromPath } from '../../../../model/media/now-playing';
 import type { ScreenSpec } from '../../../../model/media/screen-spec';
 import { useBusy } from '@octopus/composables/use-busy';
 
 /**
  * 管理端末の「音楽・スクリーン」。ホストへ `media` の指示(再生・停止・表示・消す)を送る。
- * ホストで何が鳴っている・映っているかは、この欄では持たず、ホストが公開した状態(`playback` と `session.path`)を表示するだけ。一覧は、サーバーの一覧(素材の本体を取らない)に、
- * ホストが公開した差(アップロード前の素材、ホストで消した素材)を合わせて作る。
+ * ホストで何が鳴っている・映っているかは、この欄では持たず、ホストが公開した状態(`playback` と `session.path`)を表示するだけ。一覧は、サーバーの一覧(素材の本体を取らない)から作る。
  * ホストの公開する番号(`rev`)が変わったら、サーバーの一覧を読み直す。
  */
 const props = defineProps<{
@@ -128,18 +126,16 @@ const props = defineProps<{
     canSend: boolean;
     /** 素材の一覧(メタデータ)の取得。省略するとサーバーから取る。 */
     loadMetas?: () => Promise<DriveMetadata[]>;
-    /** ルーム状態の `data`。ホストが公開した `media`(素材の一覧の差と再生の失敗)を読む。 */
+    /** ルーム状態の `data`。ホストが公開した `media`(素材が変わった番号と再生の失敗)を読む。 */
     roomData?: Record<string, unknown> | null;
 }>();
 
 const tab = ref<'audio' | 'screen'>('audio');
 const remote = ref<CatalogItem[]>([]);
 const slice = computed(() => readMediaSlice(props.roomData));
-const catalog = computed(() => mergeCatalog(remote.value, slice.value));
-const truncated = computed(() => slice.value?.truncated ?? 0);
 
 /** ホストが公開した「いま鳴っている曲」(`playback`)と、いまの画面(`session.path`)から導いたスクリーン。 */
-const now = computed(() => describeNowPlaying(readPlaybackSlice(props.roomData), screenFromPath(readSessionPath(props.roomData)), catalog.value));
+const now = computed(() => describeNowPlaying(readPlaybackSlice(props.roomData), screenFromPath(readSessionPath(props.roomData)), remote.value));
 const playingIds = computed(() => new Set(now.value.audio.map((row) => row.assetId)));
 const SCREEN_ICONS = { image: '🖼️', video: '🎞️', slideshow: '🎬' } as const;
 
@@ -148,7 +144,7 @@ const acknowledgedErrorAt = ref(slice.value?.lastError?.at ?? 0);
 const playbackError = computed(() => {
     const error = slice.value?.lastError;
     if (!error || error.at === acknowledgedErrorAt.value) return '';
-    return catalog.value.find((i) => i.id === error.assetId)?.name ?? error.assetId;
+    return remote.value.find((i) => i.id === error.assetId)?.name ?? error.assetId;
 });
 const loading = ref(false);
 const loadError = ref(false);
@@ -192,9 +188,9 @@ function reportError(e: unknown) {
 }
 const { busy, run } = useBusy<string>(reportError);
 
-const songs = computed(() => catalog.value.filter((i) => i.kind === 'audio'));
-const visuals = computed(() => catalog.value.filter((i) => i.kind === 'image' || i.kind === 'video'));
-const folders = computed(() => listFolders(catalog.value));
+const songs = computed(() => remote.value.filter((i) => i.kind === 'audio'));
+const visuals = computed(() => remote.value.filter((i) => i.kind === 'image' || i.kind === 'video'));
+const folders = computed(() => listFolders(remote.value));
 
 /** いまの入力から作るスライドショーの指定。入力が正しくなければ null(ボタンを押せない)。 */
 const slideshowSpec = computed<ScreenSpec | null>(() => {
@@ -234,7 +230,7 @@ const send = (key: string, type: string, payload?: unknown) => {
     return run(key, async () => { await props.connection.issue(MEDIA_NS, type, payload); });
 };
 
-// ホストの素材の一覧かサーバーとの同期が変わったら(アップロードが済んだ、など)、サーバーの一覧を読み直す。「再読み込み」を押さなくてよい。
+// ホストの素材の控えが変わったら(他の端末の追加・削除を取り込んだ、など)、サーバーの一覧を読み直す。「再読み込み」を押さなくてよい。
 watch(() => slice.value?.rev, (rev, previous) => {
     if (rev !== previous) void load();
 });

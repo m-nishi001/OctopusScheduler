@@ -13,10 +13,22 @@ export function usePrizeDrawState(source: BlobSource) {
   const selectedPrize = ref<PrizeDto | null>(null);
   const preparedPrizes = ref<RouletteItem[]>([]);
 
+  /** 画面を離れた。以降に作った画像の URL は、画面に反映せず、その場で破棄する。 */
+  let disposed = false;
+
+  /** 画面に反映する(見えていた分の画像の URL は破棄する)。 */
+  const apply = (items: RouletteItem[]) => {
+    if (disposed) {
+      revokePreparedPrizes(items);
+      return;
+    }
+    revokePreparedPrizes(preparedPrizes.value);
+    preparedPrizes.value = items;
+  };
+
   const preparePrizes = async (newPrizes: PrizeDto[]) => {
     const newPrepared = await prepareRenderPrizes(newPrizes, source);
-    revokePreparedPrizes(preparedPrizes.value);
-    preparedPrizes.value = newPrepared;
+    apply(newPrepared);
     return newPrepared;
   };
 
@@ -24,9 +36,12 @@ export function usePrizeDrawState(source: BlobSource) {
   const buildPrizeItems = (newPrizes: PrizeDto[]) => prepareRenderPrizes(newPrizes, source);
 
   /** 先に用意しておいた景品を画面に反映する。見えていた分の画像の URL は破棄する。 */
-  const installPreparedPrizes = (items: RouletteItem[]) => {
+  const installPreparedPrizes = (items: RouletteItem[]) => apply(items);
+
+  /** 用意した画像の URL をすべて破棄する(画面を離れるとき)。あとから用意が終わった分も破棄する。 */
+  const dispose = () => {
+    disposed = true;
     revokePreparedPrizes(preparedPrizes.value);
-    preparedPrizes.value = items;
   };
 
   const updatePrizes = async (newPrizes: PrizeDto[]) => {
@@ -47,6 +62,7 @@ export function usePrizeDrawState(source: BlobSource) {
     buildPrizeItems,
     installPreparedPrizes,
     updateSelectedPrize,
+    dispose,
   };
 }
 

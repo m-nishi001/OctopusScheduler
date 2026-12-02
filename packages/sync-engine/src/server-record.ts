@@ -71,8 +71,6 @@ export interface ServerRecordOptions<T> extends Omit<CommitDeps<T>, "remote"> {
   cache: VersionedRecordCache<T>;
   local: HashedBlobLocal & { collectGarbage?(referenced: ReadonlySet<string>): Promise<number> };
   remote: { record: RecordRemote; blobs: HashedBlobRemote };
-  /** 端末のデータを使ってよいか。使えなければ例外。 */
-  ready?: () => Promise<void>;
 }
 
 /** 版付きのレコード1件と、その端末の控え。読み込みは pull、書き込みは commit だけ。 */
@@ -92,7 +90,6 @@ export class ServerRecord<T> {
 
   /** サーバーの最新を読んで控えに反映する(ファイルは取らない)。 */
   async readLatest(): Promise<VersionedRecord<T>> {
-    await this.options.ready?.();
     const latest = decodeRecord(await this.options.remote.record.read(), this.options.decode);
     if (await this.options.cache.replaceIfNewer(latest)) this.changed();
     return latest;
@@ -106,9 +103,31 @@ export class ServerRecord<T> {
     return this.pulling;
   }
 
+  /** 一覧にあって端末に無いファイルを取る。取れたら変更を知らせる。 */
+  private async fetchMissing(data: T): Promise<void> {
+    const { local, remote, hashesOf, pool } = this.options;
+    let got = false;
+    try {
+      await downloadMissingBlobs(
+        {
+          has: (h) => local.has(h),
+          get: (h) => local.get(h),
+          put: async (h, blob) => {
+            await local.put(h, blob);
+            got = true;
+          },
+        },
+        remote.blobs,
+        hashesOf(data),
+        pool
+      );
+    } finally {
+      if (got) this.changed();
+    }
+  }
+
   private async pullOnce(): Promise<void> {
     const { cache, local, remote, decode, hashesOf, pool } = this.options;
-    await this.options.ready?.();
     const latest = decodeRecord(await remote.record.read(), decode);
     let changed = await cache.replaceIfNewer(latest);
     try {
@@ -138,7 +157,6 @@ export class ServerRecord<T> {
    * (他の人の変更で中止した {@link StaleEditError} のときだけ、読んだ最新を控えに反映する)。
    */
   async commit(change: (current: T, version: number) => T, options: CommitOptions = {}): Promise<VersionedRecord<T>> {
-    await this.options.ready?.();
     let saved: VersionedRecord<T>;
     try {
       saved = await commitRecordChange(this.options, change, options);
@@ -155,6 +173,8 @@ export class ServerRecord<T> {
         this.options.pool
       );
       if (await this.options.cache.replaceIfNewer(saved)) this.changed();
+      // 保存の前に他の端末が足した分は、一覧に入ったがファイルがまだ手元に無い。続けて取る(取れなくても次の pull で揃う)
+      await this.fetchMissing((await this.options.cache.read())?.data ?? saved.data);
     } catch (e) {
       console.warn(`[${this.options.kind}] saved on the server, but failed to update this device`, e);
     }

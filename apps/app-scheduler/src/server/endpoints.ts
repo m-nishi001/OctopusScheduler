@@ -10,6 +10,7 @@ import { respond, IKeyValueStorageToken, ILockToken } from "@octopus/infrastruct
 import { container } from "tsyringe";
 import type { IKeyValueStorage, ILock } from "@octopus/infrastructures/interfaces";
 import type { OctopusSchedulerEndpointName, ScheduleEventJson, ScheduleExecutionStatus } from "./scheduler-api-contract";
+import type { SaveVersionedRecordArgs } from "@octopus/infrastructures/interfaces";
 import { ASSET_RECORD_FILE, OCTOPUS_SCHEDULER_PREFIX, assetRecordHashes } from "./scheduler-api-contract";
 
 import { createDriveAssets, createHashedBlobStore, StorageKind, StorageModule } from "@octopus/infrastructures/compositions";
@@ -40,7 +41,7 @@ declare let _octopusScheduler_doGet: (
 declare let _octopusScheduler_getDriveMetaData: (folderName?: string) => Promise<string>;
 declare let _octopusScheduler_getDriveData: (dataId: string) => Promise<string>;
 declare let _octopusScheduler_getAssetRecord: () => Promise<string>;
-declare let _octopusScheduler_saveAssetRecord: (args: { json: string }) => Promise<string>;
+declare let _octopusScheduler_saveAssetRecord: (args: SaveVersionedRecordArgs) => Promise<string>;
 declare let _octopusScheduler_existsAssetBlobs: (args: { hashes: string[] }) => Promise<string>;
 declare let _octopusScheduler_putAssetBlob: (args: { hash: string; dataUrl: string }) => Promise<string>;
 declare let _octopusScheduler_getAssetBlob: (args: { hash: string }) => Promise<string>;
@@ -59,10 +60,12 @@ _octopusScheduler_getDriveData = async (dataId: string): Promise<string> => {
 };
 
 _octopusScheduler_getAssetRecord = async (): Promise<string> =>
-  respond(() => store.getRecord(resolveDeps(), { fileName: ASSET_RECORD_FILE }));
+  respond(() => store.getVersionedRecord(resolveDeps(), { fileName: ASSET_RECORD_FILE }));
 
-_octopusScheduler_saveAssetRecord = async (args: { json: string }): Promise<string> =>
-  respond(() => store.saveRecord(resolveDeps(), { fileName: ASSET_RECORD_FILE, json: args.json }, assetRecordHashes));
+_octopusScheduler_saveAssetRecord = async (args: SaveVersionedRecordArgs): Promise<string> =>
+  respond(() =>
+    store.saveVersionedRecord(resolveDeps(), { fileName: ASSET_RECORD_FILE, baseVersion: args.baseVersion, json: args.json }, assetRecordHashes)
+  );
 
 _octopusScheduler_existsAssetBlobs = async (args: { hashes: string[] }): Promise<string> =>
   respond(() => store.exists(resolveDeps(), args));

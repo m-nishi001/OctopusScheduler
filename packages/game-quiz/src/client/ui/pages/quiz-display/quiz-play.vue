@@ -41,7 +41,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
+import { useMirrorData } from '@octopus/session-hub';
 import { useRoute, useRouter } from 'vue-router';
 import { container } from 'tsyringe';
 import { useQuizSound } from '../../composables/use-quiz-sound';
@@ -137,6 +138,18 @@ const host = useQuizHost({
     advance: { position: playStep, run: advance },
     closeAnswers: () => emergencyStop(),
 });
+
+// 副ホストは、主ホストが受付を締め切ったら(管理端末の操作・主ホストの時間切れ)、同じく締め切った画面にする。
+const mirror = useMirrorData();
+if (mirror) {
+    watch(
+        () => mirror.value?.quiz as { page?: string; quizId?: string; phase?: string } | undefined,
+        (published) => {
+            if (published?.page === 'play' && published.quizId === quizId && published.phase === 'closed') emergencyStop();
+        },
+        { immediate: true }
+    );
+}
 
 // 画面を離れた印。読み込みの途中で離れたら、そのあとの BGM の再生や受付の開始をしない。
 let disposed = false;
