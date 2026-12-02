@@ -65,18 +65,16 @@ test("実ブラウザ(ホスト・管理・参加者3)+ 合成の参加者47・�
     const admin = await newDevice(browser, { signedIn: true });
     devices.push(admin);
     watchResponses(admin, "admin");
+    await seedQuizzes(admin.page, QUIZ_IDS.map((id) => ({ ...sampleQuiz(id, 30), title: `負荷クイズ ${id}` })));
     const { id: sessionId } = await createSession(admin.page, "負荷会場");
     sessionIds.push(sessionId);
-    await seedQuizzes(admin.page, QUIZ_IDS.map((id) => ({ ...sampleQuiz(id, 30), title: `負荷クイズ ${id}` })));
-    await admin.page.reload();
     const host = await newDevice(browser, { signedIn: true, projector: true });
     devices.push(host);
     watchResponses(host, "host");
     host.page.on("dialog", (d) => void d.dismiss());
+    await seedJackpot(host.page, { prizes: PRIZES });
     await host.page.goto(`/#/session/host/${sessionId}`);
     await expect(host.page.locator(".host-view__title")).toContainText("負荷会場");
-    await seedQuizzes(host.page, QUIZ_IDS.map((id) => ({ ...sampleQuiz(id, 30), title: `負荷クイズ ${id}` })));
-    await seedJackpot(host.page, { prizes: PRIZES });
     await publishPortal(request, sessionId);
 
     // 管理者2人目(合成): 実際の管理端末と並行して、回答の一覧を取得する

@@ -63,9 +63,9 @@ async function scene(browser: Browser, request: APIRequestContext, label: string
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
+  await seedJackpot(host.page, { prizes: PRIZES });
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toContainText(label);
-  await seedJackpot(host.page, { prizes: PRIZES });
   await adminRpc(request, "sessionHub_setPortalSession", { sessionId, published: true });
   const guests = await Promise.all(ids.slice(0, memberCount).map((id) => loginByQr(browser, id, keys.get(id)!)));
   await startEvent(admin.page, guests, "状態の抽選会");
@@ -198,9 +198,9 @@ test("(d) 管理画面の結果のリセットで、当選者・景品の記録�
 
   // 管理画面の結果ページ: セッションを選ぶと、そのセッションの抽選結果が見える。リセットする
   const results = await newDevice(browser, { signedIn: true });
-  await results.page.goto("/#/execute/jackpot-admin/results");
   // この端末には景品が無い(取り置きの印は景品の行に付く)ので、先に入れて読み直す
   await seedJackpot(results.page, { prizes: PRIZES });
+  await results.page.goto("/#/execute/jackpot-admin/results");
   // 次のサイクルは公開のあと裏で先に確定される(未公開)ので、確定済みの件数は1件とは限らない。
   // 結果ページは、保存先を選んだ時点の件数を(読み込みが終わってから)表示するだけで、あとから増えても追いかけない。
   // そこで、サーバーの件数が、最後にページへ読み込ませたときの件数から変わったら、ページを開き直して選び直す。

@@ -37,6 +37,10 @@
             </div>
         </div>
     </div>
+    <div v-else-if="loadError" class="loading" data-testid="quiz-load-error">
+        <p>{{ loadError }}</p>
+        <button type="button" data-testid="quiz-load-retry" @click="reload">再試行</button>
+    </div>
     <div v-else class="loading">Loading...</div>
 </template>
 
@@ -154,14 +158,39 @@ if (mirror) {
 // 画面を離れた印。読み込みの途中で離れたら、そのあとの BGM の再生や受付の開始をしない。
 let disposed = false;
 
+const loadError = ref('');
+
+async function loadQuiz(): Promise<QuizDto | null> {
+    loadError.value = '';
+    try {
+        const loaded = await container.resolve(StartQuizUseCase).execute(quizId);
+        if (!loaded && !disposed) loadError.value = 'クイズを取得できませんでした。';
+        return loaded;
+    } catch (error) {
+        console.error('クイズの取得に失敗しました', error);
+        if (!disposed) loadError.value = 'クイズを取得できませんでした。通信を確認して、もう一度お試しください。';
+        return null;
+    }
+}
+
+async function reload() {
+    const loaded = await loadQuiz();
+    if (disposed || !loaded) return;
+    quiz.value = loaded;
+    await beginRound(loaded);
+}
+
 onMounted(async () => {
     // 先に登録しておく(離れるときに必ず外す。読み込みの途中で離れても取り残さない)
     document.addEventListener('keydown', handleKeydown);
 
-    const loaded = await container.resolve(StartQuizUseCase).execute(quizId);
-    if (disposed) return;
+    const loaded = await loadQuiz();
+    if (disposed || !loaded) return;
     quiz.value = loaded;
-    if (!loaded) return;
+    await beginRound(loaded);
+});
+
+async function beginRound(loaded: QuizDto) {
 
     await start({
         quizId,
@@ -178,10 +207,11 @@ onMounted(async () => {
         },
     });
 
-    if (disposed || !loaded.bgm) return;
-    if (disposed) return; // 読み込みの間に離れたら、鳴らさない(離れたあとの取りやめは、router のガードが行う)
+    // 受付が終わっていたら(締切済みの回を開いた場合を含む)鳴らさない。
+    // 読み込みの間に離れた場合も鳴らさない(離れたあとの取りやめは、router のガードが行う)
+    if (disposed || windowPhase.value !== 'answering' || !loaded.bgm) return;
     await quizSound.play(`quiz:${quizId}:play`, loaded.bgm);
-});
+}
 
 onUnmounted(() => {
     disposed = true;

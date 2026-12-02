@@ -119,22 +119,16 @@
 
                 <!-- animation preview removed -->
             </div>
-            <div style="display:flex;align-items:center;gap:12px;">
-                <UiButton @click="handleSaveClick" :disabled="saving">保存</UiButton>
-
+            <ScreenSaveBar :saving="saving" :failure="failure" :progress="progress" :status="saveStatus" @save="save"
+                @reload="reloadLatest">
                 <UiButton @click="openTestDialog">テスト</UiButton>
-                <div class="status-text">{{ saveStatus }}</div>
-            </div>
+            </ScreenSaveBar>
+
             <UiBusyOverlay :visible="loading" :title="loadingStatus || 'データを読み込み中...'" message="アセットを読み込んでいます。しばらくお待ちください。" />
-
-            <UiBusyOverlay :visible="saving" title="保存中..." :message="saveStatus" />
-
-
 
             <SimulationDialog :visible="testDialogVisible" @close="closeTestDialog" />
 
-            <UnsavedChangesDialog :visible="showUnsavedDialog" @discard="handleDiscardChanges"
-                @cancel="handleCancelDiscard" />
+            <UnsavedChangesDialog :visible="showUnsavedDialog" @discard="discardAndLeave" @cancel="cancelLeave" />
         </div>
     </div>
 </template>
@@ -143,14 +137,12 @@
 import { UiBusyOverlay, UiButton } from '@octopus/ui-kit';
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { eventBus } from '@octopus/client-common/events/event-bus';
-import { onBeforeRouteLeave } from 'vue-router';
 import { container } from 'tsyringe';
-import { ScreenSettingsService } from '@control/screen-config/screen-settings-service';
-import { useMediaDraft } from '@ui/composables/use-media-draft';
-import { useFormDraft } from '@ui/composables/use-form-draft';
 import MediaPicker from '@ui/components/media-picker.vue';
 import SimulationDialog from './simulation-dialog.vue';
 import UnsavedChangesDialog from '../unsaved-changes-dialog.vue';
+import ScreenSaveBar from '../screen-save-bar.vue';
+import { useScreenSettingForm } from '../use-screen-setting-form';
 import { kakuhenCountWarning, parseKakuhenPlan, parseTimingsText } from '@model/draw/kakuhen-plan';
 import { JackpotRepository } from '@model/jackpot-repository';
 import { countKakuhenPrizes } from '@model/prize/prize-kakuhen';
@@ -162,21 +154,10 @@ import { clampMemberStopSec, clampPrizeStopSec, parseMemberStopSec, parsePrizeSt
 /** 抽選BGMに設定できる曲数。 */
 const MAX_LOTTERY_BGMS = 3;
 
-const screenSettingsService = container.resolve(ScreenSettingsService);
-const draft = useMediaDraft();
 const loading = ref(false);
 const loadingStatus = ref('');
-const saving = ref(false);
-const saveStatus = ref('');
-
-// per-screen sync removed; use global bulk sync dialog instead
-
-// preview UI removed: previewVisible/previewType/previewPrize deprecated
 
 const testDialogVisible = ref(false);
-
-const showUnsavedDialog = ref(false);
-const pendingRoute = ref<(() => void) | null>(null);
 
 const openTestDialog = () => {
     testDialogVisible.value = true;
@@ -186,7 +167,7 @@ const closeTestDialog = () => {
     testDialogVisible.value = false;
 };
 
-/** サーバーの値(読み込み・同期で更新)に、利用者が触った項目だけを重ねて持つ。入力欄は読み込み前から操作できる。 */
+/** 読み込んだ値(読み込み・取り込みで更新)に、利用者が触った項目だけを重ねて持つ。入力欄は読み込み前から操作できる。 */
 interface DrawConfigForm {
     memberLotteryBgms: string[];
     memberResultBgms: string[];
@@ -200,8 +181,7 @@ interface DrawConfigForm {
     kakuhenTimingsText: string;
 }
 
-const fetchConfig = async (): Promise<DrawConfigForm> => {
-    const cfg = await screenSettingsService.fetchScreenSetting('main', 'main-screen-settings');
+const decodeConfig = (cfg: any): DrawConfigForm => {
     const plan = parseKakuhenPlan(cfg);
     return {
         memberLotteryBgms: cfg?.memberLotteryBgms || [],
@@ -216,19 +196,32 @@ const fetchConfig = async (): Promise<DrawConfigForm> => {
     };
 };
 
-const form = useFormDraft<DrawConfigForm>({
-    memberLotteryBgms: [],
-    memberResultBgms: [],
-    prizeLotteryBgms: [],
-    kakuhenMode: 'auto',
-    memberStopSec: DEFAULT_MEMBER_STOP_SEC,
-    prizeStopSec: DEFAULT_PRIZE_STOP_SEC,
-    participantStop: DEFAULT_PARTICIPANT_STOP,
-    showPrizeName: DEFAULT_SHOW_PRIZE_NAME,
-    kakuhenTimingsText: '',
-}, fetchConfig);
+const { form, media: draft, saving, failure, progress, saveStatus, save, reloadLatest, showUnsavedDialog, discardAndLeave, cancelLeave } =
+    useScreenSettingForm<DrawConfigForm>({
+        screenName: 'main',
+        settingName: 'main-screen-settings',
+        empty: {
+            memberLotteryBgms: [],
+            memberResultBgms: [],
+            prizeLotteryBgms: [],
+            kakuhenMode: 'auto',
+            memberStopSec: DEFAULT_MEMBER_STOP_SEC,
+            prizeStopSec: DEFAULT_PRIZE_STOP_SEC,
+            participantStop: DEFAULT_PARTICIPANT_STOP,
+            showPrizeName: DEFAULT_SHOW_PRIZE_NAME,
+            kakuhenTimingsText: '',
+        },
+        decode: decodeConfig,
+        encode: ({ kakuhenTimingsText, ...cfg }) => ({ ...cfg, kakuhenFixedTimings: parseTimingsText(kakuhenTimingsText) }),
+        normalize: (cfg) => ({
+            ...cfg,
+            memberStopSec: clampMemberStopSec(cfg.memberStopSec),
+            prizeStopSec: clampPrizeStopSec(cfg.prizeStopSec),
+            kakuhenTimingsText: parseTimingsText(cfg.kakuhenTimingsText).join(', '),
+        }),
+        mediaNames: (cfg) => [...cfg.memberLotteryBgms, ...cfg.memberResultBgms, ...cfg.prizeLotteryBgms],
+    });
 const localConfig = form.view;
-const hasUnsavedChanges = form.dirty;
 
 const memberStopSec = computed({ get: () => localConfig.value.memberStopSec, set: (v) => form.set('memberStopSec', v) });
 const prizeStopSec = computed({ get: () => localConfig.value.prizeStopSec, set: (v) => form.set('prizeStopSec', v) });
@@ -236,7 +229,6 @@ const participantStop = computed({ get: () => localConfig.value.participantStop,
 const showPrizeName = computed({ get: () => localConfig.value.showPrizeName, set: (v) => form.set('showPrizeName', v) });
 const kakuhenMode = computed({ get: () => localConfig.value.kakuhenMode, set: (v) => form.set('kakuhenMode', v) });
 const kakuhenTimingsText = computed({ get: () => localConfig.value.kakuhenTimingsText, set: (v) => form.set('kakuhenTimingsText', v) });
-draft.track(() => [...localConfig.value.memberLotteryBgms, ...localConfig.value.memberResultBgms, ...localConfig.value.prizeLotteryBgms]);
 
 /** 確変対応ありの景品の数。確変の回数はこれに合わせる。 */
 const kakuhenPrizeCount = ref(0);
@@ -253,72 +245,17 @@ const kakuhenWarning = computed(() =>
         ? kakuhenCountWarning(parseTimingsText(localConfig.value.kakuhenTimingsText).length, kakuhenPrizeCount.value)
         : null);
 
-// 他の端末の変更が取り込まれたら読み直す(古い値のフォームを、そのまま保存して上書きしないため)。
-// 読み込みは「サーバーの値」だけを更新し、入力の途中の項目には触れない
-const reloadAfterSync = async () => {
-    await Promise.all([form.load(), loadKakuhenPrizeCount()]);
-};
+// 景品が変わったら、確変対応ありの数を数え直す
+const reloadPrizeCount = () => { void loadKakuhenPrizeCount(); };
 
-onMounted(async () => {
-    eventBus.on('syncPulled', reloadAfterSync);
-    await Promise.all([form.load(), draft.reload(), loadKakuhenPrizeCount()]);
+onMounted(() => {
+    eventBus.on('records:changed', reloadPrizeCount);
+    void loadKakuhenPrizeCount();
 });
 
 onBeforeUnmount(() => {
-    eventBus.off('syncPulled', reloadAfterSync);
+    eventBus.off('records:changed', reloadPrizeCount);
 });
-
-onBeforeRouteLeave((_to, _from, next) => {
-    if (hasUnsavedChanges.value) {
-        showUnsavedDialog.value = true;
-        pendingRoute.value = next;
-    } else {
-        next();
-    }
-});
-
-// per-screen sync removed; handled via header "一括同期"
-
-const handleSaveClick = async () => {
-    saving.value = true;
-    saveStatus.value = '保存中...';
-    try {
-        await form.save(async (cfg) => {
-            const payload = {
-                memberLotteryBgms: cfg.memberLotteryBgms,
-                memberResultBgms: cfg.memberResultBgms,
-                prizeLotteryBgms: cfg.prizeLotteryBgms,
-                kakuhenMode: cfg.kakuhenMode,
-                kakuhenFixedTimings: parseTimingsText(cfg.kakuhenTimingsText),
-                memberStopSec: clampMemberStopSec(cfg.memberStopSec),
-                prizeStopSec: clampPrizeStopSec(cfg.prizeStopSec),
-                participantStop: cfg.participantStop,
-                showPrizeName: cfg.showPrizeName,
-            };
-            await screenSettingsService.saveScreenSetting('main', 'main-screen-settings', payload, draft.filesFor([...payload.memberLotteryBgms, ...payload.memberResultBgms, ...payload.prizeLotteryBgms]));
-        });
-        await draft.reload();
-        saveStatus.value = '保存しました';
-    } catch (err) {
-        console.error('Failed to save main config', err);
-        saveStatus.value = '保存に失敗しました';
-    } finally {
-        saving.value = false;
-    }
-};
-
-const handleDiscardChanges = () => {
-    showUnsavedDialog.value = false;
-    form.discard();
-    if (pendingRoute.value) {
-        pendingRoute.value();
-    }
-};
-
-const handleCancelDiscard = () => {
-    showUnsavedDialog.value = false;
-    pendingRoute.value = null;
-};
 
 type BgmListKey = 'memberLotteryBgms' | 'memberResultBgms' | 'prizeLotteryBgms';
 
@@ -346,11 +283,6 @@ const removeBgm = (key: BgmListKey, index: number) => {
     gap: 8px;
     font-weight: 600;
     cursor: pointer;
-}
-
-.status-text {
-    font-size: var(--ui-font-sm, 0.875rem);
-    color: var(--ui-text-muted, #cfd6dd);
 }
 
 .screen-config {

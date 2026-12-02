@@ -1,26 +1,28 @@
-import { eventBus } from "@octopus/client-common/events/event-bus";
 import { inject, injectable } from "tsyringe";
 import {
   BLOB_HASH_PATTERN,
-  BlobRecordStore,
   HashedBlobStore,
-  blobRecordSyncTarget,
+  SaveInputError,
+  ServerRecord,
+  VersionedRecordCache,
   hashBlob,
-  mapPool,
-  textBlobRecordRemote,
-  withHashedBlobs,
 } from "@octopus/sync-engine";
-import type { HashedBlobRemote, SyncTarget } from "@octopus/sync-engine";
+import type { CommitOptions, HashedBlobRemote, UploadProgress } from "@octopus/sync-engine";
 import { extensionOfMime } from "@octopus/table-io";
-import { IApiClientToken } from "@octopus/infrastructures/interfaces";
-import type { IApiClient } from "@octopus/infrastructures/interfaces";
+import { IApiClientToken, IConcurrencyPolicyToken } from "@octopus/infrastructures/interfaces";
+import type { IApiClient, IConcurrencyPolicy, VersionedRecord } from "@octopus/infrastructures/interfaces";
 import { IQuizGameApiToken, QUIZ_BLOB_ROUTE, quizMediaNames, quizRecordHashes } from "../../server/quiz-api-contract";
 import type { QuizGameApi, QuizMediaInfo, QuizRecord, QuizRecordEntry } from "../../server/quiz-api-contract";
 import { Quiz } from "./quiz";
 import type { QuizFileSlot, UnloadedFiles } from "./quiz";
-import { asQuizRecord, changeQuizRecord } from "./quiz-record";
+import { decodeQuizRecord, emptyQuizRecord, putQuiz, quizItemOf, replaceQuizzes } from "./quiz-record";
+import type { QuizItem } from "./quiz-record";
 
-const RECORD_SYNC_KIND = "quizzes";
+/** `records:changed` で知らせる、クイズの一覧の種類の名前。 */
+export const QUIZ_RECORD_KIND = "quizzes";
+
+/** 保存はサーバーの応答まで待つ(GAS は時間がかかる)。 */
+const SAVE_TIMEOUT_MS = 180_000;
 
 /** 取り込む素材1つ: 中身とそのハッシュ(`hashBlob`)。 */
 export interface ImportedFile {
@@ -28,35 +30,55 @@ export interface ImportedFile {
   hash: string;
 }
 
+type OnProgress = (progress: UploadProgress) => void;
+
 /**
- * クイズの保存先。正となるのは、この端末(IndexedDB)の「クイズの一覧1件」(`{ data, updatedAt }`)だけ。
+ * クイズの保存先。正はサーバーの「クイズの一覧1件」(版付き)で、この端末(IndexedDB)は pull と保存の成功で更新する控え。
  * 一覧 `data` は `{ quizzes, media }`。画像・音声はクイズからファイル名(素材の名前)で参照し、同じ名前は同じ素材として1つだけ持つ。
- * `media`(名前 → ハッシュなど)は状態として持たず、一覧を書くたびにクイズが参照している名前から作り直す(`commit` が唯一の書き込み)。
+ * `media`(名前 → ハッシュなど)は状態として持たず、一覧を書くたびにクイズが参照している名前から作り直す。
+ * 保存は常にサーバーの最新に当てる(`putQuiz`)。控えを元に一覧全体を送ることはない。
  * 素材の中身はハッシュを名前にした別の置き場に置く。削除は一覧から外すだけで、サーバーが一覧を書くときに、外れたハッシュのファイルを消す。
- * 一覧が正なので、ファイルだけがあってクイズが無い、参照先が無い、という状態は作れない。
- * 一覧は以前のクイズの行と同じ保存先(`QuizData`)に、ファイルは別のデータベースに置く(既存のデータベースにストアを足さない)。
  */
 @injectable()
 export class QuizRepository {
-  private readonly list = new BlobRecordStore<QuizRecord>("quiz-game", "QuizData");
   private readonly blobs = new HashedBlobStore("quiz-game-blobs", "Blobs");
-  private legacyCleared: Promise<void> | null = null;
+  private readonly record: ServerRecord<QuizRecord>;
 
   constructor(
     @inject(IQuizGameApiToken) private readonly quizApi: QuizGameApi,
-    @inject(IApiClientToken) private readonly apiClient: IApiClient
-  ) {}
-
-  /** 以前の形式(クイズ1件ずつの行)のデータを、(初回だけ)使わずに消す。移行はしない。 */
-  private clearLegacy(): Promise<void> {
-    this.legacyCleared ??= this.list.purgeOtherRows().catch((e) => console.warn("[QuizRepository] failed to clear legacy rows", e));
-    return this.legacyCleared;
+    @inject(IApiClientToken) private readonly apiClient: IApiClient,
+    @inject(IConcurrencyPolicyToken) policy: IConcurrencyPolicy
+  ) {
+    this.record = new ServerRecord<QuizRecord>({
+      kind: QUIZ_RECORD_KIND,
+      cache: new VersionedRecordCache<QuizRecord>("quiz-game", "QuizData"),
+      local: this.blobs,
+      remote: {
+        record: {
+          read: async () => (await this.quizApi.getRecord({})).json,
+          save: (args) => this.quizApi.saveRecord(args, { timeout: SAVE_TIMEOUT_MS }),
+        },
+        blobs: this.blobRemote(),
+      },
+      decode: decodeQuizRecord,
+      hashesOf: (data) => quizRecordHashes(data).filter((h) => BLOB_HASH_PATTERN.test(h)),
+      pool: { concurrency: policy.maxConcurrency(QUIZ_RECORD_KIND) },
+    });
   }
 
-  /** いまの一覧(クイズと素材の索引)。 */
+  /** この端末の控えの一覧(クイズと素材の索引)。まだ受け取っていなければ空。 */
   async readRecord(): Promise<QuizRecord> {
-    await this.clearLegacy();
-    return asQuizRecord((await this.list.read())?.data);
+    return (await this.record.cached())?.data ?? emptyQuizRecord();
+  }
+
+  /** サーバーの最新の一覧と版(取込のプレビュー用。控えにも反映する)。 */
+  readLatest(): Promise<VersionedRecord<QuizRecord>> {
+    return this.record.readLatest();
+  }
+
+  /** サーバーの一覧と素材を、この端末の控えに取り込む。失敗は例外。 */
+  pull(): Promise<void> {
+    return this.record.pull();
   }
 
   /** 素材の中身(ハッシュで引く)。まだ手元に無ければ null。 */
@@ -73,62 +95,32 @@ export class QuizRepository {
     return Promise.all(quizzes.map((entry) => this.fromEntry(entry, media)));
   }
 
-  /** 一覧を書く唯一の場所。クイズの並びを `change` で変え、素材の索引を作り直す(参照先が無ければ書かずに例外)。 */
-  private async commit(
-    change: (quizzes: QuizRecordEntry[]) => QuizRecordEntry[],
-    added: ReadonlyMap<string, QuizMediaInfo> = new Map()
-  ): Promise<void> {
-    await this.clearLegacy();
-    await this.list.update((current) => changeQuizRecord(asQuizRecord(current), change, added));
-    eventBus.emit("syncDirty");
-  }
-
-  /** 保存する(同じ id があれば置き換え、無ければ末尾に足す)。 */
-  async saveQuiz(quiz: Quiz): Promise<void> {
-    const { entry, staged } = await this.toEntry(quiz);
-    await this.commit((all) => (all.some((e) => e.id === entry.id) ? all.map((e) => (e.id === entry.id ? entry : e)) : [...all, entry]), staged);
-  }
-
-  async addQuiz(quiz: Omit<Quiz, "id">): Promise<string> {
-    const id = crypto.randomUUID();
-    await this.saveQuiz(new Quiz({ ...quiz, id }));
-    return id;
-  }
-
-  async deleteQuizzes(ids: readonly string[]): Promise<void> {
-    const gone = new Set(ids);
-    await this.commit((all) => all.filter((e) => !gone.has(e.id)));
-  }
-
   /**
-   * 取り込みを反映する: 新しい素材を端末の置き場に並列に入れ、一覧を1回だけ書く(`next` が取込後のクイズの全部)。
-   * 送信は通常の同期に任せる(上げてから一覧を書くので、途中までの状態がサーバーに出ることはない)。
+   * 1件を保存する。`seen` は編集を始めたときに表示していた内容(`Quiz.seen`。追加なら undefined)。
+   * 他の人が同じクイズを変えていたら `StaleEditError`。サーバーが保存を確かめるまで完了しない。
    */
-  async applyImport(next: readonly QuizRecordEntry[], newFiles: ReadonlyMap<string, ImportedFile>): Promise<void> {
+  async saveQuiz(quiz: Quiz, seen: QuizItem | undefined, onProgress?: OnProgress): Promise<void> {
+    const { entry, staged, files } = await this.toEntry(quiz, seen);
+    await this.record.commit((latest) => putQuiz(latest, entry.id, seen, entry, staged), { added: files, onProgress });
+  }
+
+  /** 表示していたクイズを消す(一覧の書き込みは1回)。1件でも他の人が変えていたら、全部中止する。 */
+  async deleteQuizzes(seen: readonly QuizItem[]): Promise<void> {
+    await this.record.commit((latest) => seen.reduce((record, item) => putQuiz(record, item.id, item, undefined), latest));
+  }
+
+  /** 取り込みを反映する(`next` が取込後のクイズの全部)。`previewVersion` はプレビューで読んだ版で、変わっていたら中止する。 */
+  async applyImport(
+    previewVersion: number,
+    next: readonly QuizRecordEntry[],
+    newFiles: ReadonlyMap<string, ImportedFile>,
+    onProgress?: OnProgress
+  ): Promise<void> {
     const used = new Set(next.flatMap(quizMediaNames));
     const files = [...newFiles].filter(([name]) => used.has(name));
-    await mapPool(files, ([, f]) => this.blobs.put(f.hash, f.blob));
     const staged = new Map(files.map(([name, f]) => [name, { hash: f.hash, mime: f.blob.type, size: f.blob.size }] as const));
-    await this.commit(() => [...next], staged);
-  }
-
-  /** 同期の対象。一覧1件と、それが参照するファイル(上げる → 一覧 → 取ってくる)。 */
-  listSyncTargets(): SyncTarget[] {
-    const record = blobRecordSyncTarget(
-      RECORD_SYNC_KIND,
-      this.list,
-      textBlobRecordRemote<QuizRecord>({
-        read: async () => (await this.quizApi.getRecord({})).json,
-        write: (json) => this.quizApi.saveRecord({ json }),
-      })
-    );
-    return [
-      withHashedBlobs(record, {
-        local: this.blobs,
-        remote: this.blobRemote(),
-        hashesOf: (data) => quizRecordHashes(data).filter((h) => BLOB_HASH_PATTERN.test(h)),
-      }) as SyncTarget,
-    ];
+    const options: CommitOptions = { added: new Map(files.map(([, f]) => [f.hash, f.blob])), onProgress };
+    await this.record.commit((latest, version) => replaceQuizzes(latest, version, previewVersion, next, staged), options);
   }
 
   private blobRemote(): HashedBlobRemote {
@@ -143,17 +135,20 @@ export class QuizRepository {
    * クイズを一覧の1件にする。ファイルは置き場に入れ、名前(`File` ならそのファイル名)で参照する。
    * 同じクイズの中で、同じ名前の別のファイルがあれば例外。
    */
-  private async toEntry(q: Quiz): Promise<{ entry: QuizRecordEntry; staged: Map<string, QuizMediaInfo> }> {
+  private async toEntry(
+    q: Quiz,
+    seen: QuizItem | undefined
+  ): Promise<{ entry: QuizRecordEntry; staged: Map<string, QuizMediaInfo>; files: Map<string, Blob> }> {
     const staged = new Map<string, QuizMediaInfo>();
-    const { media } = await this.readRecord();
+    const files = new Map<string, Blob>();
     const refOf = async (blob: Blob | null | undefined, unloaded?: string): Promise<string | null> => {
       // 読み込んだときに端末に無かったファイルは、選び直されていなければ参照を残す(一覧から外れていれば残さない)
-      if (!blob) return unloaded && media[unloaded] ? unloaded : null;
+      if (!blob) return unloaded && seen && unloaded in seen.media ? unloaded : null;
       const hash = await hashBlob(blob);
       const name = blob instanceof File && blob.name ? blob.name : `${hash}${extensionOfMime(blob.type)}`;
       const prev = staged.get(name);
-      if (prev && prev.hash !== hash) throw new Error(`同じ名前「${name}」の別のファイルが、1つのクイズに含まれています`);
-      await this.blobs.put(hash, blob);
+      if (prev && prev.hash !== hash) throw new SaveInputError(`同じ名前「${name}」の別のファイルが、1つのクイズに含まれています`);
+      files.set(hash, blob);
       staged.set(name, { hash, mime: blob.type, size: blob.size });
       return name;
     };
@@ -177,10 +172,10 @@ export class QuizRepository {
           }
         : undefined,
     };
-    return { entry, staged };
+    return { entry, staged, files };
   }
 
-  /** まだ手元に無いファイル(同期の途中)は null のまま返す。ファイルは名前を持つ `File` で返す(保存し直しても同じ名前で参照される)。 */
+  /** まだ手元に無いファイル(取得の途中)は null のまま返す。ファイルは名前を持つ `File` で返す(保存し直しても同じ名前で参照される)。 */
   private async fromEntry(e: QuizRecordEntry, media: Readonly<Record<string, QuizMediaInfo>>): Promise<Quiz> {
     const unloaded: UnloadedFiles = {};
     const blobOf = async (name: string | null | undefined, onMissing?: (name: string) => void): Promise<Blob | null> => {
@@ -216,6 +211,7 @@ export class QuizRepository {
           }
         : undefined,
       unloaded,
+      seen: quizItemOf(e, media),
     });
   }
 }

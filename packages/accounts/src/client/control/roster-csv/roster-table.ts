@@ -129,8 +129,16 @@ export interface RosterTable<E extends RosterMember = RosterMember> {
   /** CSV の列の定義(見出しから決めるときは関数)。 */
   headers: HeadersSource;
   adapter(options: RosterAdapterOptions): TableAdapter<E>;
-  /** 名簿の人を、取込の計画で扱う項目にする。`photoFiles` は メンバーの ID → CSV に書く(書いてある)写真のファイル名。 */
-  current(members: readonly Member[], photoFiles: ReadonlyMap<string, string>): E[] | Promise<E[]>;
+  /**
+   * 名簿の人を、取込の計画で扱う項目にする。`photoFiles` は メンバーの ID → CSV に書く(書いてある)写真のファイル名。
+   * 名簿の外の項目を持つ表は、ここでサーバーの最新を読み、その読み取りを前提にした書き込み({@link RosterSnapshot.afterApply})を返す。
+   */
+  load(members: readonly Member[], photoFiles: ReadonlyMap<string, string>): RosterSnapshot<E> | Promise<RosterSnapshot<E>>;
+}
+
+/** 表の1回の読み取り。 */
+export interface RosterSnapshot<E extends RosterMember = RosterMember> {
+  rows: E[];
   /** 名簿に書いたあとに呼ぶ。追加・更新した項目(写真を用意できなかった行は含まない)について、名簿の外にある項目を書く。 */
   afterApply?(applied: readonly E[]): Promise<void>;
 }
@@ -139,12 +147,12 @@ export interface RosterTable<E extends RosterMember = RosterMember> {
 export const ROSTER_TABLE: RosterTable = {
   headers: ROSTER_HEADERS,
   adapter: rosterAdapter,
-  current: toRosterMembers,
+  load: (members, photoFiles) => ({ rows: toRosterMembers(members, photoFiles) }),
 };
 
 /** 管理者の列を持つ名簿の表(設定>メンバーが使う)。 */
 export const ADMIN_ROSTER_TABLE: RosterTable = {
   headers: ROSTER_ADMIN_HEADERS,
   adapter: (options) => rosterAdapter({ ...options, adminColumn: true }),
-  current: toRosterMembers,
+  load: (members, photoFiles) => ({ rows: toRosterMembers(members, photoFiles) }),
 };

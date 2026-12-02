@@ -6,7 +6,6 @@ import {
 } from "@octopus/infrastructures/interfaces";
 import { PlatformApiClient } from "@octopus/infrastructures/platform-api-client";
 import { PlatformConcurrencyPolicy } from "@octopus/infrastructures/platform-concurrency-policy";
-import { SyncRunner } from "@octopus/sync-engine";
 import {
   QUIZ_GAME_PREFIX,
   QUIZ_GAME_ENDPOINTS,
@@ -21,7 +20,7 @@ import { AddQuizUseCase } from "../use-cases/add-quiz-use-case";
 import { UpdateQuizUseCase } from "../use-cases/update-quiz-use-case";
 import { GetAllQuizzesUseCase } from "../use-cases/get-all-quizzes-use-case";
 import { DeleteQuizUseCase } from "../use-cases/delete-quiz-use-case";
-import { SyncService } from "../sync/sync-service";
+import { PullQuizzesUseCase } from "../use-cases/pull-quizzes-use-case";
 
 /** クイズの依存の登録。ビルド対象(GAS / Cloudflare)ごとの API クライアントなど、環境で変わるものをここで結ぶ。 */
 export class Container {
@@ -29,7 +28,7 @@ export class Container {
     // ビルド対象(GAS/Cloudflare)ごとに @octopus/infrastructures/platform-api-client が
     // 解決する実装(Viteのresolve.conditions)を登録する。
     container.register(IApiClientToken, { useClass: PlatformApiClient });
-    // 同期エンジンの並列度も同じ仕組みで環境ごとに切り替える。
+    // ファイルを並列に送受信する数も、同じ仕組みで環境ごとに切り替える。
     container.register(IConcurrencyPolicyToken, {
       useClass: PlatformConcurrencyPolicy,
     });
@@ -43,7 +42,8 @@ export class Container {
       ),
     });
 
-    container.register(QuizRepository, { useClass: QuizRepository });
+    // 同時の pull を1回にまとめるため、1つだけ作る
+    container.registerSingleton(QuizRepository);
 
     container.register(QuizRoundGateway, { useClass: QuizRoundGateway });
     container.register(QuizService, { useClass: QuizService });
@@ -54,7 +54,6 @@ export class Container {
       useClass: GetAllQuizzesUseCase,
     });
     container.register(DeleteQuizUseCase, { useClass: DeleteQuizUseCase });
-    container.register(SyncRunner, { useClass: SyncRunner });
-    container.register(SyncService, { useClass: SyncService });
+    container.register(PullQuizzesUseCase, { useClass: PullQuizzesUseCase });
   }
 }

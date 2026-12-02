@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import type { Browser, APIRequestContext, Page } from "@playwright/test";
 import { makeWav, TUNES } from "../../scripts/seed-content.js";
-import { adminRpc, createSession, expect, joinPortalAs, newDevice, openAdvanced, seedJackpot, test, issueLoginKey } from "./fixtures";
+import { adminRpc, createSession, expect, joinPortalAs, newDevice, openAdvanced, seedJackpot, expectJackpotPulled, test, issueLoginKey } from "./fixtures";
 import { advanceUntilStop, pressStop, stopAndMeasure } from "./helpers/jackpot-console";
 import { allStarts, installSoundTrace, soundFade, soundTrace, type SoundEvent } from "./helpers/sound-trace";
 
@@ -97,7 +97,9 @@ async function scene(browser: Browser, request: APIRequestContext, label: string
   await expect(host.page.locator(".host-view__title")).toBeVisible();
   await setup(host.page);
   await host.page.goto(`/#/session/host/${sessionId}`);
+  await host.page.reload(); // setup が画面を移っていなくても、ホストの準備(サーバーの取り込み)をやり直す
   await expect(host.page.locator(".host-view__title")).toBeVisible({ timeout: 60_000 });
+  await expectJackpotPulled(host.page, request); // ホストの準備が、入れた設定を取り込むまで待つ
   const guest = await joinPortalAs(browser, request, sessionId, MEMBER.id, memberKey);
   await openAdvanced(admin.page);
   await admin.page.getByRole("button", { name: "ジャックポット: 抽選" }).click();

@@ -28,7 +28,7 @@ async function refreshUsage() {
 }
 
 async function onClear() {
-    const ok = await confirm({ title: 'キャッシュを削除', message: '未アップロードのデータは破棄されます。続けますか?', confirmLabel: '削除', danger: true });
+    const ok = await confirm({ title: 'キャッシュを削除', message: 'この端末に保存した控えを消します。サーバーのデータは消えません。続けますか?', confirmLabel: '削除', danger: true });
     if (!ok) return;
     busy.value = true;
     message.value = '';

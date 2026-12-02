@@ -70,6 +70,8 @@ export interface SessionRepo {
   closeRound(closedAtMs: number): Promise<void>;
   /** 締切済みのラウンドを、回答を残したまま再開する(新しい締切を設定し、締切済みの印を外す)。 */
   reopenRound(deadlineMs: number): Promise<void>;
+  /** ラウンドと、その回答を消す(ラウンドが無い状態にする)。 */
+  discardRound(): Promise<void>;
   listAnswers(key: string): Promise<RoundAnswer[]>;
   /**
    * 受付中の回答を反映する。1人1件で、同じ参加者が別の選択肢を送ると置き換わる(`upsertAnswer`)。
@@ -194,7 +196,7 @@ interface AnswerChunk {
 function createKvRoundOps(
   storage: IKeyValueStorage,
   k: (name: string) => string
-): Pick<SessionRepo, "getRound" | "openRound" | "closeRound" | "reopenRound" | "listAnswers" | "upsertAnswer" | "removeAnswer"> {
+): Pick<SessionRepo, "getRound" | "openRound" | "closeRound" | "reopenRound" | "discardRound" | "listAnswers" | "upsertAnswer" | "removeAnswer"> {
   const chunkKey = (index: number): string => k(`answers/${index}`);
 
   /** このラウンドの回答のかたまりを、先頭から順に読む(満杯でないかたまりが最後)。 */
@@ -208,9 +210,18 @@ function createKvRoundOps(
     }
     return chunks;
   };
+  /** 回答のかたまりをすべて消す。同じ key のラウンドを作り直したとき、後ろのかたまりに残った前の回答が混ざらないように。 */
+  const clearChunks = async (): Promise<void> => {
+    await storage.deleteScalarsByPrefix(k("answers/"));
+  };
   return {
     getRound: () => readJson<StoredRound>(storage, k("round")),
+    async discardRound() {
+      await storage.deleteScalar(k("round"));
+      await clearChunks();
+    },
     async openRound(round) {
+      await clearChunks();
       await storage.set(chunkKey(0), JSON.stringify({ key: round.key, answers: [] } satisfies AnswerChunk));
       await storage.set(k("round"), JSON.stringify({ ...round, closedAtMs: null, answerCount: 0, answerRev: 0 } satisfies StoredRound));
     },

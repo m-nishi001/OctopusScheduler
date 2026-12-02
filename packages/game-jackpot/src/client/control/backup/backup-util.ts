@@ -11,7 +11,7 @@ import { LocalStorageService } from "@octopus/client-common/storage/local-storag
 
 /**
  * 書き出すストア（ストア名 → 内容）。景品と画面設定（と素材の索引）・メンバーの設定は、全体を `record` というキー1つに
- * `{ data: 全体, updatedAt: 最終更新日時 }` の形で持つ（同期の単位）。抽選結果と確変の予定はセッションの結果ファイル（サーバー）にあり、ここには無い。 */
+ * `{ version: 版, data: 全体 }` の形で持つ（サーバーの控え）。抽選結果と確変の予定はセッションの結果ファイル（サーバー）にあり、ここには無い。 */
 export const BACKUP_STORES = ["JackpotData", "MemberExtraData"] as const;
 
 const DB_NAME = "jackpot-game";

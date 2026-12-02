@@ -90,6 +90,49 @@ describe("setupHostAgent: session.navigate", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it("最新データの取り込みが終わるまで画面を開かず、終わったら開く", async () => {
+    const { router, admin } = await hostedScene();
+    let release!: () => void;
+    vi.mocked(prepareHostData).mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ ok: true, errors: [] }); }));
+    await admin.conn.issue("session", "navigate", { path: "/jackpot-opening" });
+    await settle(5000);
+    expect(router.currentRoute.value.fullPath).not.toBe("/execute/jackpot-opening");
+    release();
+    await settle(5000);
+    expect(router.currentRoute.value.fullPath).toBe("/execute/jackpot-opening");
+  });
+
+  it("直接の遷移(URL・Enter 相当の router.push)でも、ゲームの画面を開く前に最新化が通る。ゲーム以外の画面では取り込まない", async () => {
+    const { router } = await hostedScene();
+    vi.mocked(prepareHostData).mockClear();
+    let release!: () => void;
+    vi.mocked(prepareHostData).mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ ok: true, errors: [] }); }));
+    const pushing = router.push("/jackpot-opening");
+    await settle(5000);
+    expect(prepareHostData).toHaveBeenCalledOnce();
+    expect(router.currentRoute.value.fullPath).not.toBe("/execute/jackpot-opening");
+    release();
+    await pushing;
+    expect(router.currentRoute.value.fullPath).toBe("/execute/jackpot-opening");
+    vi.mocked(prepareHostData).mockClear();
+    await router.push("/");
+    expect(prepareHostData).not.toHaveBeenCalled();
+  });
+
+  it("取り込みが失敗(結果 ok=false / 例外)しても、警告を出して画面は開く", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { router, admin } = await hostedScene();
+    vi.mocked(prepareHostData).mockResolvedValueOnce({ ok: false, errors: ["クイズ: offline"] });
+    await admin.conn.issue("session", "navigate", { path: "/jackpot-opening" });
+    await settle(5000);
+    expect(router.currentRoute.value.fullPath).toBe("/execute/jackpot-opening");
+    vi.mocked(prepareHostData).mockRejectedValueOnce(new Error("boom"));
+    await admin.conn.issue("session", "navigate", { path: "/jackpot-description" });
+    await settle(5000);
+    expect(router.currentRoute.value.fullPath).toBe("/execute/jackpot-description");
+    expect(warn.mock.calls.filter(([m]) => String(m).startsWith("最新データ"))).toHaveLength(2);
+  });
+
   it("expectedPath が現在の画面と違う遷移(古い画面を見て押された主ボタン)は破棄する", async () => {
     const { router, admin } = await hostedScene();
     await admin.conn.issue("session", "navigate", { path: "/jackpot-description" });
@@ -124,6 +167,26 @@ describe("setupHostAgent: session.navigate", () => {
     await admin.conn.issue("jackpot", "back"); // 付けない操作は従来どおり通す
     await settle(8000);
     expect(received).toEqual(["advance", "back"]);
+  });
+
+  it("最新化の間だけ準備状態 session.ready を false で公開し、終わったら true に戻す", async () => {
+    const { admin, meta } = await hostedScene();
+    let release!: () => void;
+    vi.mocked(prepareHostData).mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ ok: true, errors: [] }); }));
+    await admin.conn.issue("session", "navigate", { path: "/jackpot-opening" });
+    await settle(1000);
+    expect((await env.hub.deps.repoFor(meta.id).getState())?.data).toMatchObject({ session: { ready: false } });
+    release();
+    await settle(5000);
+    expect((await env.hub.deps.repoFor(meta.id).getState())?.data).toMatchObject({ session: { path: "/execute/jackpot-opening", ready: true } });
+  });
+
+  it("最新化が失敗しても準備状態は true に戻る", async () => {
+    const { admin, meta } = await hostedScene();
+    vi.mocked(prepareHostData).mockRejectedValueOnce(new Error("boom"));
+    await admin.conn.issue("session", "navigate", { path: "/jackpot-opening" });
+    await settle(5000);
+    expect((await env.hub.deps.repoFor(meta.id).getState())?.data).toMatchObject({ session: { ready: true } });
   });
 
   it("遷移のたびに現在の画面を状態として公開する", async () => {
@@ -295,7 +358,7 @@ describe("setupHostAgent: リロード復帰", () => {
     vi.mocked(prepareHostData).mockClear();
     setupHostAgent(router2);
     await settle(5000);
-    expect(prepareHostData).toHaveBeenCalledOnce();
+    expect(prepareHostData).toHaveBeenCalledTimes(2); // 復帰時の取り込み + 不在中の遷移が待つ取り込み(実体は同じ1回に共有される)
     expect(agent2.active).toBe(true);
     expect(device2.conn.state.session?.id).toBe(meta.id);
     expect(router2.currentRoute.value.fullPath).toBe("/execute/jackpot-ending");

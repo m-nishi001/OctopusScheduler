@@ -289,6 +289,13 @@ export async function closeRound(deps: ServiceDeps, args: Parameters<typeof engi
   );
 }
 
+/** 締め切った回答を破棄する(やり直し)。同じセッションへの書き込みは、ロックで直列にする。 */
+export async function discardRound(deps: ServiceDeps, args: Parameters<typeof engine.discardRound>[1]) {
+  return deps.withLock(sessionLock(args.sessionId), LOCK_TIMEOUT_MS, () =>
+    engine.discardRound(engineDeps(deps, args.sessionId), args)
+  );
+}
+
 /** 回答は配列の読み書きなので、同一セッション内でロックして先着判定と件数を正しく保つ。 */
 export async function submitAnswer(deps: ServiceDeps, args: Parameters<typeof engine.submitAnswer>[1]) {
   return deps.withLock(sessionLock(args.sessionId), LOCK_TIMEOUT_MS, () =>

@@ -13,8 +13,9 @@ import { MAX_BLOB_BYTES } from "../interfaces/blob-limits";
 import { DomainError } from "../interfaces/domain-error";
 import type { IKeyValueStorage } from "../interfaces/key-value-storage";
 import type { ILock } from "../interfaces/lock";
+import { parseRecord, serializeRecord, type SaveRecordResult, type SaveVersionedRecordArgs } from "../interfaces/versioned-record";
 import { createDriveAssets } from "./drive-assets";
-import { encodeLocalName, makeKey } from "./item-key-naming";
+import { decodeItemId, encodeLocalName, makeKey, splitKey } from "./item-key-naming";
 import { StorageKind, storageNamespace, storagePath, type StorageModuleName } from "./storage-paths";
 
 /** ハッシュの形(SHA-256 の先頭32桁・16進の小文字)。クライアントの `hashBlob` と同じ。 */
@@ -26,14 +27,6 @@ export const MAX_BLOBS_PER_EXISTS = 500;
 
 const BLOB_FILE_NAME = "blob";
 const LOCK_TIMEOUT_MS = 10_000;
-
-/** 一覧が参照しているファイルが、サーバーに無い。リトライしても同じなので DomainError(次の同期でファイルを上げ直してから、また一覧を送る)。 */
-export class MissingBlobsError extends DomainError {
-  constructor(readonly hashes: string[]) {
-    super(`Record refers to blobs that are not stored: ${hashes.join(", ")}`);
-    this.name = "MissingBlobsError";
-  }
-}
 
 export interface HashedBlobDeps {
   storage: IKeyValueStorage;
@@ -80,15 +73,6 @@ export function createHashedBlobStore(module: StorageModuleName) {
 
   const storedHashes = async (deps: HashedBlobDeps): Promise<Set<string>> =>
     new Set((await assets.listMetadata(deps)).map((m) => m.driveDataId));
-
-  const removeBlobs = async (deps: HashedBlobDeps, hashes: string[]): Promise<void> => {
-    await Promise.all(
-      hashes.map(async (hash) => {
-        const prefix = `${module}/${StorageKind.Assets}/${hash}_`;
-        for (const item of await deps.storage.listByPrefix(prefix)) await deps.storage.delete(item.key);
-      })
-    );
-  };
 
   const blobKey = (hash: string): string => makeKey(storageNamespace(module, StorageKind.Assets), encodeLocalName(hash, BLOB_FILE_NAME));
 
@@ -146,49 +130,64 @@ export function createHashedBlobStore(module: StorageModuleName) {
       return { dataUrl: data?.fileDataUrl ?? null };
     },
 
-    /** 保存してある一覧のテキストを、そのまま返す。まだ無ければ null。読み取りの失敗は例外(空と取り違えて実データを上書きされないため)。 */
-    async getRecord(deps: HashedBlobDeps, args: { fileName: string }): Promise<{ json: string | null }> {
-      return { json: await deps.storage.getContentAsText(recordKey(args.fileName)) };
+    /** 保存してある版付きのレコードのテキスト。まだ無ければ null。読み取りの失敗・形式の違いは例外。 */
+    async getVersionedRecord(deps: HashedBlobDeps, args: { fileName: string }): Promise<{ json: string | null }> {
+      const json = await deps.storage.getContentAsText(recordKey(args.fileName));
+      parseRecord(json);
+      return { json };
     },
 
     /**
-     * 一覧のテキスト(`{ updatedAt, data }`)を、ロックの中でそのまま保存する。
-     * `hashesOf(data)` が一覧の参照するハッシュ。参照先のファイルが無ければ書かずに断り、
-     * 前の一覧にあって新しい一覧に無いハッシュのファイルを消す。
+     * 版付きのレコードを保存する。ロックの中で「読む → 版を比べる → 参照するファイルを確かめる → 書く → 外れたファイルを消す」の順に行う。
+     * ファイルを消すのは、保存に成功し、前の版が参照していて新しい版が参照しないものだけ。削除に失敗しても保存は成功(残るのは孤立ファイル)。
      */
-    async saveRecord(
+    async saveVersionedRecord(
       deps: RecordDeps,
-      args: { fileName: string; json: string },
+      args: { fileName: string } & SaveVersionedRecordArgs,
       hashesOf: (data: unknown) => string[]
-    ): Promise<void> {
+    ): Promise<SaveRecordResult> {
+      const { baseVersion } = args;
+      if (!Number.isInteger(baseVersion) || baseVersion < 0) throw new DomainError("baseVersion must be a non-negative integer");
+      let data: unknown;
+      try {
+        data = JSON.parse(args.json);
+      } catch {
+        throw new DomainError("json must be the JSON text of the record data");
+      }
       const key = recordKey(args.fileName);
-      const next = referencedHashes(args.json, hashesOf);
-      if (!next) throw new DomainError("Record must be JSON of { updatedAt, data }");
-      const run = async (): Promise<void> => {
-        const previous = referencedHashes(await deps.storage.getContentAsText(key), hashesOf) ?? new Set<string>();
-        const wanted = [...next];
-        if (wanted.length > 0) {
-          const stored = await storedHashes(deps);
-          const missing = wanted.filter((h) => !stored.has(h));
-          if (missing.length > 0) throw new MissingBlobsError(missing);
+      const references = (value: unknown) => new Set(hashesOf(value).filter((h) => BLOB_HASH_PATTERN.test(h)));
+      const run = async (): Promise<SaveRecordResult> => {
+        const text = await deps.storage.getContentAsText(key);
+        const current = parseRecord(text);
+        const version = current?.version ?? 0;
+        const next = serializeRecord(baseVersion + 1, data);
+        if (version !== baseVersion) {
+          // 通信の再試行で同じ保存がもう一度届いたときは、保存済みと答える
+          return text === next ? { result: "saved", version } : { result: "conflict", json: text };
         }
-        await deps.storage.putText(key, args.json, "application/json");
-        await removeBlobs(deps, [...previous].filter((h) => !next.has(h)));
+        const wanted = references(data);
+        const dropped = [...(current ? references(current.data) : [])].filter((h) => !wanted.has(h));
+        // ファイルの一覧は1回だけ取り、存在の確認と削除で使う
+        const stored = new Map<string, string[]>();
+        if (wanted.size > 0 || dropped.length > 0) {
+          for (const item of await deps.storage.listByPrefix(`${module}/${StorageKind.Assets}/`)) {
+            const hash = decodeItemId(splitKey(item.key).localName);
+            stored.set(hash, [...(stored.get(hash) ?? []), item.key]);
+          }
+        }
+        const missing = [...wanted].filter((h) => !stored.has(h));
+        if (missing.length > 0) return { result: "missing-blobs", hashes: missing };
+        await deps.storage.putText(key, next, "application/json");
+        try {
+          const gone = dropped.flatMap((h) => stored.get(h) ?? []);
+          if (gone.length > 0) await deps.storage.deleteMany(gone);
+        } catch (e) {
+          console.warn(`Failed to delete unreferenced blobs of ${key}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        return { result: "saved", version: baseVersion + 1 };
       };
-      await (deps.lock ? deps.lock.withLock(`record:${key}`, LOCK_TIMEOUT_MS, run) : run());
+      return deps.lock ? deps.lock.withLock(`record:${key}`, LOCK_TIMEOUT_MS, run) : run();
     },
-  };
-}
 
-/** 一覧のテキストが参照するハッシュ。`{ updatedAt, data }` として読めないときは null(無いテキストも null)。形の違うハッシュは無視せず例外にはしないが、集めるのは正しい形のものだけ。 */
-function referencedHashes(text: string | null, hashesOf: (data: unknown) => string[]): Set<string> | null {
-  if (!text) return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value) || !("data" in value)) return null;
-  return new Set(hashesOf((value as { data: unknown }).data).filter((h) => BLOB_HASH_PATTERN.test(h)));
+  };
 }

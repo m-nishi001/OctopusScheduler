@@ -13,6 +13,7 @@ import {
   route,
   sampleQuiz,
   seedJackpot,
+  expectQuizPulled,
   seedQuizzes,
   test,
 } from "./fixtures";
@@ -139,12 +140,12 @@ test("副ホストは主ホストを追い出さず、画面・抽選の当選�
 
   // 端末のデータ(景品・クイズ)は、主ホストと副ホストの両方に入れる(本番はサーバーから取り込む)
   await seedJackpot(host.page, { prizes: PRIZES });
-  await seedJackpot(m, { prizes: PRIZES });
   await seedQuizzes(host.page, [sampleQuiz("mirror-quiz", 120)]);
   await seedQuizzes(m, [sampleQuiz("mirror-quiz", 120)]);
   // 管理端末はクイズを選ぶので、同じものを入れて読み直す
   await seedQuizzes(admin.page, [sampleQuiz("mirror-quiz", 120)]);
   await admin.page.reload();
+  await expectQuizPulled(admin.page, request); // 管理画面が、入れたクイズを取り込むまで待つ
   await adminRpc(request, "sessionHub_setPortalSession", { sessionId, published: true });
   await adminRpc(request, "sessionHub_ensureJackpotPlan", { sessionId, plan: { kakuhenTimings: [1], reservedPrizeIds: [PRIZES[2].id] } });
   const guests = await Promise.all(ids.map((id) => loginByQr(browser, id, keys.get(id)!)));

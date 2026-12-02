@@ -117,7 +117,7 @@ export function onBeforeSignOut(handler: () => void): void {
 
 /**
  * このタブのログイン状態を捨てる: 動いているものを止めてから、sessionStorage を空にする。
- * IndexedDB は消さない(未アップロードの分は、次にログインしたときに送られる)。
+ * IndexedDB は消さない(サーバーの控えを、次にログインしたときに読み直す)。
  */
 export function clearTabSession(): void {
   for (const handler of signOutHandlers) handler();

@@ -3,6 +3,7 @@ import type { Component } from "vue";
 import { container } from "tsyringe";
 import { useRouter } from "vue-router";
 import { DrawApplicationService } from "@control/draw/draw-application-service";
+import { PullJackpotUseCase } from "@control/use-cases/pull-jackpot-use-case";
 import { JackpotRepository } from "@model/jackpot-repository";
 import { MemberRepository } from "@model/member/member-repository";
 import { ScreenSettingsService } from "@control/screen-config/screen-settings-service";
@@ -12,7 +13,7 @@ import { parseMemberStopSec, parsePrizeStopSec, DEFAULT_MEMBER_STOP_SEC, DEFAULT
 import { parseKakuhenPlan, AUTO_KAKUHEN_PLAN, type KakuhenPlan } from "@model/draw/kakuhen-plan";
 import { parseDemoDrawSettings, DEFAULT_DEMO_DRAW } from "@model/screen-config/demo-draw-setting";
 import { nextScreen, SCREEN_PATH } from "@model/screen-flow";
-import { DrawConflictError, NoEligibleMembersError } from "@model/errors";
+import { DrawConflictError, NoAvailablePrizesError, NoEligibleMembersError } from "@model/errors";
 import type { MemberDto } from "@control/member/dto/member-dto";
 import type { DrawResultDto } from "@control/draw/dto/draw-result-dto";
 import type { DrawMemberResponse } from "@control/draw/dto/draw-member-response";
@@ -99,6 +100,10 @@ export function useDrawOrchestrator() {
   const rehearsal = ref(false);
   /** 画面に出す知らせ(別の端末で結果がリセットされた、など)。 */
   const notice = ref<string | null>(null);
+  /** 抽選を始められない理由(景品が無い)。画面に出し続ける。直してから開き直す。 */
+  const setupError = ref<string | null>(null);
+  /** 開くときの最新データの取得に失敗した(失敗中は抽選しない。「再取得」で取り直す)。 */
+  const pullFailed = ref(false);
   const kakuhenOverlayVisible = ref(false);
 
   const ctx: DrawContext = {
@@ -529,7 +534,20 @@ export function useDrawOrchestrator() {
   /** 画面を開いたとき、演出が途中だった抽選があれば、同じ結果で演出し直す。 */
   let resumeSteps: Awaited<ReturnType<typeof resumeCycle>> | null = null;
 
-  onMounted(async () => {
+  /** 開くとき(と「再取得」のとき)の準備。サーバーの最新の景品・メンバーを取り込んでから読む(古い控えで抽選しない)。 */
+  const init = async () => {
+    setupError.value = null;
+    pullFailed.value = false;
+    try {
+      await container.resolve(PullJackpotUseCase).execute();
+    } catch (e) {
+      if (disposed) return;
+      console.error("[DrawOrchestrator] failed to pull the latest draw data", e);
+      pullFailed.value = true;
+      setupError.value = "最新の景品・メンバーを取得できませんでした。通信状況を確認して「再取得」を押してください";
+      return;
+    }
+    if (disposed) return;
     try {
       // 読み込みの途中で画面を離れたら、そこで打ち切る(保存先への書き込み・音・URL の作成をしない)
       const loadedPrizes = await prizeRepo.getPrizes();
@@ -591,7 +609,8 @@ export function useDrawOrchestrator() {
     } catch (e) {
       if (disposed) return;
       console.error("[DrawOrchestrator] failed to load draw data", e);
-      alertError(e);
+      if (e instanceof NoAvailablePrizesError) setupError.value = e.message;
+      else alertError(e);
       return;
     }
     if (disposed) return;
@@ -603,7 +622,8 @@ export function useDrawOrchestrator() {
       startPrefetch();
     }
     advance();
-  });
+  };
+  onMounted(init);
 
   // 画面を離れたら、キー操作の受付を止め、進行を止め、鳴らしているルーレットの BGM を止め、
   // 景品の画像のURLを破棄する（離れたあとに BGM が鳴り続けたり、URLが残ったりしないように）。
@@ -640,6 +660,9 @@ export function useDrawOrchestrator() {
     demoRound,
     demoRoundTotal,
     notice,
+    setupError,
+    pullFailed,
+    reload: init,
     advance,
     kakuhenOverlayVisible,
     currentMemberRes,

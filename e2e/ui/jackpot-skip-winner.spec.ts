@@ -64,9 +64,9 @@ async function scene(browser: Browser, request: APIRequestContext, label: string
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
+  await seedJackpot(host.page, { prizes: PRIZES });
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toContainText(label);
-  await seedJackpot(host.page, { prizes: PRIZES });
   await adminRpc(request, "sessionHub_setPortalSession", { sessionId, published: true });
   await adminRpc(request, "sessionHub_ensureJackpotPlan", { sessionId, plan: { kakuhenTimings: [1], reservedPrizeIds: [PRIZES[PRIZES.length - 1].id] } });
   const guests = await Promise.all(ids.map((id) => loginByQr(browser, id, keys.get(id)!)));

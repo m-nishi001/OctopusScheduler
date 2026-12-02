@@ -167,30 +167,10 @@ describe("media-panel: 読み込み", () => {
   });
 });
 
-describe("media-panel: ホストが公開した差(アップロード前の素材)", () => {
-  const slice = (over: Record<string, unknown> = {}) => ({ media: { rev: 1, pending: [], removedIds: [], truncated: 0, ...over } });
-  const pendingSong = { id: "newsong", name: "aaa-new.mp3", kind: "audio", folder: "" };
+describe("media-panel: ホストが公開した状態", () => {
+  const slice = (over: Record<string, unknown> = {}) => ({ media: { rev: 1, ...over } });
 
-  it("サーバーの一覧に、アップロード前の素材を足して出し、再生の指示も送れる(アップロードを待たない)", async () => {
-    const { wrapper, issue } = mountPanel({ roomData: slice({ pending: [pendingSong] }) });
-    await flushPromises();
-    const rows = wrapper.findAll('[data-testid="media-song"]').map((r) => r.text());
-    expect(rows).toHaveLength(3);
-    expect(rows[0]).toContain("aaa-new.mp3"); // 名前順
-    await find(wrapper, "media-play-newsong").trigger("click");
-    await flushPromises();
-    expect(issue).toHaveBeenLastCalledWith("media", "play", { assetId: "newsong", fadeSec: 2 });
-  });
-
-  it("ホストが消した素材は出さない。サーバーの一覧にも載った素材は重ねて出さない", async () => {
-    const { wrapper } = mountPanel({ roomData: slice({ pending: [{ id: "song1", name: "bgm.mp3", kind: "audio", folder: "" }], removedIds: ["song2"] }) });
-    await flushPromises();
-    const rows = wrapper.findAll('[data-testid="media-song"]').map((r) => r.text());
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toContain("bgm.mp3");
-  });
-
-  it("ホストの公開が無い(古いホスト・まだ公開していない)ときは、サーバーの一覧だけ", async () => {
+  it("ホストの公開が無い(古いホスト・まだ公開していない)ときも、サーバーの一覧を出す", async () => {
     const { wrapper } = mountPanel({ roomData: {} });
     await flushPromises();
     expect(wrapper.findAll('[data-testid="media-song"]')).toHaveLength(2);
@@ -201,26 +181,13 @@ describe("media-panel: ホストが公開した差(アップロード前の素�
     const { wrapper } = mountPanel({ loadMetas, roomData: slice({ rev: 1 }) });
     await flushPromises();
     expect(loadMetas).toHaveBeenCalledTimes(1);
-    await wrapper.setProps({ roomData: slice({ rev: 1, pending: [pendingSong] }) });
+    await wrapper.setProps({ roomData: slice({ rev: 1, lastError: { assetId: "song1", at: 1 } }) });
     await flushPromises();
     expect(loadMetas).toHaveBeenCalledTimes(1);
     await wrapper.setProps({ roomData: slice({ rev: 2 }) });
     await flushPromises();
     expect(loadMetas).toHaveBeenCalledTimes(2);
     expect(wrapper.findAll('[data-testid="media-song"]')).toHaveLength(2);
-  });
-
-  it("アップロードが済んで番号が変わると、重複せずサーバーの一覧の1件になる", async () => {
-    let metas = METAS;
-    const loadMetas = vi.fn(async () => metas);
-    const { wrapper } = mountPanel({ loadMetas, roomData: slice({ rev: 1, pending: [pendingSong] }) });
-    await flushPromises();
-    expect(wrapper.findAll('[data-testid="media-song"]')).toHaveLength(3);
-    metas = [...METAS, meta("newsong", "aaa-new.mp3")];
-    await wrapper.setProps({ roomData: slice({ rev: 2, pending: [] }) });
-    await flushPromises();
-    expect(wrapper.findAll('[data-testid="media-song"]')).toHaveLength(3);
-    expect(wrapper.text().match(/aaa-new\.mp3/g)).toHaveLength(1);
   });
 
   it("読み込み中に番号が変わったら、終わってからもう1回だけ読む", async () => {
@@ -237,14 +204,6 @@ describe("media-panel: ホストが公開した差(アップロード前の素�
     release();
     await flushPromises();
     expect(loadMetas).toHaveBeenCalledTimes(2);
-  });
-
-  it("載せきれなかった件数(truncated)を知らせる。0なら出さない", async () => {
-    const { wrapper } = mountPanel({ roomData: slice({ truncated: 7 }) });
-    await flushPromises();
-    expect(find(wrapper, "media-truncated").text()).toContain("7 件");
-    await wrapper.setProps({ roomData: slice({ truncated: 0 }) });
-    expect(find(wrapper, "media-truncated").exists()).toBe(false);
   });
 
   it("ホストで再生できなかった素材を知らせる。次の指示を送るまで見せ、開いた時点で既にあった失敗は見せない", async () => {

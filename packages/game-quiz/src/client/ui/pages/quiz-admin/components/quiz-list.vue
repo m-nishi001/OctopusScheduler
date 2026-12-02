@@ -2,12 +2,14 @@
     <div class="quiz-list">
         <UiToolbar>
             <UiButton variant="primary" icon="add" @click="addQuiz">追加</UiButton>
-            <UiButton v-if="selectedIds.length" variant="danger" icon="delete" :loading="deleting" @click="deleteSelected">
+            <UiButton v-if="selectedIds.length" variant="danger" icon="delete" :loading="saving" @click="deleteSelected">
                 選択を削除({{ selectedIds.length }})
             </UiButton>
             <TableIoToolbar :count="quizzes.length" :on-export="quizIo.onExport" media-label="素材も含める(ZIP)"
                 @import="importOpen = true" />
         </UiToolbar>
+        <UiNotice v-if="failure && !showModal" class="quiz-list__failure" :message="failure.message"
+            :action-label="failure.stale ? '最新を読み込む' : undefined" data-testid="quiz-list-error" @action="reloadList" />
         <DataTable :columns="columns" :rows="quizzes" row-key="id" selectable v-model:selected="selectedIds"
             :loading="loading" empty-text="クイズがありません">
             <template #cell-id="{ row }">
@@ -22,8 +24,8 @@
             <template #cell-timeLimit="{ row }">{{ row.timeLimit }}秒</template>
             <template #cell-actions="{ row }">
                 <div class="row-actions">
-                    <UiButton size="sm" icon="edit" icon-only aria-label="編集" @click="editQuiz(indexOf(row))" />
-                    <UiButton size="sm" icon="play" icon-only aria-label="プレビュー" @click="previewQuiz(indexOf(row))" />
+                    <UiButton size="sm" icon="edit" icon-only aria-label="編集" @click="editQuiz(row)" />
+                    <UiButton size="sm" icon="play" icon-only aria-label="プレビュー" @click="previewQuiz(row)" />
                     <UiButton size="sm" variant="danger" icon="delete" icon-only aria-label="削除"
                         @click="deleteOne(row)" />
                 </div>
@@ -33,25 +35,29 @@
         <TableImportDialog v-model="importOpen" :on-preview="quizIo.onPreviewImport" allow-replace
             media-label="素材フォルダ" media-hint="CSVの画像・BGMの列のファイル名と同じファイルが入ったフォルダ。ZIPなら不要です" />
 
-        <QuizModal v-if="showModal" :isEditing="isEditing" :currentQuiz="currentQuiz" @save="handleSave"
-            @close="closeModal" />
+        <QuizModal v-if="showModal" :key="modalKey" :isEditing="isEditing" :currentQuiz="currentQuiz" :saving="saving"
+            :failure="failure" @save="handleSave" @close="closeModal" @reload="reloadDialog" />
+        <UiBusyOverlay :visible="saving" title="サーバーに保存しています" :message="progress" />
     </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
 import { eventBus } from '@octopus/client-common/events/event-bus';
+import { useSave } from '@octopus/composables/use-save';
+import { uploadProgressText, type UploadProgress } from '@octopus/sync-engine/commit-record';
 import { useRouter } from 'vue-router';
 import { container } from 'tsyringe';
-import { DataTable, TableImportDialog, TableIoToolbar, UiButton, UiToolbar, toast, useConfirm, type DataTableColumn } from '@octopus/ui-kit';
+import { DataTable, TableImportDialog, TableIoToolbar, UiBusyOverlay, UiButton, UiNotice, UiToolbar, toast, useConfirm, type DataTableColumn } from '@octopus/ui-kit';
 import { normalizeCorrectNo } from '../../../../model/quiz';
 import QuizModal from './quiz-modal.vue';
 import { GetAllQuizzesUseCase } from '../../../../control/use-cases/get-all-quizzes-use-case';
 import { AddQuizUseCase } from '../../../../control/use-cases/add-quiz-use-case';
 import { UpdateQuizUseCase } from '../../../../control/use-cases/update-quiz-use-case';
 import { DeleteQuizUseCase } from '../../../../control/use-cases/delete-quiz-use-case';
+import { PullQuizzesUseCase } from '../../../../control/use-cases/pull-quizzes-use-case';
 import { quizTableIo } from '../../../../control/quiz-table/quiz-table-io';
-import { QuizRepository } from '../../../../model/quiz-repository';
+import { QUIZ_RECORD_KIND, QuizRepository } from '../../../../model/quiz-repository';
 import type { QuizDto, AddQuizDto } from '../../../../control/dto/quiz-dto';
 
 const router = useRouter();
@@ -72,14 +78,18 @@ const columns: DataTableColumn[] = [
 const quizzes = ref<QuizDto[]>([]);
 const loading = ref(true);
 const selectedIds = ref<string[]>([]);
-const deleting = ref(false);
 const importOpen = ref(false);
-const { confirmDelete } = useConfirm();
-const indexOf = (row: QuizDto) => quizzes.value.findIndex((q) => q.id === row.id);
+const { confirm, confirmDelete } = useConfirm();
+// 保存と削除は同時に1つだけ(サーバーの応答まで画面を覆うので、連打や Enter の重ね押しで二重に送らない)
+const { saving, failure, progress, run: runSave, clear: clearFailure } = useSave();
+const showProgress = (p: UploadProgress) => {
+    progress.value = uploadProgressText(p);
+};
 
 const showModal = ref(false);
 const isEditing = ref(false);
-const editingIndex = ref(-1);
+/** 開いている入力欄を作り直すための番号(最新を読み込んだときに増やす)。 */
+const modalKey = ref(0);
 const currentQuiz = ref<QuizDto>({
     id: '',
     title: '',
@@ -115,19 +125,18 @@ const quizIo = quizTableIo({
     warn: (message) => toast.error(message),
 });
 
-// 別端末/新しいブラウザでは初回表示後に背景同期でクイズが取り込まれるため、
-// 取り込み完了時に一覧を読み直す。編集中は editingIndex がずれないよう読み直さない。
-const onSyncPulled = () => {
-    if (!showModal.value) void loadQuizzes();
+// 端末の控えが変わったら(他の端末の変更を取り込んだ・保存した)一覧を読み直す。開いている入力欄は、開いたときの内容を保つ。
+const onRecordsChanged = ({ kind }: { kind: string }) => {
+    if (kind === QUIZ_RECORD_KIND) void loadQuizzes();
 };
 
 onMounted(() => {
     void loadQuizzes();
-    eventBus.on('syncPulled', onSyncPulled);
+    eventBus.on('records:changed', onRecordsChanged);
 });
 
 onUnmounted(() => {
-    eventBus.off('syncPulled', onSyncPulled);
+    eventBus.off('records:changed', onRecordsChanged);
 });
 
 const addQuiz = () => {
@@ -149,52 +158,51 @@ const addQuiz = () => {
         },
     };
     isEditing.value = false;
+    openModal();
+};
+
+const openModal = () => {
+    clearFailure();
     showModal.value = true;
 };
 
-const editQuiz = (index: number) => {
-    // 編集中の変更がキャンセルで一覧のデータへ漏れないよう、options と settings まで複製する(Blob は共有でよい)
-    const quiz = quizzes.value[index];
-    currentQuiz.value = {
-        ...quiz,
-        options: quiz.options.map((o) => ({ ...o })),
-        settings: quiz.settings ? { ...quiz.settings } : undefined,
-    };
-    editingIndex.value = index;
+// 編集中の変更がキャンセルで一覧のデータへ漏れないよう、options と settings まで複製する(Blob は共有でよい)
+const draftOf = (quiz: QuizDto): QuizDto => ({
+    ...quiz,
+    options: quiz.options.map((o) => ({ ...o })),
+    settings: quiz.settings ? { ...quiz.settings } : undefined,
+});
+
+const editQuiz = (quiz: QuizDto) => {
+    currentQuiz.value = draftOf(quiz);
     isEditing.value = true;
-    showModal.value = true;
+    openModal();
 };
 
-// 行の位置ではなく id で消す(確認を待つ間に一覧が入れ替わっても、別のクイズを消さない)。複数でも一覧の書き込みは1回。
-const deleteByIds = async (ids: string[], message: string) => {
-    if (!(await confirmDelete(message))) return;
-    deleting.value = true;
-    try {
-        await deleteQuizUseCase.execute({ ids });
-        const gone = new Set(ids);
-        quizzes.value = quizzes.value.filter((q) => !gone.has(q.id));
-        selectedIds.value = selectedIds.value.filter((id) => !gone.has(id));
-    } catch (error) {
-        console.error('削除エラー:', error);
-        toast.error('削除に失敗しました');
-    } finally {
-        deleting.value = false;
-    }
+// 表示していた内容を前提にして消す(確認を待つ間に一覧が入れ替わっても、別の内容は消さない)。複数でも一覧の書き込みは1回。
+const deleteRows = async (rows: QuizDto[], message: string) => {
+    const items = rows.flatMap((q) => (q.seen ? [q.seen] : []));
+    if (items.length === 0 || !(await confirmDelete(message))) return;
+    const ok = await runSave(() => deleteQuizUseCase.execute({ items }));
+    if (!ok) return;
+    const gone = new Set(items.map((i) => i.id));
+    selectedIds.value = selectedIds.value.filter((id) => !gone.has(id));
+    await loadQuizzes();
 };
 
-const deleteOne = (quiz: QuizDto) => deleteByIds([quiz.id], `「${quiz.title || quiz.id.substring(0, 8)}」を削除しますか?`);
-const deleteSelected = () => deleteByIds([...selectedIds.value], `選択した${selectedIds.value.length}件のクイズを削除しますか?`);
+const deleteOne = (quiz: QuizDto) => deleteRows([quiz], `「${quiz.title || quiz.id.substring(0, 8)}」を削除しますか?`);
+const deleteSelected = () => {
+    const rows = quizzes.value.filter((q) => selectedIds.value.includes(q.id));
+    return deleteRows(rows, `選択した${rows.length}件のクイズを削除しますか?`);
+};
 
 const handleSave = async (edited: QuizDto) => {
     const quiz = normalizeCorrectNo(edited);
-    try {
-        if (isEditing.value) {
-            // 更新
-            await updateQuizUseCase.execute(quiz);
-            quizzes.value[editingIndex.value] = { ...quiz };
-        } else {
-            // 追加
+    const ok = await runSave(async () => {
+        if (isEditing.value) await updateQuizUseCase.execute(quiz, showProgress);
+        else {
             const addDto: AddQuizDto = {
+                id: quiz.id,
                 title: quiz.title,
                 question: quiz.question,
                 correctNo: quiz.correctNo,
@@ -203,19 +211,52 @@ const handleSave = async (edited: QuizDto) => {
                 bgm: quiz.bgm,
                 settings: quiz.settings,
             };
-            const id = await addQuizUseCase.execute(addDto);
-            const newQuiz = { ...quiz, id };
-            quizzes.value.push(newQuiz);
+            await addQuizUseCase.execute(addDto, showProgress);
         }
-        closeModal();
+    });
+    if (!ok) return;
+    closeModal();
+    await loadQuizzes();
+};
+
+const reloadList = async () => {
+    try {
+        await container.resolve(PullQuizzesUseCase).execute();
+        clearFailure();
     } catch (error) {
-        console.error('保存エラー:', error);
-        toast.error('保存に失敗しました');
+        console.error('最新の取得エラー:', error);
+        toast.error('最新を取得できませんでした');
     }
+    await loadQuizzes();
+};
+
+// 他の人が更新していたとき: 入力を捨てて、最新の内容で入力欄を作り直す
+const reloadDialog = async () => {
+    const ok = await confirm({ message: '入力は破棄されます。続けますか?', confirmLabel: '破棄して読み込む', danger: true });
+    if (!ok) return;
+    try {
+        await container.resolve(PullQuizzesUseCase).execute();
+    } catch (error) {
+        console.error('最新の取得エラー:', error);
+        toast.error('最新を取得できませんでした');
+        return;
+    }
+    await loadQuizzes();
+    const latest = quizzes.value.find((q) => q.id === currentQuiz.value.id);
+    if (!latest) {
+        closeModal();
+        toast.info('このクイズは削除されていました');
+        return;
+    }
+    currentQuiz.value = draftOf(latest);
+    isEditing.value = true;
+    modalKey.value++;
+    clearFailure();
 };
 
 const closeModal = () => {
     showModal.value = false;
+    clearFailure();
 };
 
 const copyToClipboard = async (text: string) => {
@@ -228,8 +269,7 @@ const copyToClipboard = async (text: string) => {
     }
 };
 
-const previewQuiz = (index: number) => {
-    const quiz = quizzes.value[index];
+const previewQuiz = (quiz: QuizDto) => {
     // Start the preview flow by navigating to the intro preview route (injects preview:true)
     router.push({ name: 'quiz-intro-preview', params: { id: quiz.id } });
 };
@@ -254,6 +294,10 @@ const previewQuiz = (index: number) => {
 .quiz-question {
     color: var(--ui-text-muted, #cfd6dd);
     font-size: var(--ui-font-sm, 0.875rem);
+}
+
+.quiz-list__failure {
+    margin-bottom: var(--ui-space-3, 12px);
 }
 
 .row-actions {

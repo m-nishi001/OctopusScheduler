@@ -7,11 +7,17 @@ vi.mock("../../../../control/auth/auth-session", () => ({
   useAuthSession: () => ({ currentMember: ref({ id: "admin2", name: "田中", isAdmin: true }) }),
 }));
 
+const confirmMock = vi.fn(async (_options: unknown) => true);
+vi.mock("@octopus/ui-kit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@octopus/ui-kit")>();
+  return { ...actual, useConfirm: () => ({ ...actual.useConfirm(), confirm: confirmMock }) };
+});
+
 import SessionConsoleView from "../session-console-view.vue";
 import { makeDevice, makeRouter, registerHostAgent, setupSessionEnv, settle } from "./session-test-kit";
 import type { SessionEnv } from "./session-test-kit";
 import { PORTAL_EVENT_NS } from "@octopus/session-hub";
-import { GetAllQuizzesUseCase, QuizSyncService } from "@octopus/game-quiz";
+import { GetAllQuizzesUseCase, PullQuizzesUseCase } from "@octopus/game-quiz";
 
 let env: SessionEnv;
 
@@ -19,6 +25,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_700_000_000_000);
   container.clearInstances();
+  confirmMock.mockReset();
+  confirmMock.mockResolvedValue(true);
   sessionStorage.clear();
   env = setupSessionEnv();
 });
@@ -63,12 +71,12 @@ async function setupHosted() {
   return { meta, agent, device, received, nav, advanced };
 }
 
-function registerQuizList(list: Array<{ id: string; title: string; question: string }>, sync = vi.fn(async () => ({ results: [] }))) {
+function registerQuizList(list: Array<{ id: string; title: string; question: string }>, pull = vi.fn(async () => undefined)) {
   let current = list;
   const execute = vi.fn(async () => current);
   container.register(GetAllQuizzesUseCase, { useValue: { execute } as unknown as GetAllQuizzesUseCase });
-  container.register(QuizSyncService, { useValue: { syncAll: sync } as unknown as QuizSyncService });
-  return { execute, sync, set: (l: typeof list) => (current = l) };
+  container.register(PullQuizzesUseCase, { useValue: { execute: pull } as unknown as PullQuizzesUseCase });
+  return { execute, pull, set: (l: typeof list) => (current = l) };
 }
 
 async function mountConsole(sessionId: string) {
@@ -113,15 +121,14 @@ describe("管理コンソールのクイズ操作", () => {
     expect(nav).toEqual([{ path: "/quiz/q1/play?demo=1" }]);
   });
 
-  it("この端末にクイズが無ければ Drive から取り込んで読み直す。取り込めなければ「クイズがありません」", async () => {
+  it("この端末にクイズが無ければサーバーから取り込んで読み直す。取り込めなければ「クイズがありません」", async () => {
     const { meta } = await setupHosted();
     const list = registerQuizList([]);
-    list.sync.mockImplementation(async () => {
+    list.pull.mockImplementation(async () => {
       list.set([{ id: "q9", title: "取り込んだクイズ", question: "?" }]);
-      return { results: [] };
     });
     const { wrapper } = await mountConsole(meta.id);
-    expect(list.sync).toHaveBeenCalledTimes(1);
+    expect(list.pull).toHaveBeenCalledTimes(1);
     expect(wrapper.find('[data-testid="quiz-select"]').text()).toContain("取り込んだクイズ");
 
     container.clearInstances();
@@ -131,6 +138,35 @@ describe("管理コンソールのクイズ操作", () => {
     const { wrapper: empty } = await mountConsole(meta2.id);
     expect(empty.find('[data-testid="quiz-select"]').text()).toContain("クイズがありません");
     expect(btn(empty, "出題").attributes("disabled")).toBeDefined();
+  });
+
+  it("端末の控えが古くても、入室のたびにサーバーの最新へ置き換わる", async () => {
+    const { meta } = await setupHosted();
+    const list = registerQuizList([{ id: "oc1", title: "古いクイズ", question: "?" }]);
+    list.pull.mockImplementation(async () => {
+      list.set([{ id: "mirror-quiz", title: "最新クイズ", question: "?" }]);
+    });
+    const { wrapper } = await mountConsole(meta.id);
+    expect(list.pull).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-testid="quiz-select"]').findAll("option").map((o) => o.text())).toEqual(["最新クイズ"]);
+    expect((wrapper.find('[data-testid="quiz-select"]').element as HTMLSelectElement).value).toBe("mirror-quiz");
+  });
+
+  it("取り込みに失敗しても控えは残り、「再取得」で最新に置き換えられる", async () => {
+    const { meta } = await setupHosted();
+    const list = registerQuizList([{ id: "oc1", title: "控えのクイズ", question: "?" }]);
+    list.pull.mockRejectedValueOnce(new Error("offline"));
+    const { wrapper } = await mountConsole(meta.id);
+    expect(wrapper.find('[data-testid="quiz-select"]').text()).toContain("控えのクイズ");
+    expect(wrapper.find('[data-testid="quiz-reload"]').exists()).toBe(true);
+
+    list.pull.mockImplementationOnce(async () => {
+      list.set([{ id: "q2", title: "最新クイズ", question: "?" }]);
+    });
+    await wrapper.find('[data-testid="quiz-reload"]').trigger("click");
+    await settle();
+    expect(wrapper.find('[data-testid="quiz-select"]').text()).toContain("最新クイズ");
+    expect(wrapper.find('[data-testid="quiz-reload"]').exists()).toBe(false);
   });
 
   it("クイズを始める1回で、クイズ名のイベント開催とイントロ画面への切り替えが済む(デモは ?demo=1 付き)", async () => {
@@ -288,5 +324,48 @@ describe("管理コンソールのクイズ操作", () => {
     const { wrapper } = await mountConsole(meta.id);
     expect(wrapper.find('[data-testid="now"]').text()).toContain("待機中");
     expect(wrapper.find('[data-testid="quiz-state"]').text()).toBe("");
+  });
+});
+
+describe("コントロール画面: クイズの「やり直す」", () => {
+  /** 1人が回答して締め切った出題画面を、ホストが映している状態。 */
+  async function closedQuestion() {
+    const { meta, agent, device } = await setupHosted();
+    const navigated: unknown[] = [];
+    agent.router.register("session", (c) => void navigated.push(c.payload), null);
+    registerQuizList([{ id: "q1", title: "果物", question: "?" }]);
+    await env.repo.setPortalSession(meta.id, true);
+    await device.conn.openRound("q1:live", OPTIONS, 30_000);
+    const player = makeDevice(env.hub, { memberId: "p1", memberName: "p1" });
+    await player.conn.joinPortal();
+    await player.conn.answer("q1:live", 2);
+    await device.conn.closeRound("q1:live");
+    await agent.publishSlice("session", { path: "/execute/quiz/q1/play" });
+    await agent.publishSlice("quiz", quizState({ phase: "closed" }));
+    const { wrapper } = await mountConsole(meta.id);
+    await settle(8000);
+    const answers = () => device.conn.getAnswers("q1:live").then((r) => r.answers.length, () => "discarded" as const);
+    return { wrapper, answers, navigated };
+  }
+
+  it("確認で「キャンセル」すると、回答は残り、画面も移らない", async () => {
+    const { wrapper, answers, navigated } = await closedQuestion();
+    confirmMock.mockResolvedValueOnce(false);
+    await wrapper.find('[data-testid="redo-button"]').trigger("click");
+    await settle(5000);
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(confirmMock.mock.calls[0][0]).toMatchObject({ message: "回答が破棄されます。続けますか?", danger: true });
+    expect(await answers()).toBe(1);
+    expect(navigated).toEqual([]);
+    wrapper.unmount();
+  });
+
+  it("確認で「やり直す」を選ぶと、回答を破棄して、ホストをエントリー画面へ戻す", async () => {
+    const { wrapper, answers, navigated } = await closedQuestion();
+    await wrapper.find('[data-testid="redo-button"]').trigger("click");
+    await settle(5000);
+    expect(await answers()).toBe("discarded");
+    expect(navigated).toEqual([{ path: "/quiz/q1/entry" }]);
+    wrapper.unmount();
   });
 });

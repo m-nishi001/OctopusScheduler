@@ -1,15 +1,18 @@
 /**
  * 設定>アセットの一括書き出し・取込を、画面の部品(ui-kit の `TableIoToolbar` / `TableImportDialog`)につなぐ。
  * 判断は `@octopus/table-io` の `planImport` と {@link ./asset-table} に任せ、ここは
- * 「読む → 計画する(プレビュー)→ 素材の一覧を1回書く → 置き換えなら消す」という順序だけを受け持つ。状態は持たない。
+ * 「サーバーの最新を読む → 計画する(プレビュー)→ 素材の一覧を1回保存する(置き換えの削除も同じ1回)」という順序だけを受け持つ。状態は持たない。
  * 置き換えでも、イベントが使っている素材は消さない。
  */
 import { saveFile } from "@octopus/client-common/blob/save-file";
 import type { FileToSave } from "@octopus/client-common/blob/save-file";
+import { uploadProgressText } from "@octopus/sync-engine/commit-record";
+import type { UploadProgress } from "@octopus/sync-engine/commit-record";
 import { hashBlob } from "@octopus/sync-engine/hash-blob";
 import { mapPool } from "@octopus/sync-engine/pool/promise-pool";
 import type { PoolOptions } from "@octopus/sync-engine/pool/promise-pool";
 import { MAX_BLOB_BYTES } from "@octopus/infrastructures/interfaces";
+import type { VersionedRecord } from "@octopus/infrastructures/interfaces";
 import { buildZip, exportTable, parseTable, planImport, explainOversized, flagOversizedRows, readImportFiles, referencedMedia } from "@octopus/table-io";
 import type { ImportMode } from "@octopus/table-io";
 import type { AssetRecordEntry } from "../../../server/scheduler-api-contract";
@@ -21,9 +24,17 @@ import type { IncomingAsset } from "./asset-table";
 /** 書き出し・取込が使う素材の窓口(`AssetService` がそのまま満たす)。 */
 export interface AssetTableAssets {
   readEntries(): Promise<AssetRecordEntry[]>;
+  /** サーバーの最新の一覧と版。 */
+  readLatest(): Promise<VersionedRecord<AssetRecordEntry[]>>;
   blobOf(hash: string): Promise<Blob | null>;
-  applyImport(files: readonly ImportedAsset[], directories?: ReadonlyMap<string, string | undefined>): Promise<void>;
-  deleteAssets(ids: string[]): Promise<void>;
+  /** 追加・差し替え・置き場所・削除を1回の保存で行う。版がプレビューと違えば中止する。 */
+  applyImport(
+    previewVersion: number,
+    files: readonly ImportedAsset[],
+    directories?: ReadonlyMap<string, string | undefined>,
+    deleteIds?: readonly string[],
+    onProgress?: (progress: UploadProgress) => void
+  ): Promise<void>;
 }
 
 /** 置き換えで素材を消してよいか決めるために、イベントが使っている素材を知る窓口(`AppEventService` が満たす)。 */
@@ -93,8 +104,8 @@ export async function previewAssetImport(input: AssetImportInput, deps: AssetTab
 
   // CSV が指していて、選ばれたファイルにある素材だけ、ハッシュを並列に計算する。
   const referenced = referencedMedia(parsed, files);
-  const [entries, events, hashes] = await Promise.all([
-    deps.assets.readEntries(),
+  const [{ version, data: entries }, events, hashes] = await Promise.all([
+    deps.assets.readLatest(),
     deps.events.getScheduleEvents(),
     mapPool(referenced, async (name) => [name, await hashBlob(files.get(name)!)] as const, deps.pool),
   ]);
@@ -132,11 +143,7 @@ export async function previewAssetImport(input: AssetImportInput, deps: AssetTab
         if (file && changed.has(item.name)) files.push({ id: item.id, name: item.name, blob: file.blob, hash: file.hash });
         directories.set(item.id, directoryOf(item.folder));
       }
-      await deps.assets.applyImport(files, directories);
-      if (plan.deletes.length > 0) {
-        onProgress("ファイルに無い素材を削除しています");
-        await deps.assets.deleteAssets(plan.deletes.map((a) => a.id));
-      }
+      await deps.assets.applyImport(version, files, directories, plan.deletes.map((a) => a.id), (p) => onProgress(uploadProgressText(p)));
       await deps.afterImport?.();
       const c = plan.counts;
       return {

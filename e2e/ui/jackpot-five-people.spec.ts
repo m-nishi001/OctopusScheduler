@@ -41,9 +41,9 @@ test("管理者+参加者4名・景品10件: 当選表示の自動クローズ�
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
+  await seedJackpot(host.page, { prizes: PRIZES });
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toContainText("五人会場");
-  await seedJackpot(host.page, { prizes: PRIZES });
   await adminRpc(request, "sessionHub_setPortalSession", { sessionId, published: true });
 
   // イベントを始め、参加者4人がポータルに入る(抽選の対象は既定の「参加者全員(自動)」。エントリーは要らない)

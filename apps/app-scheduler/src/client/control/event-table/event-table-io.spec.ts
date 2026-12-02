@@ -56,8 +56,9 @@ async function setup(initialAssets: [name: string, text: string, type: string, i
   let events = [...initialEvents];
   const assets: EventTableAssets = {
     readEntries: async () => entries,
+    readLatest: async () => ({ version: 3, data: entries }),
     blobOf: async (hash) => blobs.get(hash) ?? null,
-    applyImport: vi.fn(async (files: readonly ImportedAsset[]) => {
+    applyImport: vi.fn(async (_version: number, files: readonly ImportedAsset[]) => {
       for (const f of files) {
         blobs.set(f.hash, f.blob);
         const entry = { id: f.id, name: f.name, mime: f.blob.type, hash: f.hash, size: f.blob.size, uploadedAt: "t", lastUpdated: "t" };

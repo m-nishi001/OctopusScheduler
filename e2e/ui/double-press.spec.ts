@@ -28,9 +28,9 @@ async function scene(browser: Browser, request: APIRequestContext, label: string
   sessionIds.push(sessionId);
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
+  await seedJackpot(host.page, { prizes: PRIZES, screens: [DESCRIPTION] });
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toBeVisible();
-  await seedJackpot(host.page, { prizes: PRIZES, screens: [DESCRIPTION] });
   await publishPortal(request, sessionId);
   await adminRpc(request, "sessionHub_ensureJackpotPlan", { sessionId, plan: { kakuhenTimings: [], reservedPrizeIds: [] } });
   const guest: Device = await loginByQr(browser, MEMBER.id, memberKey);
@@ -140,15 +140,13 @@ test("説明画面の二度押し: 同じページを見て2回押した「次�
 test("クイズの二度押し: どの画面でも、同じ画面を見て押した2回目の「次へ」は画面を飛ばさず、順位発表の2回目は景品を閉じない", async ({ browser, request }) => {
   test.setTimeout(240_000);
   const admin = await newDevice(browser, { signedIn: true });
+  await seedQuizzes(admin.page, [sampleQuiz("twice1", 60)]);
   const { id: sessionId } = await createSession(admin.page, "二度押しクイズ");
   sessionIds.push(sessionId);
-  await seedQuizzes(admin.page, [sampleQuiz("twice1", 60)]);
-  await admin.page.reload();
   const host = await newDevice(browser, { signedIn: true, projector: true });
   host.page.on("dialog", (d) => void d.dismiss());
   await host.page.goto(`/#/session/host/${sessionId}`);
   await expect(host.page.locator(".host-view__title")).toBeVisible();
-  await seedQuizzes(host.page, [sampleQuiz("twice1", 60)]);
   await publishPortal(request, sessionId);
   const winner = await loginByQr(browser, MEMBER.id, memberKey);
 

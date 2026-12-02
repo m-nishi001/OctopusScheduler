@@ -1,25 +1,36 @@
 /**
  * 景品の一括書き出し・取込を、画面の部品(ui-kit の `TableIoToolbar` / `TableImportDialog`)につなぐ。
  * 判断は `@octopus/table-io` の `planImport` と {@link ./prize-table} に任せ、ここは
- * 「読む → 計画する(プレビュー)→ レコードを1回だけ書く」という順序だけを受け持つ。状態は持たない。
+ * 「サーバーの最新を読む → 計画する(プレビュー)→ その版のままならレコードを1回だけ書く」という順序だけを受け持つ。状態は持たない。
  */
 import { saveFile } from "@octopus/client-common/blob/save-file";
 import type { FileToSave } from "@octopus/client-common/blob/save-file";
 import { hashBlob } from "@octopus/sync-engine/hash-blob";
 import { mapPool } from "@octopus/sync-engine/pool/promise-pool";
 import type { PoolOptions } from "@octopus/sync-engine/pool/promise-pool";
+import { uploadProgressText } from "@octopus/sync-engine/commit-record";
+import type { UploadProgress } from "@octopus/sync-engine/commit-record";
 import { MAX_BLOB_BYTES } from "@octopus/infrastructures/interfaces";
+import type { VersionedRecord } from "@octopus/infrastructures/interfaces";
 import { buildZip, diffMedia, exportTable, parseTable, planImport, explainOversized, readImportFiles, referencedMedia } from "@octopus/table-io";
 import type { ImportMode } from "@octopus/table-io";
 import type { JackpotRecord, Prize } from "../../../server/jackpot-api-contract";
-import type { ImportedFile } from "../../model/jackpot-repository";
+import type { ImportedFile } from "../../model/jackpot-media";
 import { orderImportedPrizes, PRIZE_CSV_NAME, PRIZE_HEADERS, PRIZE_RETIRED_HEADERS, prizeAdapter } from "./prize-table";
 
 /** 書き出し・取込が使う景品の窓口(`JackpotRepository` がそのまま満たす)。 */
 export interface PrizeTableRepository {
+  /** 手元の控え(書き出しが使う)。 */
   readRecord(): Promise<JackpotRecord>;
+  /** サーバーの最新と版(取込のプレビューが使う)。 */
+  readLatest(): Promise<VersionedRecord<JackpotRecord>>;
   blobOf(name: string): Promise<Blob | null>;
-  applyPrizeImport(next: readonly Prize[], newFiles: ReadonlyMap<string, ImportedFile>): Promise<void>;
+  applyPrizeImport(
+    previewVersion: number,
+    next: readonly Prize[],
+    newFiles: ReadonlyMap<string, ImportedFile>,
+    onProgress?: (progress: UploadProgress) => void
+  ): Promise<void>;
 }
 
 export interface PrizeTableIoDeps {
@@ -72,8 +83,8 @@ export async function previewPrizeImport(input: PrizeImportInput, deps: PrizeTab
   if (!parsed.ok) return parsed;
 
   // CSV が指していて、選ばれたファイルにある素材だけ、ハッシュを並列に計算する。
-  const [record, hashes] = await Promise.all([
-    deps.repo.readRecord(),
+  const [{ version, data: record }, hashes] = await Promise.all([
+    deps.repo.readLatest(),
     mapPool(referencedMedia(parsed, files), async (name) => [name, await hashBlob(files.get(name)!)] as const, deps.pool),
   ]);
   const incoming = new Map(hashes);
@@ -93,7 +104,7 @@ export async function previewPrizeImport(input: PrizeImportInput, deps: PrizeTab
       if (!plan.ok) throw new Error("エラーの行があるため取り込めません");
       onProgress("景品を更新しています");
       const newFiles = new Map([...changed].map((name) => [name, { blob: files.get(name)!, hash: incoming.get(name)! }] as const));
-      await deps.repo.applyPrizeImport(orderImportedPrizes(plan, input.mode), newFiles);
+      await deps.repo.applyPrizeImport(version, orderImportedPrizes(plan, input.mode), newFiles, (p) => onProgress(uploadProgressText(p)));
       await deps.afterImport?.();
       const c = plan.counts;
       return {

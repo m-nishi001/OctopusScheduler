@@ -39,7 +39,7 @@ describe("device-cache-footer", () => {
     await wrapper.get("button").trigger("click");
     await flushPromises();
     expect(cache.clear).not.toHaveBeenCalled();
-    expect(confirm.mock.calls[0][0].message).toBe("未アップロードのデータは破棄されます。続けますか?");
+    expect(confirm.mock.calls[0][0].message).toBe("この端末に保存した控えを消します。サーバーのデータは消えません。続けますか?");
 
     confirm.mockResolvedValueOnce(true);
     usage.get.mockResolvedValue(0);

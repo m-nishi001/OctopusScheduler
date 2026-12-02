@@ -17,8 +17,7 @@
 | UiButton | primary/secondary/danger/ghost、sm/md、loading、icon |
 | UiIcon | 自前SVGアイコン(`components/ui-icon/icons.ts` に追加) |
 | FormGrid / UiField | 2カラム自動折返しのフォーム |
-| HeaderActions | ヘッダー右側の標準操作(同期状態/バックアップ/ホーム)。`sync-status` `sync-error` を渡すと同期インジケータを表示(`sync-log` `sync-kind-labels` も渡すと、押して開く詳細に失敗と反映の記録を出す) |
-| SyncStatusIndicator | 同期状態(同期済み/同期中/エラー)の表示。押せるボタンで、`log` を渡すと `UiDialog` で失敗と「他の端末の変更を反映」の記録(時刻・対象・結果・理由)を開く |
+| HeaderActions | ヘッダー右側の標準操作(バックアップ/ホーム) |
 | TableIoToolbar / TableImportDialog | 表の一括入出力の部品(`components/table-io`)。書き出し(CSV・「素材も含める(ZIP)」)と取込のプレビュー(行ごとの追加・更新・エラー。エラー行があれば取り込めない)。ロジックは `@octopus/table-io` |
 | MemberEditor | メンバー(名簿)の編集部品(`components/member-editor`) |
 | UiToolbar | 一覧上部の操作ボタン行(折返し対応) |

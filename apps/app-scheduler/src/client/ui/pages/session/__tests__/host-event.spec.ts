@@ -5,6 +5,7 @@ import { createSessionDrawPool, registerEventHost } from "../../../../control/se
 import type { EventStorage } from "../../../../control/session/event-host";
 import { makeDevice, registerHostAgent, setupSessionEnv, settle } from "./session-test-kit";
 import type { FaultInjector } from "@octopus/session-hub/testing";
+import { MemoryDeviceStore } from "@octopus/session-hub";
 import type { SessionEnv } from "./session-test-kit";
 
 let env: SessionEnv;
@@ -182,6 +183,31 @@ describe("registerEventHost", () => {
     await agent.connection.joinOperator({ sessionId: first.meta.id, role: "host", label: "PC", takeover: true });
     await settle(5000);
     expect(await first.published()).toEqual(before);
+  });
+
+  it("再読み込みで復帰した直後(接続の確認が返る前)から、発生中のイベントが分かる(回答の回のキーが変わらない)", async () => {
+    const storage = memoryStorage();
+    const meta = await env.repo.create({ name: "受付会場" });
+    const store = new MemoryDeviceStore();
+    const before = new HostAgent(makeDevice(env.hub, { memberId: "admin1", store }).conn);
+    registerHostAgent(env); // 公開のたびに使う部品(音など)を DI に用意する
+    registerEventHost(before, options(storage));
+    await before.connection.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
+    const admin = makeDevice(env.hub, { memberId: "admin2" });
+    await admin.conn.joinOperator({ sessionId: meta.id, role: "admin", label: "A" });
+    await admin.conn.issue("event", "start", { title: "第1部" });
+    await settle(5000);
+    const eventId = before.eventId;
+    expect(eventId).not.toBeNull();
+    before.connection.dispose();
+
+    const reloaded = new HostAgent(makeDevice(env.hub, { memberId: "admin1", store }).conn);
+    registerEventHost(reloaded, options(storage));
+    expect(reloaded.restore()).toBe(true);
+    // 時間を進めない: 出題画面は、サーバーの返事を待たずに回のキーを作る
+    expect(reloaded.connection.state.phase).toBe("joining");
+    expect(reloaded.eventId).toBe(eventId);
+    reloaded.connection.dispose();
   });
 
   it("壊れた保存データは捨てて、イベント無しで始める", async () => {

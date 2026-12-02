@@ -3,11 +3,11 @@
  *
  * 画像(PNG)と音(WAV)はこのファイルで生成する(ネットワーク不要・著作権の問題なし・決定的)。
  * R2 のキー・保存形式は実アプリの同期処理に合わせてある:
- *   - クイズ一覧         quiz-game/json/quiz-list.json    ({ updatedAt, data: { quizzes, media } }、画像・音声は素材の名前で参照し、media が 名前 → ハッシュ・MIME・サイズ)
+ *   - クイズ一覧         quiz-game/json/quiz-list.json    ({ version, data: { quizzes, media } }、画像・音声は素材の名前で参照し、media が 名前 → ハッシュ・MIME・サイズ)
  *   - クイズのアセット   quiz-game/assets/<ハッシュ>_blob  (ハッシュ = 中身の SHA-256 の先頭32桁。アプリの hashBlob と同じ)
- *   - ジャックポット     jackpot-game/json/jackpot-config.json ({ updatedAt, data: { schemaVersion, prizes, screens, media } }。景品と画面設定(settingValue は JSON 文字列)は素材の名前で参照し、media が 名前 → ハッシュ・MIME・サイズ)
+ *   - ジャックポット     jackpot-game/json/jackpot-config.json ({ version, data: { schemaVersion, prizes, screens, media } }。景品と画面設定(settingValue は JSON 文字列)は素材の名前で参照し、media が 名前 → ハッシュ・MIME・サイズ)
  *   - ジャックポットの素材 jackpot-game/assets/<ハッシュ>_blob  (ハッシュ = 中身の SHA-256 の先頭32桁。アプリの hashBlob と同じ)
- * 一覧のファイルは、アプリの同期が保存する `{ updatedAt, data }` の形(updatedAt はミリ秒)。端末が持つ同じ種類のデータより新しければ、取り込まれる。
+ * レコードは版付きの `{ version, data }`。版は書いた時刻(ミリ秒)にして、入れ直しても端末の控えより新しくする。
  */
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
@@ -344,7 +344,7 @@ export function buildJackpotRecord() {
     const [mime, body] = files.get(name);
     media[name] = { hash: blobHash(body), mime, size: body.length };
   }
-  return { schemaVersion: 1, prizes, screens, media };
+  return { schemaVersion: 2, prizes, screens, media };
 }
 
 /** ジャックポット側のアセット。`[ハッシュ, MIME, 中身]`(同じ中身は1つにまとめる)。 */
@@ -356,14 +356,14 @@ export function buildJackpotAssets() {
 
 // ---------- R2 への書き込み一覧 ----------
 
-/** アプリの同期が保存する一覧の形 `{ updatedAt, data }`(JSON のテキスト)にする。 */
-const record = (data, updatedAt) => JSON.stringify({ updatedAt, data });
+/** サーバーが保存する版付きのレコード `{ version, data }`(JSON のテキスト)にする。 */
+const record = (data, version) => JSON.stringify({ version, data });
 
-/** R2 に書く [キー, 値, Content-Type] の一覧(クイズ・景品・画面設定・アセット)。`updatedAt` は一覧の更新日時(ミリ秒。既定は今)。 */
-export function buildContentEntries(updatedAt = Date.now()) {
+/** R2 に書く [キー, 値, Content-Type] の一覧(クイズ・景品・画面設定・アセット)。`version` はレコードの版(既定は書く時刻のミリ秒)。 */
+export function buildContentEntries(version = Date.now()) {
   const entries = [
-    ["quiz-game/json/quiz-list.json", record(buildQuizRecord(), updatedAt), JSON_TYPE],
-    ["jackpot-game/json/jackpot-config.json", record(buildJackpotRecord(), updatedAt), JSON_TYPE],
+    ["quiz-game/json/quiz-list.json", record(buildQuizRecord(), version), JSON_TYPE],
+    ["jackpot-game/json/jackpot-config.json", record(buildJackpotRecord(), version), JSON_TYPE],
   ];
   for (const [hash, mime, body] of buildJackpotAssets()) entries.push([`jackpot-game/assets/${hash}_blob`, body, mime]);
   for (const [hash, mime, body] of buildQuizAssets()) entries.push([`quiz-game/assets/${hash}_blob`, body, mime]);

@@ -22,6 +22,7 @@ import { runResultRevealSequence } from '../../../model/result-reveal-sequence';
 import { buildQuizRoundResult, computeRanking } from '../../../model/ranking';
 import type { RankedResult } from '../../../model/ranking';
 import type { QuizDto } from '../../../control/dto/quiz-dto';
+import { hasPrize } from '../../../model/quiz';
 import PrizeDialog from '../../components/prize-dialog.vue';
 import ResultStage from '../../components/result/result-stage.vue';
 import RankingBoard from '../../components/result/ranking-board.vue';
@@ -85,7 +86,7 @@ const goHome = (): void => {
 };
 
 const { step: prizeStep, showPrizeDialog, hidePrizeDialog, confirm: confirmPrize } = usePrizeOrchestrator({
-    getSettings: () => currentQuiz.value?.settings,
+    getQuiz: () => currentQuiz.value,
     onNavigateHome: goHome,
 });
 
@@ -234,13 +235,13 @@ onUnmounted(() => {
 
 /**
  * 「次へ」の進行。賞品のダイアログが出ていれば閉じてホームへ、順位発表が終わっていれば、
- * 当選者がいる時だけ景品を出す(いなければ景品は出さずに戻る)。発表の途中は何もしない。
+ * 当選者がいて景品が設定されている時だけ景品を出す(それ以外は景品を出さずに戻る)。発表の途中は何もしない。
  */
 function advance(step: QuizResultStep): void {
     switch (step.kind) {
         case 'ranking':
             if (!rankingFinished.value) break;
-            if (noWinner.value) goHome();
+            if (noWinner.value || !hasPrize(currentQuiz.value)) goHome();
             else {
                 // ランキングBGMは景品のダイアログに進む前に止める(景品BGMは景品側で流れる)
                 void quizSound.stop();

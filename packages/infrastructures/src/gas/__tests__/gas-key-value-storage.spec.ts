@@ -82,6 +82,7 @@ beforeEach(() => {
   lockFails = false;
   g.LockService = {
     getScriptLock: () => ({
+      hasLock: () => false,
       waitLock: () => {
         if (lockFails) throw new Error("timeout");
         lockEvents.push("lock");
@@ -206,6 +207,7 @@ describe("GasKeyValueStorage (root-relative paths)", () => {
     const concurrent = new FakeFolder();
     g.LockService = {
       getScriptLock: () => ({
+        hasLock: () => false,
         waitLock: () => { root.folders.set("quiz-game", concurrent); },
         releaseLock: () => {},
       }),
@@ -241,6 +243,32 @@ describe("GasKeyValueStorage (root-relative paths)", () => {
     expect(newer.folders.has("json")).toBe(false);
     expect(await kv.getContentAsText("quiz-game/json/a.json")).toBe("{}");
     expect(createFolderCalls).toBe(1);
+  });
+
+  it("Drive の読み取りの失敗は「無い」にせず例外にする(版0と取り違えて全体を上書きしないため)", async () => {
+    props[ROOT_FOLDER_PROPERTY_KEY] = "root-id";
+    const kv = new GasKeyValueStorage();
+    await kv.putText("m/json/a.json", "1", "application/json");
+    const folder = root.folders.get("m")!.folders.get("json")!;
+    folder.getFilesByName = () => {
+      throw new Error("Service error: Drive");
+    };
+    await expect(kv.getContentAsText("m/json/a.json")).rejects.toThrow("Service error");
+    await expect(kv.stat("m/json/a.json")).rejects.toThrow("Service error");
+  });
+
+  it("ロックを保持している間のフォルダ作成は、取り直しも解放もしない(外側のロックが外れないように)", async () => {
+    props[ROOT_FOLDER_PROPERTY_KEY] = "root-id";
+    g.LockService = {
+      getScriptLock: () => ({
+        hasLock: () => true,
+        waitLock: () => { lockEvents.push("lock"); },
+        releaseLock: () => { lockEvents.push("release"); },
+      }),
+    };
+    await new GasKeyValueStorage().putText("quiz-game/json/a.json", "{}", "application/json");
+    expect(lockEvents).toEqual([]);
+    expect(createFolderCalls).toBe(2);
   });
 
   describe("ScriptProperty の容量の上限", () => {

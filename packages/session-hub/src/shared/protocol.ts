@@ -197,15 +197,12 @@ export interface OpenRoundArgs extends DeviceCredentials {
   durationMs?: number;
   /** 省略時は timed。 */
   mode?: RoundMode;
-  /**
-   * 同じ key のラウンドが締切済みなら、回答を残したまま受付を再開する(途中参加を受け付け直す)。
-   * 受付中のラウンドには影響しない（従来どおり続きとして扱う）。
-   */
-  resume?: boolean;
 }
 
 export interface OpenRoundResult {
   key: string;
+  /** 受付中か。同じ key の timed のラウンドが締切済みだったときは false(回答を残した締切済みのまま返る)。 */
+  open: boolean;
   /** 締切時刻(サーバ時刻 ms)。ホストはこれを公開し、参加者の画面が残り時間を表示する。 */
   deadlineMs: number;
   serverNowMs: number;
@@ -213,6 +210,15 @@ export interface OpenRoundResult {
 
 export interface CloseRoundArgs extends DeviceCredentials {
   key: string;
+}
+
+export interface DiscardRoundArgs extends DeviceCredentials {
+  key: string;
+}
+
+export interface DiscardRoundResult {
+  /** 今回の呼び出しで破棄したか。該当するラウンドが無ければ false。 */
+  discarded: boolean;
 }
 
 export interface SubmitAnswerArgs extends DeviceCredentials {

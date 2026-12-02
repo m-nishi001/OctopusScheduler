@@ -49,6 +49,12 @@
                         <p class="console__hint" data-testid="skip-winner-hint">押すと: {{ guidance.skip.hint }}</p>
                         <p v-if="guidance.skip.reason" class="console__sub is-warn" role="status" data-testid="skip-winner-reason">{{ guidance.skip.reason }}</p>
                     </div>
+                    <div v-if="guidance.redo" class="console__skip">
+                        <UiButton variant="danger" :disabled="busyMain || !canSend" data-testid="redo-button" @click="runRedo">
+                            {{ guidance.redo.label }}
+                        </UiButton>
+                        <p class="console__hint" data-testid="redo-hint">押すと: {{ guidance.redo.hint }}</p>
+                    </div>
                     <div v-if="guidance.back" class="console__back">
                         <UiButton class="console__back-button" :disabled="busyMain || !canSend" data-testid="back-button" @click="runBack">
                             ← {{ guidance.back.label }}
@@ -78,21 +84,22 @@
                                     <option v-for="q in quizzes" :key="q.id" :value="q.id">{{ q.title || q.question }}</option>
                                 </select>
                             </label>
-                            <UiButton variant="primary" :disabled="busyStart !== null || !canSend || !selectedQuizId" :loading="busyStart === 'quiz'"
+                            <UiButton v-if="quizPullFailed" variant="secondary" :disabled="quizLoading" data-testid="quiz-reload" @click="loadQuizzes">再取得</UiButton>
+                            <UiButton variant="primary" :disabled="busyStart !== null || !canStart || !selectedQuizId" :loading="busyStart === 'quiz'"
                                 data-testid="start-quiz" @click="startQuiz">
                                 このクイズを始める
                             </UiButton>
                         </div>
                         <div class="console__start-card" data-testid="jackpot-panel">
                             <p class="console__sub">ジャックポット抽選</p>
-                            <UiButton variant="primary" :disabled="busyStart !== null || !canSend" :loading="busyStart === 'jackpot'"
+                            <UiButton variant="primary" :disabled="busyStart !== null || !canStart" :loading="busyStart === 'jackpot'"
                                 data-testid="start-jackpot" @click="startJackpot">
                                 ジャックポットを始める
                             </UiButton>
                         </div>
                         <div class="console__start-card" data-testid="entry-start-card">
                             <p class="console__sub">参加者のエントリー受付</p>
-                            <UiButton variant="primary" :disabled="busyStart !== null || !canSend" :loading="busyStart === 'entry'"
+                            <UiButton variant="primary" :disabled="busyStart !== null || !canStart" :loading="busyStart === 'entry'"
                                 data-testid="start-entry" @click="startEntry">
                                 エントリー受付を始める
                             </UiButton>
@@ -172,7 +179,7 @@
 
                     <h3 class="console__h3">ホストの画面を直接切り替える</h3>
                     <div class="console__presets" data-testid="presets">
-                        <UiButton v-for="p in presets" :key="p.path" :disabled="busyPath !== null || !canSend" :loading="busyPath === p.path"
+                        <UiButton v-for="p in presets" :key="p.path" :disabled="busyPath !== null || !canStart" :loading="busyPath === p.path"
                             @click="navigate(p.path)">
                             {{ p.label }}
                         </UiButton>
@@ -180,7 +187,7 @@
 
                     <h3 class="console__h3">クイズの画面を直接切り替える</h3>
                     <div class="console__presets">
-                        <UiButton v-for="p in quizPages" :key="p.page" :disabled="busyPath !== null || !canSend || !selectedQuizId"
+                        <UiButton v-for="p in quizPages" :key="p.page" :disabled="busyPath !== null || !canStart || !selectedQuizId"
                             :loading="busyPath === quizPath(p.page)" @click="navigate(quizPath(p.page), p.page === 'entry' ? ensureQuizEvent : undefined)">
                             {{ p.label }}
                         </UiButton>
@@ -221,7 +228,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { container } from 'tsyringe';
-import { GetAllQuizzesUseCase, QuizSyncService } from '@octopus/game-quiz';
+import { GetAllQuizzesUseCase, PullQuizzesUseCase } from '@octopus/game-quiz';
+import { eventBus } from '@octopus/client-common/events/event-bus';
 import { PageShell, UiButton, toast, useConfirm } from '@octopus/ui-kit';
 import {
     ADVANCE_COMMAND,
@@ -252,8 +260,10 @@ import MediaPanel from './components/media-panel.vue';
 import VolumePanel from './components/volume-panel.vue';
 import { describeHostPresence } from './connection-labels';
 import { describeProgress } from './console-guidance';
+import type { QuizProgress } from './console-guidance';
 import { enterTriggers, resolveConsoleKey } from './console-keys';
-import { useBusy } from './use-busy';
+import { useBusy } from '@octopus/composables/use-busy';
+import { readHostReady } from '@model/session/host-ready';
 
 const props = defineProps<{ connection?: SessionConnection }>();
 
@@ -280,6 +290,7 @@ const { busy: busyRemove, run: runRemove } = useBusy<string>(reportError);
 const eventTitle = ref('');
 const quizzes = ref<Array<{ id: string; title: string; question: string }>>([]);
 const quizLoading = ref(false);
+const quizPullFailed = ref(false);
 const selectedQuizId = ref('');
 const nowMs = ref(Date.now());
 
@@ -322,11 +333,7 @@ const STAGE_LABELS: Record<JackpotStage, string> = {
     ended: '抽選終了',
 };
 const phaseLabel = computed(() => STAGE_LABELS[jackpot.value?.stage ?? 'waiting']);
-interface QuizState {
-    page: string;
-    phase: string;
-    title?: string;
-}
+type QuizState = QuizProgress;
 const quizState = computed(() => (state.value.roomState?.data?.quiz as QuizState | undefined) ?? null);
 const quizStepText = computed(() => JSON.stringify(readPublishedNextStep(state.value.roomState?.data, 'quiz') ?? null));
 const roundSummary = computed(() => state.value.round);
@@ -393,6 +400,9 @@ const recentEntrants = computed(() => [...entryRoster.answers.value].reverse().s
 const entryTime = (atMs: number): string => new Date(atMs).toLocaleTimeString('ja-JP', { hour12: false });
 const log = computed(() => [...state.value.recentCommands].reverse().slice(0, 15));
 const canSend = computed(() => state.value.phase === 'connected' || state.value.phase === 'reconnecting');
+/** 開始・画面遷移の操作。ホストが最新化している間は押せない(ホストが公開する準備状態 `session.ready`)。 */
+const hostReady = computed(() => readHostReady(state.value.roomState?.data));
+const canStart = computed(() => canSend.value && hostReady.value);
 
 /** 「いま」の説明と、主ボタン(押すと起きることの予告つき)。 */
 const guidance = computed(() =>
@@ -467,6 +477,24 @@ async function runSkip() {
     if (!ok) return;
     await runMainOrBack('main', async () => {
         await connection.issue('jackpot', 'skipWinner', { memberId: skip.memberId, expectedPath: hostPath.value });
+    });
+}
+
+/** 副ボタン「やり直す」。確認のあと、締め切った回答を破棄して、ホストをエントリー画面へ戻す。 */
+async function runRedo() {
+    const redo = guidance.value.redo;
+    if (!redo) return;
+    const ok = await confirm({
+        title: 'この問題をやり直しますか?',
+        message: '回答が破棄されます。続けますか?',
+        confirmLabel: 'やり直す',
+        danger: true,
+    });
+    // 確認している間に、ホストが別の問題へ移っていたら何もしない
+    if (!ok || guidance.value.redo?.roundKey !== redo.roundKey) return;
+    await runMainOrBack('main', async () => {
+        await connection.discardRound(redo.roundKey);
+        await connection.issue('session', 'navigate', { path: redo.path });
     });
 }
 
@@ -563,20 +591,31 @@ async function abortEvent() {
 const startEvent = () => sendEvent('start');
 const endEvent = () => sendEvent('end');
 
-/** クイズの一覧。この端末に無ければ Drive から取り込んで読み直す(スマホの管理端末は初回は空のため)。 */
+/** この端末の控えのクイズの一覧を表示する。 */
+async function showCachedQuizzes() {
+    const all = await container.resolve(GetAllQuizzesUseCase).execute();
+    quizzes.value = all.map((x) => ({ id: x.id, title: x.title, question: x.question }));
+    if (!quizzes.value.some((q) => q.id === selectedQuizId.value) && quizzes.value.length > 0) selectedQuizId.value = quizzes.value[0].id;
+}
+
+/**
+ * クイズの一覧。端末の控えをまず出し(速く見せる)、入室のたびにサーバーの最新を取り込んで置き換える。
+ * 取り込めなければ控えを残したまま通知し、「再取得」で再試行できる(サーバーが正、端末の控えは使い捨て)。
+ */
 async function loadQuizzes() {
     quizLoading.value = true;
+    quizPullFailed.value = false;
     try {
-        const list = container.resolve(GetAllQuizzesUseCase);
-        let all = await list.execute();
-        if (all.length === 0) {
-            await container.resolve(QuizSyncService).syncAll();
-            all = await list.execute();
-        }
-        quizzes.value = all.map((x) => ({ id: x.id, title: x.title, question: x.question }));
-        if (!selectedQuizId.value && quizzes.value.length > 0) selectedQuizId.value = quizzes.value[0].id;
+        await showCachedQuizzes();
     } catch {
         quizzes.value = [];
+    }
+    try {
+        await container.resolve(PullQuizzesUseCase).execute();
+        await showCachedQuizzes();
+    } catch {
+        quizPullFailed.value = true;
+        toast.error('クイズの最新を取得できませんでした。通信状況を確認して「再取得」してください');
     } finally {
         quizLoading.value = false;
     }
@@ -604,7 +643,14 @@ onMounted(() => {
     void join();
     void loadQuizzes();
 });
+// 控えのクイズが変わったら(取り込んだら)一覧を読み直す。
+const onRecordsChanged = ({ kind }: { kind: string }) => {
+    if (kind === 'quizzes') void showCachedQuizzes();
+};
+eventBus.on('records:changed', onRecordsChanged);
+
 onUnmounted(() => {
+    eventBus.off('records:changed', onRecordsChanged);
     window.removeEventListener('keydown', onKeydown);
     if (clock) clearInterval(clock);
 });

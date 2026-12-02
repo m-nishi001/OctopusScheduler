@@ -1,49 +1,37 @@
 import { injectable, inject } from "tsyringe";
+import type { UploadProgress } from "@octopus/sync-engine";
 import { JackpotRepository } from "../../model/jackpot-repository";
 import type { PrizeDto } from "./dto/prize-dto";
 import { fromPrize } from "./dto/prize-dto";
-import { applyPrizeEdit, createPrize } from "../../model/prize/prize";
-import type { Prize, PrizeFields } from "../../model/prize/prize";
-import { CryptoIdGenerator } from "../../model/common/crypto-id-generator";
+import type { PrizeFields } from "../../model/prize/prize";
+import type { PrizeItem } from "../../model/jackpot-record";
 
-/** 景品の取得・追加・更新・削除と、当選済みの状態のリセット。 */
+/** 景品の取得・保存・削除。 */
 @injectable()
 export class PrizeService {
-  constructor(
-    @inject(JackpotRepository) private readonly repo: JackpotRepository,
-    @inject(CryptoIdGenerator) private readonly ids: CryptoIdGenerator
-  ) {}
+  constructor(@inject(JackpotRepository) private readonly repo: JackpotRepository) {}
 
   async fetchPrizes(): Promise<PrizeDto[]> {
     const prizes = await this.repo.getPrizes();
     return prizes.map(fromPrize);
   }
 
-  /** 新しい景品を追加する。`id` を発行し、`order` は既存の最大値 + 1 にする。`files` は選んだばかりの素材(名前 → 中身)。 */
-  async addPrize(fields: PrizeFields, files?: ReadonlyMap<string, Blob>): Promise<Prize> {
-    const prize = createPrize(fields, await this.repo.getPrizes(), this.ids.nextId());
-    await this.repo.addPrizes([prize], files);
-    return prize;
+  /**
+   * 景品を保存する。`id` は画面を開いた時点で決めた id(追加の押し直しが二重にならない)。
+   * `seen` は編集を始めたときに表示していた内容(追加なら undefined)。`files` は選んだばかりの素材(名前 → 中身)。
+   */
+  savePrize(
+    id: string,
+    fields: PrizeFields,
+    seen: PrizeItem | undefined,
+    files?: ReadonlyMap<string, Blob>,
+    onProgress?: (progress: UploadProgress) => void
+  ): Promise<void> {
+    return this.repo.savePrize(id, fields, seen, files, onProgress);
   }
 
-  /** 既存の景品に編集した項目を反映し、同じ `id` のまま保存する。 */
-  async updatePrize(id: string, fields: PrizeFields, files?: ReadonlyMap<string, Blob>): Promise<Prize> {
-    const existing = await this.repo.getPrizeById(id);
-    if (!existing) throw new Error(`景品が見つかりません: ${id}`);
-    const updated = applyPrizeEdit(existing, fields);
-    await this.repo.addPrizes([updated], files);
-    return updated;
-  }
-
-  async deletePrize(id: string): Promise<void> {
-    await this.repo.deletePrizes([id]);
-  }
-
-  async deletePrizes(ids: string[]): Promise<void> {
-    await this.repo.deletePrizes(ids);
-  }
-
-  async resetAllAssigned(): Promise<void> {
-    // Reset not needed since assignment is in DrawResult
+  /** 表示していた景品をまとめて消す。 */
+  deletePrizes(seen: readonly PrizeItem[]): Promise<void> {
+    return this.repo.deletePrizes(seen);
   }
 }

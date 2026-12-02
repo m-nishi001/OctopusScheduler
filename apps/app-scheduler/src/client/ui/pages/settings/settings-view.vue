@@ -1,6 +1,8 @@
 <template>
     <PageShell title="設定" :tabs="tabs" :active-key="currentTab" @select="selectTab">
         <template #actions><SettingsHeaderActions /></template>
+        <UiNotice v-if="pullFailed" class="pull-failed" message="最新を取得できていません(端末の控えを表示中)" action-label="再試行"
+            data-testid="pull-failed" @action="retryPull" />
         <p class="tab-hint">{{ SETTINGS_TAB_HINTS[currentTab] }}</p>
         <EventEditor v-if="currentTab === 'events'" />
         <AssetListEditor v-else-if="currentTab === 'assets'" />
@@ -11,7 +13,8 @@
 <script setup lang="ts">
 import { computed, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { PageShell } from '@octopus/ui-kit';
+import { PageShell, UiNotice } from '@octopus/ui-kit';
+import { useAdminPull } from '../../composables/use-admin-pull';
 import { SETTINGS_TAB_HINTS } from './help/help-content';
 import SettingsHeaderActions from './frames/settings-header-actions.vue';
 import EventEditor from './event-list/event-list.vue';
@@ -24,6 +27,7 @@ const tabs = [
     { key: 'members', label: 'メンバー' },
 ];
 // 表示中のタブはURL(?tab=)に持つので、再読み込みやリンクで同じタブに戻れる
+const { failed: pullFailed, retry: retryPull } = useAdminPull();
 const route = useRoute();
 const router = useRouter();
 // 旧「アカウント」タブは「メンバー」に統合した(古いリンクは members に移す)
@@ -41,6 +45,9 @@ const selectTab = (key: string) => router.replace({ query: { ...route.query, tab
 </script>
 
 <style scoped>
+.pull-failed {
+    margin-bottom: var(--ui-space-3, 12px);
+}
 .tab-hint {
     margin: 0 0 var(--ui-space-3);
     color: var(--ui-text-muted);

@@ -265,6 +265,33 @@ describe("useQuiz: 回答する", () => {
     reloaded.unmount();
   });
 
+  it("同じ問題がやり直された(別の締切で受付が始まった)ら、前の回の「回答済み」は出さず、締切後にも戻らない", async () => {
+    const env = await portalEnv();
+    const storage = memoryStorage();
+    const alice = await connect(participantDevice(env.hub, ALICE), storage);
+    const quiz = await env.startQuiz();
+    await tick(5000);
+    await alice.quiz.answer(2);
+
+    // 締切後の画面(締切の公開は消える)でも、自分の回答は残る
+    await env.host.conn.closeRound(quiz.roundKey!);
+    await env.publishQuiz({ ...quiz, phase: "closed", deadlineMs: null });
+    await tick(5000);
+    expect(alice.quiz.myAnswer.value).toBe(2);
+
+    // やり直し: 同じ roundKey で、回答の無い新しい受付
+    await env.host.conn.discardRound(quiz.roundKey!);
+    const again = await env.startQuiz();
+    await tick(5000);
+    expect(again.roundKey).toBe(quiz.roundKey);
+    expect(alice.quiz.myAnswer.value).toBeNull();
+
+    await env.publishQuiz({ ...again, phase: "closed", deadlineMs: null });
+    await tick(5000);
+    expect(alice.quiz.myAnswer.value).toBeNull();
+    alice.unmount();
+  });
+
   it("選び直しの送信に失敗(通信断)したら、直前の回答のまま。つながってから押し直せる", async () => {
     const env = await portalEnv();
     let offline = false;

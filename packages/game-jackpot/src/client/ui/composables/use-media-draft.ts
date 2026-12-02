@@ -1,4 +1,4 @@
-import { computed, reactive, ref, watch } from "vue";
+import { computed, ref, shallowReactive, watch } from "vue";
 import type { WatchSource } from "vue";
 import { container } from "tsyringe";
 import { JackpotRepository } from "@model/jackpot-repository";
@@ -20,7 +20,7 @@ export function useMediaDraft() {
   const repo = container.resolve(JackpotRepository);
   const urls = useMediaUrls(repo);
   const registered = ref<Record<string, { mime: string }>>({});
-  const pending = reactive(new Map<string, File>());
+  const pending = shallowReactive(new Map<string, File>());
 
   /** 登録済みの素材を読み直す。 */
   async function reload(): Promise<void> {
@@ -48,10 +48,18 @@ export function useMediaDraft() {
     return out;
   };
 
+  /** 保存に渡し終えたファイルを忘れる(保存の最中に選び直したファイルは残す)。 */
+  const forget = (sent: ReadonlyMap<string, File>): void => {
+    for (const [name, file] of sent) if (pending.get(name) === file) pending.delete(name);
+  };
+
+  /** 選んだだけで保存していないファイルを、すべて捨てる。 */
+  const discard = (): void => pending.clear();
+
   /** 参照している名前のプレビューを、保存されている素材から用意する(選んだばかりのものは、すでにある)。 */
   const track = (names: WatchSource<(string | null | undefined)[]>): void => {
     watch(names, (list) => void urls.load(list.filter((n) => !!n && !pending.has(n))), { immediate: true, deep: true });
   };
 
-  return { registered: computed(() => registered.value), reload, optionsOf, pick, filesFor, track, urlOf: urls.urlOf };
+  return { registered: computed(() => registered.value), reload, optionsOf, pick, filesFor, forget, discard, track, urlOf: urls.urlOf };
 }

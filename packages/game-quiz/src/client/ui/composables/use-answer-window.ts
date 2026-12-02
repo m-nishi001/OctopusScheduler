@@ -22,7 +22,7 @@ export interface StartAnswerWindowArgs {
   scope: QuizSessionScope;
   /** 受付が開始できたとき(セッションのホストとして接続している場合)。締切(サーバ時刻)を受け取る。 */
   onOpened?: (round: OpenedRound) => void;
-  /** タイマー終了・手動停止のどちらでも、締切処理が始まる直前に一度だけ呼ばれる。 */
+  /** タイマー終了・手動停止のどちらでも、締切処理が始まる直前に一度だけ呼ばれる。開いた回が締切済みだったときも一度呼ぶ。 */
   onFinish?: () => void;
 }
 
@@ -69,6 +69,14 @@ export function useAnswerWindow(deps?: UseAnswerWindowDeps) {
     phase.value = 'closed';
   }
 
+  /** サーバーの回がすでに締め切られている。締切の通知は送らず、締切後の表示にする。 */
+  function showClosed(): void {
+    if (phase.value !== 'answering' || disposed) return;
+    timeLeft.value = 0;
+    onFinishCallback?.();
+    phase.value = 'closed';
+  }
+
   async function start(args: StartAnswerWindowArgs): Promise<void> {
     currentQuizId = args.quizId;
     currentScope = args.scope;
@@ -81,6 +89,11 @@ export function useAnswerWindow(deps?: UseAnswerWindowDeps) {
       const round = await gateway.open(args.quizId, args.scope, args.options, args.timeLimit);
       // 受付を開く通信の間に画面を離れていたら、状態を公開し直さない(onOpened を呼ばない)
       if (disposed) return;
+      // 締め切った回を開き直した(ホストの再読み込み・同じ問題の出し直し): 締切済みとして表示し、時間は数えない
+      if (round && !round.open) {
+        showClosed();
+        return;
+      }
       if (round) {
         timeLeft.value = Math.max(0, Math.ceil(round.remainingMs / 1000));
         args.onOpened?.(round);

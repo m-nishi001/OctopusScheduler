@@ -8,6 +8,8 @@
  */
 import type {
   CloseRoundArgs,
+  DiscardRoundArgs,
+  DiscardRoundResult,
   GetAnswersArgs,
   GetAnswersResult,
   ListParticipantsArgs,
@@ -49,6 +51,7 @@ export interface SessionHubBackend {
   publishState(args: PublishStateArgs): Promise<PublishStateResult>;
   openRound(args: OpenRoundArgs): Promise<OpenRoundResult>;
   closeRound(args: CloseRoundArgs): Promise<RoundSummary>;
+  discardRound(args: DiscardRoundArgs): Promise<DiscardRoundResult>;
   submitAnswer(args: SubmitAnswerArgs): Promise<SubmitAnswerResult>;
   removeAnswer(args: RemoveAnswerArgs): Promise<RemoveAnswerResult>;
   getAnswers(args: GetAnswersArgs): Promise<GetAnswersResult>;
@@ -71,6 +74,7 @@ export function createKvBackend(deps: ServiceDeps): SessionHubBackend {
     publishState: (args) => service.publishState(deps, args),
     openRound: (args) => service.openRound(deps, args),
     closeRound: (args) => service.closeRound(deps, args),
+    discardRound: (args) => service.discardRound(deps, args),
     submitAnswer: (args) => service.submitAnswer(deps, args),
     removeAnswer: (args) => service.removeAnswer(deps, args),
     getAnswers: (args) => service.getAnswers(deps, args),

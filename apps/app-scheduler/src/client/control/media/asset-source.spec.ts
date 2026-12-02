@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { describe, expect, it, vi } from "vitest";
-import { AssetSource, PREFETCH_CONCURRENCY } from "./asset-source";
+import { AssetSource } from "./asset-source";
 
 const blob = (text: string, type = "image/png") => new Blob([text], { type });
 
@@ -70,79 +70,5 @@ describe("AssetSource.ensure", () => {
     await expect(source.ensure("a")).rejects.toThrow("offline");
     expect((await source.ensure("a")).size).toBe("remote-a".length);
     expect(repository.pullRemote).toHaveBeenCalledTimes(2);
-  });
-
-  it("サーバーの一覧で分かっている fileId を渡す", async () => {
-    const { source, repository } = setup();
-    await source.ensure("a", "folder/a_name");
-    expect(repository.pullRemote).toHaveBeenCalledWith("a", "folder/a_name");
-  });
-});
-
-describe("AssetSource.prefetchAll", () => {
-  it("小さい素材から、同時に PREFETCH_CONCURRENCY 件ずつ取る", async () => {
-    const { source, repository, store } = setup();
-    const gates = new Map<string, ReturnType<typeof deferred<void>>>();
-    const started: string[] = [];
-    repository.pullRemote.mockImplementation(async (id: string) => {
-      started.push(id);
-      const gate = deferred<void>();
-      gates.set(id, gate);
-      await gate.promise;
-      store[id] = blob(id);
-      return { id, blob: store[id] };
-    });
-    const items = [
-      { id: "big", size: 900 },
-      { id: "s1", size: 1 },
-      { id: "s3", size: 3 },
-      { id: "s2", size: 2 },
-      { id: "unknown" },
-    ];
-    const done = source.prefetchAll(items);
-    await vi.waitFor(() => expect(started).toHaveLength(PREFETCH_CONCURRENCY));
-    expect(started).toEqual(["s1", "s2", "s3"]);
-    gates.get("s1")!.resolve();
-    await vi.waitFor(() => expect(started).toHaveLength(4));
-    expect(started[3]).toBe("big");
-    for (const id of ["s2", "s3"]) gates.get(id)!.resolve();
-    await vi.waitFor(() => expect(started).toHaveLength(5));
-    for (const gate of gates.values()) gate.resolve();
-    await done;
-    expect(started).toEqual(["s1", "s2", "s3", "big", "unknown"]);
-  });
-
-  it("1件の失敗では止まらず、ほかを取り終える", async () => {
-    const { source, repository, store } = setup();
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    repository.pullRemote.mockImplementation(async (id: string) => {
-      if (id === "bad") throw new Error("boom");
-      store[id] = blob(id);
-      return { id, blob: store[id] };
-    });
-    await source.prefetchAll([{ id: "bad", size: 1 }, { id: "ok", size: 2 }]);
-    expect(repository.pullRemote).toHaveBeenCalledTimes(2);
-  });
-
-  it("指示で ensure した素材は、先読みの列を待たずにすぐ取りに行く", async () => {
-    const { source, repository, store } = setup();
-    const started: string[] = [];
-    const gate = deferred<void>();
-    repository.pullRemote.mockImplementation(async (id: string) => {
-      started.push(id);
-      await gate.promise;
-      store[id] = blob(id);
-      return { id, blob: store[id] };
-    });
-    const ids = ["p1", "p2", "p3", "p4", "p5"];
-    const done = source.prefetchAll(ids.map((id, i) => ({ id, size: i })));
-    await vi.waitFor(() => expect(started).toEqual(["p1", "p2", "p3"]));
-    const wanted = source.ensure("p5");
-    await vi.waitFor(() => expect(started).toContain("p5"));
-    expect(started).not.toContain("p4");
-    gate.resolve();
-    await wanted;
-    await done;
-    expect(repository.pullRemote.mock.calls.filter(([id]) => id === "p5")).toHaveLength(1);
   });
 });

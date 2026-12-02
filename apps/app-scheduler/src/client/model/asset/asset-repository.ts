@@ -1,59 +1,68 @@
-import { dataUrlToBlob } from "@octopus/client-common/blob/data-url-to-blob";
 import { injectable, inject } from "tsyringe";
-import {
-  BLOB_HASH_PATTERN,
-  BlobRecordStore,
-  BlobRejectionLog,
-  HashedBlobStore,
-  blobRecordSyncTarget,
-  hashBlob,
-  mapPool,
-  textBlobRecordRemote,
-  withHashedBlobs,
-} from "@octopus/sync-engine";
-import type { HashedBlobRemote, PoolOptions, SyncTarget } from "@octopus/sync-engine";
-import { IApiClientToken } from "@octopus/infrastructures/interfaces";
-import type { IApiClient } from "@octopus/infrastructures/interfaces";
-import { ASSET_BLOB_ROUTE, IOctopusSchedulerApiToken, assetRecordHashes } from "../../../server/scheduler-api-contract";
+import { BLOB_HASH_PATTERN, HashedBlobStore, ServerRecord, VersionedRecordCache, decodeRecord, hashBlob } from "@octopus/sync-engine";
+import type { HashedBlobRemote, UploadProgress } from "@octopus/sync-engine";
+import { IApiClientToken, IConcurrencyPolicyToken } from "@octopus/infrastructures/interfaces";
+import type { IApiClient, IConcurrencyPolicy, VersionedRecord } from "@octopus/infrastructures/interfaces";
+import { ASSET_BLOB_ROUTE, IOctopusSchedulerApiToken } from "../../../server/scheduler-api-contract";
 import type { AssetRecordEntry, OctopusSchedulerApi } from "../../../server/scheduler-api-contract";
 import type { DriveMetadata } from "@octopus/infrastructures/compositions";
 import type { Asset } from "./asset";
-import { applyAssetImport } from "./asset-list";
+import { addAssetEntries, decodeAssetRecord, importAssetEntries, removeAssetEntries } from "./asset-list";
 import type { ImportedAsset } from "./asset-list";
 
 export type { ImportedAsset };
 
-const RECORD_SYNC_KIND = "asset";
+/** `records:changed` で知らせる、素材の一覧の種類の名前。 */
+export const ASSET_RECORD_KIND = "assets";
+
+/** 保存はサーバーの応答まで待つ(GAS は時間がかかる)。 */
+const SAVE_TIMEOUT_MS = 180_000;
+
+type OnProgress = (progress: UploadProgress) => void;
 
 /**
- * 素材の保存先。正となるのは、この端末(IndexedDB)の「素材の一覧1件」(`{ data, updatedAt }`)だけ。
+ * 素材の保存先。正はサーバーの「素材の一覧1件」(版付き)で、この端末(IndexedDB)は pull と保存の成功で更新する控え。
  * 素材の中身は内容のハッシュで一覧から参照する、中身の変わらないファイル(別の置き場)。
- * 削除は一覧から外すだけで、サーバーが一覧を書くときに、外れたハッシュのファイルを消す。
- * 一覧が正なので、ファイルだけがあって素材が現れる、ということは起きない。
- * 一覧は以前の素材の行と同じ保存先(`Asset`)に、ファイルは別のデータベースに置く(既存のデータベースにストアを足さない)。素材の `id` は作成時に決まり、同期で変わらない。
+ * 保存は常にサーバーの最新に当てる。削除は一覧から外すだけで、サーバーが一覧を書くときに、外れたハッシュのファイルを消す。
+ * 控えは以前の素材の行と同じ保存先(`Asset`)に、ファイルは別のデータベースに置く(既存のデータベースにストアを足さない)。
+ * 素材の `id` は作成時に決まり、変わらない。同時の pull を1回にまとめるので、アプリで1つだけ作る。
  */
 @injectable()
 export class AssetRepository {
-  private readonly list = new BlobRecordStore<AssetRecordEntry[]>("octopus-scheduler", "Asset");
   private readonly blobs = new HashedBlobStore("octopus-scheduler-asset-blobs", "Blobs");
-  /** サーバーが受け付けなかった素材の中身(ハッシュ → 理由)。上限超過など、何度送っても断られるもの。 */
-  private readonly rejections = new BlobRejectionLog();
-  private legacyCleared: Promise<void> | null = null;
+  private readonly record: ServerRecord<AssetRecordEntry[]>;
 
   constructor(
     @inject(IOctopusSchedulerApiToken)
     private readonly schedulerApi: OctopusSchedulerApi,
     @inject(IApiClientToken)
-    private readonly apiClient: IApiClient
-  ) {}
-
-  /** 以前の形式(素材1件ずつの行)のデータを、(初回だけ)使わずに消す。移行はしない。 */
-  private clearLegacy(): Promise<void> {
-    this.legacyCleared ??= this.list.purgeOtherRows().catch((e) => console.warn("[AssetRepository] failed to clear legacy rows", e));
-    return this.legacyCleared;
+    private readonly apiClient: IApiClient,
+    @inject(IConcurrencyPolicyToken) policy: IConcurrencyPolicy
+  ) {
+    this.record = new ServerRecord<AssetRecordEntry[]>({
+      kind: ASSET_RECORD_KIND,
+      cache: new VersionedRecordCache<AssetRecordEntry[]>("octopus-scheduler", "Asset"),
+      local: this.blobs,
+      remote: {
+        record: {
+          read: async () => (await this.schedulerApi.getAssetRecord()).json,
+          save: (args) => this.schedulerApi.saveAssetRecord(args, { timeout: SAVE_TIMEOUT_MS }),
+        },
+        blobs: this.blobRemote(),
+      },
+      decode: decodeAssetRecord,
+      // 小さいものから取ってくる(大きい動画を待たずに、小さい素材が先に使える)
+      hashesOf: (data) =>
+        [...data]
+          .sort((a, b) => a.size - b.size)
+          .map((e) => e.hash)
+          .filter((h) => BLOB_HASH_PATTERN.test(h)),
+      // 並列度の種類の名前は "asset"(GAS は素材だけ多めに並列にする)
+      pool: { concurrency: policy.maxConcurrency("asset") },
+    });
   }
 
-  /** 一覧の1件から素材を作る。中身がまだ手元に無ければ null(同期の途中)。 */
+  /** 一覧の1件から素材を作る。中身がまだ手元に無ければ null(取得の途中)。 */
   private async toAsset(entry: AssetRecordEntry): Promise<Asset | null> {
     const blob = await this.blobs.get(entry.hash);
     if (!blob) return null;
@@ -65,17 +74,21 @@ export class AssetRepository {
       lastUpdated: entry.lastUpdated,
       size: entry.size,
       directoryId: entry.directoryId,
+      seen: entry,
     };
   }
 
-  /** 素材を追加する(同じ id は置き換える)。追加した id を返す。 */
-  async addAssets(assets: Asset[]): Promise<string[]> {
-    await this.clearLegacy();
+  /**
+   * 素材をまとめて追加する(一覧の保存は1回)。追加した id を返す。サーバーが保存を確かめるまで完了しない。
+   * `id` を入力を受けた時点で決めておけば、応答が失われたあとに押し直しても二重にならない。
+   */
+  async addAssets(assets: Asset[], onProgress?: OnProgress): Promise<string[]> {
     const now = new Date().toISOString();
+    const added = new Map<string, Blob>();
     const entries: AssetRecordEntry[] = [];
     for (const asset of assets) {
       const hash = await hashBlob(asset.blob);
-      await this.blobs.put(hash, asset.blob);
+      added.set(hash, asset.blob);
       entries.push({
         id: asset.id || crypto.randomUUID(),
         name: asset.name,
@@ -87,27 +100,49 @@ export class AssetRepository {
         directoryId: asset.directoryId || undefined,
       });
     }
-    await this.list.update((current) => {
-      const replaced = new Set(entries.map((e) => e.id));
-      return [...(current ?? []).filter((e) => !replaced.has(e.id)), ...entries];
-    });
+    await this.record.commit((latest) => addAssetEntries(latest, entries), { added, onProgress });
     return entries.map((e) => e.id);
   }
 
-  /** 素材の一覧(メタデータだけ。中身は読まない)。 */
-  async readEntries(): Promise<AssetRecordEntry[]> {
-    await this.clearLegacy();
-    return (await this.list.read())?.data ?? [];
+  /** 表示していた素材を消す(一覧の保存は1回)。1件でも他の人が変えていたら、全部中止する(`StaleEditError`)。 */
+  async deleteAssets(seen: readonly AssetRecordEntry[]): Promise<void> {
+    await this.record.commit((latest) => removeAssetEntries(latest, seen));
   }
 
-  /** サーバーに送れなかった素材(上限超過など)の、素材の `id` → 理由。この端末にはあるが、サーバーと他の端末には無い。 */
-  async rejectedEntries(): Promise<Map<string, string>> {
-    const out = new Map<string, string>();
-    for (const e of await this.readEntries()) {
-      const reason = this.rejections.reasonOf(e.hash);
-      if (reason) out.set(e.id, reason);
-    }
-    return out;
+  /**
+   * 取込の反映(一覧の保存は1回)。`previewVersion` はプレビューで読んだ版で、変わっていたら中止する。
+   * 一覧に同じ `id` があればその素材の中身を差し替え(名前・登録日時は残す)、無ければ新しい素材として追加する。
+   * `directories` に `id` があれば、その素材の置き場所(`directoryId`)をそれにする(値が undefined = 置き場直下)。
+   * 中身を差し替えずに置き場所だけを変える素材は、`files` に入れず `directories` だけに入れる。
+   */
+  async applyImport(
+    previewVersion: number,
+    files: readonly ImportedAsset[],
+    directories: ReadonlyMap<string, string | undefined> = new Map(),
+    deleteIds: readonly string[] = [],
+    onProgress?: OnProgress
+  ): Promise<void> {
+    if (files.length === 0 && directories.size === 0 && deleteIds.length === 0) return;
+    const now = new Date().toISOString();
+    await this.record.commit(
+      (latest, version) => importAssetEntries(latest, version, previewVersion, { files, directories, deleteIds }, now),
+      { added: new Map(files.map((f) => [f.hash, f.blob])), onProgress }
+    );
+  }
+
+  /** この端末の控えの一覧(メタデータだけ。中身は読まない)。まだ受け取っていなければ空。 */
+  async readEntries(): Promise<AssetRecordEntry[]> {
+    return (await this.record.cached())?.data ?? [];
+  }
+
+  /** サーバーの最新の一覧と版(取込のプレビュー用。控えにも反映する)。 */
+  readLatest(): Promise<VersionedRecord<AssetRecordEntry[]>> {
+    return this.record.readLatest();
+  }
+
+  /** サーバーの一覧と素材を、この端末の控えに取り込む。失敗は例外。 */
+  pull(): Promise<void> {
+    return this.record.pull();
   }
 
   /** 素材の中身をハッシュで読む。端末に無ければ null。 */
@@ -115,30 +150,13 @@ export class AssetRepository {
     return this.blobs.get(hash);
   }
 
-  /**
-   * 取込の反映: 中身を端末に並列に入れ、一覧を1回だけ書く。
-   * 一覧に同じ `id` があればその素材の中身を差し替え(名前・登録日時は残す)、無ければ新しい素材として追加する。
-   * `directories` に `id` があれば、その素材の置き場所(`directoryId`)をそれにする(値が undefined = 置き場直下)。
-   * 中身を差し替えずに置き場所だけを変える素材は、`files` に入れず `directories` だけに入れる。
-   */
-  async applyImport(files: readonly ImportedAsset[], directories: ReadonlyMap<string, string | undefined> = new Map(), pool?: PoolOptions): Promise<void> {
-    if (files.length === 0 && directories.size === 0) return;
-    await this.clearLegacy();
-    await mapPool(files, (f) => this.blobs.put(f.hash, f.blob), pool);
-    const now = new Date().toISOString();
-    await this.list.update((current) => applyAssetImport(current ?? [], files, directories, now));
-  }
-
   async getAssets(): Promise<Asset[]> {
-    await this.clearLegacy();
-    const record = await this.list.read();
-    const assets = await Promise.all((record?.data ?? []).map((e) => this.toAsset(e)));
+    const assets = await Promise.all((await this.readEntries()).map((e) => this.toAsset(e)));
     return assets.filter((a): a is Asset => a !== null);
   }
 
   async getAssetById(id: string): Promise<Asset | null> {
-    await this.clearLegacy();
-    const entry = (await this.list.read())?.data.find((e) => e.id === id);
+    const entry = (await this.readEntries()).find((e) => e.id === id);
     return entry ? this.toAsset(entry) : null;
   }
 
@@ -155,26 +173,14 @@ export class AssetRepository {
   }
 
   private async remoteEntries(): Promise<AssetRecordEntry[]> {
-    const { json } = await this.schedulerApi.getAssetRecord();
-    const data = json ? (JSON.parse(json) as { data?: unknown }).data : null;
-    return Array.isArray(data) ? (data as AssetRecordEntry[]) : [];
+    return decodeRecord((await this.schedulerApi.getAssetRecord()).json, decodeAssetRecord).data;
   }
 
   /**
-   * サーバーから素材 1 件の中身を取って返す。
-   * `fileId`(フォルダのファイル)があればそのファイルを、無ければ素材の一覧の `id` から、ハッシュのファイルを取る。
-   * 一覧の素材の中身は、この端末にハッシュで保存する(一覧そのものは同期が運ぶので、ここでは触らない)。
-   * 失敗は例外で返す(成功のふりはしない)。
+   * サーバーの素材の一覧の `id` から、素材 1 件の中身を取って返す。中身は、この端末にハッシュで保存する
+   * (一覧の控えは pull が運ぶので、ここでは触らない)。失敗は例外で返す(成功のふりはしない)。
    */
-  async pullRemote(id: string, fileId?: string): Promise<Asset> {
-    const now = new Date().toISOString();
-    if (fileId) {
-      const res = await this.schedulerApi.getDriveData(fileId);
-      if (!res?.fileDataUrl) throw new Error(`素材を取得できませんでした: ${id}`);
-      const blob = dataUrlToBlob(res.fileDataUrl);
-      if (!blob.size) throw new Error(`素材の中身を取得できませんでした: ${id}`);
-      return { id, blob, name: res.fileName, uploadedAt: res.uploadDate ? String(res.uploadDate) : now, lastUpdated: now, size: blob.size };
-    }
+  async pullRemote(id: string): Promise<Asset> {
     const entry = (await this.remoteEntries()).find((e) => e.id === id);
     if (!entry) throw new Error(`素材がサーバーにありません: ${id}`);
     let blob = await this.blobs.get(entry.hash);
@@ -193,38 +199,6 @@ export class AssetRepository {
       size: entry.size,
       directoryId: entry.directoryId,
     };
-  }
-
-  async deleteAssets(ids: string[]): Promise<void> {
-    await this.clearLegacy();
-    const gone = new Set(ids);
-    await this.list.update((current) => (current ?? []).filter((e) => !gone.has(e.id)));
-  }
-
-  /**
-   * 同期の対象。素材の一覧1件と、それが参照するファイル(上げる → 一覧 → 取ってくる)。
-   * 先に一覧の保存先を1つだけ開いておく(同じデータベースの複数のストアを同時に初めて開くと、IndexedDB の版の更新が重なる)。
-   */
-  async listSyncTargets(): Promise<SyncTarget[]> {
-    await this.list.read();
-    const record = blobRecordSyncTarget(
-      RECORD_SYNC_KIND,
-      this.list,
-      textBlobRecordRemote<AssetRecordEntry[]>({
-        read: async () => (await this.schedulerApi.getAssetRecord()).json,
-        write: (json) => this.schedulerApi.saveAssetRecord({ json }),
-      })
-    );
-    return [
-      withHashedBlobs(record, {
-        local: this.blobs,
-        remote: this.blobRemote(),
-        hashesOf: (data) => assetRecordHashes(data).filter((h) => BLOB_HASH_PATTERN.test(h)),
-        // 断られた素材(上限超過など)は、サーバーの一覧に載せない。ほかの素材の同期は止めない
-        rejections: this.rejections,
-        without: (data, hashes) => data.filter((e) => !hashes.has(e.hash)),
-      }) as SyncTarget,
-    ];
   }
 
   private blobRemote(): HashedBlobRemote {

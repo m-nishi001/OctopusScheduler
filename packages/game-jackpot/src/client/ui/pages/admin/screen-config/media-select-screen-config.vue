@@ -10,31 +10,19 @@
                         @pick="draft.pick" />
                 </div>
             </div>
-            <div style="display:flex;align-items:center;gap:12px;">
-                <UiButton @click="handleSaveClick" :disabled="saving">保存</UiButton>
+            <ScreenSaveBar :saving="saving" :failure="failure" :progress="progress" :status="saveStatus" @save="save"
+                @reload="reloadLatest" />
 
-                <div class="status-text">{{ saveStatus }}</div>
-            </div>
-
-            <UiBusyOverlay :visible="saving" title="保存中..." :message="saveStatus" />
-
-            <UnsavedChangesDialog :visible="showUnsavedDialog" @discard="handleDiscardChanges"
-                @cancel="handleCancelDiscard" />
+            <UnsavedChangesDialog :visible="showUnsavedDialog" @discard="discardAndLeave" @cancel="cancelLeave" />
         </div>
     </div>
 </template>
 
 <script setup lang="ts">
-import { UiBusyOverlay, UiButton } from '@octopus/ui-kit';
-import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { eventBus } from '@octopus/client-common/events/event-bus';
-import { onBeforeRouteLeave } from 'vue-router';
-import { container } from 'tsyringe';
-import { ScreenSettingsService } from '@control/screen-config/screen-settings-service';
-import { useMediaDraft } from '@ui/composables/use-media-draft';
-import { useFormDraft } from '@ui/composables/use-form-draft';
 import MediaPicker from '@ui/components/media-picker.vue';
 import UnsavedChangesDialog from './unsaved-changes-dialog.vue';
+import ScreenSaveBar from './screen-save-bar.vue';
+import { useScreenSettingForm } from './use-screen-setting-form';
 
 /**
  * demo/result画面設定が持っていた「BGM + N個のSEをプルダウンで選ぶだけ」の
@@ -48,95 +36,23 @@ const props = defineProps<{
     fields: { key: string; label: string }[];
 }>();
 
-const screenSettingsService = container.resolve(ScreenSettingsService);
-const draft = useMediaDraft();
-const saving = ref(false);
-const saveStatus = ref('');
+/** フィールドの値を並べたもの。保存してある値に無いフィールドは空。 */
+const pick = (source: any): Record<string, string> =>
+    Object.fromEntries(props.fields.map((field) => [field.key, source?.[field.key] || '']));
 
-const showUnsavedDialog = ref(false);
-const pendingRoute = ref<(() => void) | null>(null);
-
-const buildEmptyConfig = () => {
-    const empty: Record<string, string> = {};
-    for (const field of props.fields) empty[field.key] = '';
-    return empty;
-};
-
-/** サーバーの値(読み込み・同期で更新)に、利用者が選んだ項目だけを重ねて持つ。選択欄は読み込み前から操作できる。 */
-const fetchConfig = async (): Promise<Record<string, string>> => {
-    const cfg = await screenSettingsService.fetchScreenSetting(props.screenName, props.settingName);
-    const loaded = buildEmptyConfig();
-    if (cfg) {
-        for (const field of props.fields) loaded[field.key] = (cfg as any)[field.key] || '';
-    }
-    return loaded;
-};
-const form = useFormDraft<Record<string, string>>(buildEmptyConfig(), fetchConfig);
+const { form, media: draft, saving, failure, progress, saveStatus, save, reloadLatest, showUnsavedDialog, discardAndLeave, cancelLeave } =
+    useScreenSettingForm<Record<string, string>>({
+        screenName: props.screenName,
+        settingName: props.settingName,
+        empty: pick(null),
+        decode: pick,
+        encode: pick,
+        mediaNames: (cfg) => Object.values(cfg),
+    });
 const localConfig = form.view;
-const hasUnsavedChanges = form.dirty;
-draft.track(() => Object.values(localConfig.value));
-
-// 他の端末の変更が取り込まれたら読み直す(古い値のフォームを、そのまま保存して上書きしないため)。
-// 読み込みは「サーバーの値」だけを更新し、選択の途中の項目には触れない
-const reloadAfterSync = () => form.load();
-
-onMounted(async () => {
-    eventBus.on('syncPulled', reloadAfterSync);
-    await Promise.all([form.load(), draft.reload()]);
-});
-
-onBeforeUnmount(() => {
-    eventBus.off('syncPulled', reloadAfterSync);
-});
-
-onBeforeRouteLeave((_to, _from, next) => {
-    if (hasUnsavedChanges.value) {
-        showUnsavedDialog.value = true;
-        pendingRoute.value = next;
-    } else {
-        next();
-    }
-});
-
-const handleSaveClick = async () => {
-    saving.value = true;
-    saveStatus.value = '保存中...';
-    try {
-        await form.save(async (cfg) => {
-            const payload: Record<string, string> = {};
-            for (const field of props.fields) payload[field.key] = cfg[field.key];
-            await screenSettingsService.saveScreenSetting(props.screenName, props.settingName, payload, draft.filesFor(Object.values(payload)));
-        });
-        await draft.reload();
-        saveStatus.value = '保存しました';
-    } catch (err) {
-        console.error(`Failed to save ${props.screenName} config`, err);
-        saveStatus.value = '保存に失敗しました';
-    } finally {
-        saving.value = false;
-    }
-};
-
-const handleDiscardChanges = () => {
-    showUnsavedDialog.value = false;
-    form.discard();
-    if (pendingRoute.value) {
-        pendingRoute.value();
-    }
-};
-
-const handleCancelDiscard = () => {
-    showUnsavedDialog.value = false;
-    pendingRoute.value = null;
-};
 </script>
 
 <style scoped>
-.status-text {
-    font-size: var(--ui-font-sm, 0.875rem);
-    color: var(--ui-text-muted, #cfd6dd);
-}
-
 .admin-section {
     margin-bottom: 32px;
 }

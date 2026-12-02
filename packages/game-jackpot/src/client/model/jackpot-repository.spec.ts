@@ -1,239 +1,232 @@
 import "reflect-metadata";
-import { describe, it, expect, beforeEach } from "vitest";
-import { FixedConcurrencyPolicy, InMemoryKeyValueStorage, createFakeBlobApiClient } from "@octopus/infrastructures/testing";
-import { createHashedBlobStore, StorageModule } from "@octopus/infrastructures/compositions";
-import { LocalStorageService } from "@octopus/client-common/storage/local-storage-service";
-import { SyncRunner, hashBlob } from "@octopus/sync-engine";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { StaleEditError, hashBlob } from "@octopus/sync-engine";
 import { installMediaTestEnv } from "../testing/media-test-utils";
-import { JackpotRepository } from "./jackpot-repository";
-import { JACKPOT_RECORD_FILE, jackpotRecordHashes } from "../../server/jackpot-api-contract";
-import type { Prize, ScreenSettingRecord } from "../../server/jackpot-api-contract";
+import { clearJackpotDevice, makeJackpotServer } from "../testing/jackpot-server";
+import type { JackpotRepository } from "./jackpot-repository";
+import { jackpotRecordHashes } from "../../server/jackpot-api-contract";
+import type { PrizeFields } from "./prize/prize";
 
 installMediaTestEnv();
 
-/** サーバーの実装(ハッシュのファイル置き場とレコードの保存)をそのまま使う、メモリ上のサーバー。 */
-function makeServer() {
-  const store = createHashedBlobStore(StorageModule.Jackpot);
-  const deps = { storage: new InMemoryKeyValueStorage() };
-  const api = {
-    getRecord: async () => store.getRecord(deps, { fileName: JACKPOT_RECORD_FILE }),
-    saveRecord: async (a: { json: string }) => store.saveRecord(deps, { fileName: JACKPOT_RECORD_FILE, json: a.json }, jackpotRecordHashes),
-    existsBlobs: async (a: { hashes: string[] }) => store.exists(deps, a),
-    putBlob: async (a: { hash: string; dataUrl: string }) => store.put(deps, a),
-    getBlob: async (a: { hash: string }) => store.get(deps, a),
-    addJson: async () => undefined,
-    getJson: async () => ({ json: null }),
-  };
-  /** サーバーに残っているハッシュのファイルの数。 */
-  const blobCount = async () => (await deps.storage.listByPrefix("jackpot-game/assets/")).length;
-  return { api, client: createFakeBlobApiClient(store, deps, "audio/mpeg"), blobCount };
-}
-
-const prize = (id: string, extra: Partial<Prize> = {}): Prize => ({ id, name: id, order: 1, ...extra });
-const screen = (name: string, value: object): ScreenSettingRecord => ({ screenName: name, settingName: `${name}-settings`, settingValue: JSON.stringify(value) });
+const fields = (name: string, extra: Partial<PrizeFields> = {}): PrizeFields => ({ name, kakuhen: false, ...extra });
 const png = (text: string) => new File([text], "ignored.png", { type: "image/png" });
 const mp3 = (text: string) => new Blob([text], { type: "audio/mpeg" });
 const files = (entries: Record<string, Blob>) => new Map(Object.entries(entries));
 
-async function clearLocal() {
-  await new LocalStorageService("jackpot-game", "JackpotData").clear();
-  await new LocalStorageService("jackpot-game-blobs", "Blobs").clear();
-}
-
-const runner = new SyncRunner(new FixedConcurrencyPolicy(5));
-const sync = async (repo: JackpotRepository) => {
-  const results = (await runner.run(await repo.listSyncTargets())).results;
-  for (const r of results) expect(r.error).toBeUndefined();
-  return results;
-};
-
-describe("JackpotRepository", () => {
-  let server: ReturnType<typeof makeServer>;
+describe("JackpotRepository(正はサーバー)", () => {
+  let server: ReturnType<typeof makeJackpotServer>;
   let repo: JackpotRepository;
+  const seenOf = async (id: string, target: JackpotRepository = repo) => (await target.getPrizeRows()).find((p) => p.id === id)!.seen;
+  const add = (id: string, extra: Partial<PrizeFields> = {}, added?: Map<string, Blob>, target: JackpotRepository = repo) =>
+    target.savePrize(id, fields(id, extra), undefined, added);
+  const saveScreen = (name: string, value: object, added?: Map<string, Blob>, target: JackpotRepository = repo) =>
+    target.saveScreenSetting(name, `${name}-settings`, () => value, added);
+  const names = async () => (await server.data()).prizes.map((p: { name: string }) => p.name);
+  const screenNames = async () => (await server.data()).screens.map((s: { screenName: string }) => s.screenName);
 
   beforeEach(async () => {
-    await clearLocal();
-    server = makeServer();
-    repo = new JackpotRepository(server.api as never, server.client);
+    await clearJackpotDevice();
+    server = makeJackpotServer();
+    repo = server.open();
   });
 
-  it("景品の追加・上書き・削除ができ、景品と画面設定は1件のレコードに入る", async () => {
-    await repo.addPrizes([prize("p1", { name: "A" })]);
-    await repo.addPrizes([prize("p2", { name: "B", order: 2 }), prize("p1", { name: "A2" })]);
-    expect((await repo.getPrizes()).map((p) => [p.id, p.name])).toEqual([["p1", "A2"], ["p2", "B"]]);
-    expect((await repo.getPrizeById("p2"))!.name).toBe("B");
-    expect(await repo.getPrizeById("none")).toBeNull();
-
-    await repo.updateScreenSettings([screen("demo", { demoBgm: "" })]);
+  it("景品の保存はサーバーに書いてから完了し、order は最新から決まる。画面設定と同じ1件のレコードに入る", async () => {
+    await add("p1");
+    await add("p2");
+    await saveScreen("demo", { bgm: "" });
+    expect((await server.data()).prizes.map((p: { id: string; order: number }) => [p.id, p.order])).toEqual([["p1", 1], ["p2", 2]]);
+    expect(await screenNames()).toEqual(["demo"]);
     expect((await repo.getScreenSettingsByType("demo")).map((s) => s.settingName)).toEqual(["demo-settings"]);
-    expect((await repo.readRecord()).prizes).toHaveLength(2);
-
-    await repo.deletePrizes(["p1"]);
-    expect((await repo.getPrizes()).map((p) => p.id)).toEqual(["p2"]);
-    expect(await repo.getScreenSettings()).toHaveLength(1);
+    await repo.savePrize("p1", fields("A2"), await seenOf("p1"));
+    expect((await server.data()).prizes.map((p: { name: string; order: number }) => [p.name, p.order])).toEqual([["A2", 1], ["p2", 2]]);
   });
 
-  describe("移行(古い版は1回だけ景品ランクを初期値に戻す)", () => {
-    const store = () => new LocalStorageService("jackpot-game", "JackpotData");
-    const seedLegacy = () =>
-      store().save("record", {
-        updatedAt: 10,
-        data: { prizes: [{ id: "p1", name: "A", order: 1, weight: 80 }], screens: [], media: {} },
-      });
-
-    it("版の無い景品は、景品ランク3にして weight を捨て、版つきに保存し直す", async () => {
-      await seedLegacy();
-      const record = await repo.readRecord();
-      expect(record.schemaVersion).toBe(2);
-      expect(record.prizes).toEqual([{ id: "p1", name: "A", order: 1, rank: 3, kakuhen: false }]);
-      const stored = await store().get<{ updatedAt: number; data: unknown }>("record");
-      expect(stored!.data).toEqual({ schemaVersion: 2, prizes: [{ id: "p1", name: "A", order: 1, rank: 3 }], screens: [], media: {} });
-      expect(stored!.updatedAt).toBeGreaterThan(10);
-    });
-
-    it("2回目の読み込みでは何も書き直さず、移行後に変えた景品ランクは保たれる", async () => {
-      await seedLegacy();
-      await repo.readRecord();
-      await repo.addPrizes([prize("p1", { rank: 5 })]);
-      const before = await store().get<{ updatedAt: number }>("record");
-      expect((await repo.getPrizes())[0].rank).toBe(5);
-      expect((await store().get<{ updatedAt: number }>("record"))!.updatedAt).toBe(before!.updatedAt);
-    });
-
-    it("確変対応(kakuhen)が無い古い景品は、読むときに2枚目の素材の有無から補う。保存済みの内容と素材は変えず、何度読んでも同じ", async () => {
-      await store().save("record", {
-        updatedAt: 10,
-        data: {
-          schemaVersion: 2,
-          prizes: [
-            { id: "on", name: "A", order: 1, rank: 3, image2: "x.png" },
-            { id: "off", name: "B", order: 2, rank: 3 },
-            { id: "set", name: "C", order: 3, rank: 3, kakuhen: false, bgm2: "keep.mp3" },
-          ],
-          screens: [],
-          media: {},
-        },
-      });
-      const first = (await repo.getPrizes()).map((p) => [p.id, p.kakuhen, p.image2 ?? p.bgm2 ?? null]);
-      expect(first).toEqual([["on", true, "x.png"], ["off", false, null], ["set", false, "keep.mp3"]]);
-      expect((await repo.getPrizes()).map((p) => p.kakuhen)).toEqual([true, false, false]);
-      const stored = await store().get<{ updatedAt: number; data: { prizes: Array<{ kakuhen?: boolean }> } }>("record");
-      expect(stored!.updatedAt).toBe(10);
-      expect(stored!.data.prizes[0].kakuhen).toBeUndefined();
-    });
-
-    it("何も保存されていない端末は、空のレコードを返すだけで書かない。以後の保存には版が付く", async () => {
-      expect(await repo.readRecord()).toMatchObject({ schemaVersion: 2, prizes: [] });
-      expect(await store().get("record")).toBeUndefined();
-      await repo.addPrizes([prize("p1", { rank: 4 })]);
-      expect((await repo.readRecord()).schemaVersion).toBe(2);
-    });
+  it("応答が返るまで保存は完了せず、失敗したら reject して控えもサーバーも変わらない", async () => {
+    await add("p1");
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const original = server.api.saveRecord;
+    server.api.saveRecord = async (a) => {
+      await held;
+      return original(a);
+    };
+    let done = false;
+    const saving = add("p2").then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(done).toBe(false);
+    release();
+    await saving;
+    server.api.saveRecord = async () => {
+      throw new Error("offline");
+    };
+    await expect(add("p3")).rejects.toThrow("offline");
+    expect((await repo.getPrizes()).map((p) => p.id)).toEqual(["p1", "p2"]);
+    expect(await names()).toEqual(["p1", "p2"]);
   });
 
-  it("素材は名前で参照され、名前から中身を引ける。同じ名前は1つだけ保存される", async () => {
-    await repo.addPrizes([prize("p1", { image: "a.png" }), prize("p2", { image: "a.png", bgm1: "b.mp3" })], files({ "a.png": png("one"), "b.mp3": mp3("bgm") }));
+  it("控えが空の端末で景品を追加・画面設定を保存しても、ほかの端末の景品と画面設定は残る", async () => {
+    await add("a", { image: "a.png" }, files({ "a.png": png("a") }));
+    await saveScreen("demo", { bgm: "" });
+    await clearJackpotDevice();
+    await add("b", {}, undefined, server.open());
+    await clearJackpotDevice();
+    await saveScreen("result", { resultBgm: "" }, undefined, server.open());
+    expect(await names()).toEqual(["a", "b"]);
+    expect(await screenNames()).toEqual(["demo", "result"]);
+    expect(await server.blobCount()).toBe(1);
+  });
+
+  it("古い控えから別の景品を編集しても、両方の変更が残る", async () => {
+    await add("a");
+    await add("b");
+    const seenA = await seenOf("a");
+    const seenB = await seenOf("b");
+    await repo.savePrize("a", fields("a2"), seenA);
+    await repo.savePrize("b", fields("b2"), seenB);
+    expect(await names()).toEqual(["a2", "b2"]);
+  });
+
+  it.each([
+    ["編集×編集", "edit", "edit"],
+    ["編集×削除", "delete", "edit"],
+    ["削除×編集", "edit", "delete"],
+  ])("同じ景品の %s は、後の保存を StaleEditError で止め、上書きしない", async (_name, theirs, mine) => {
+    await add("p1");
+    const seen = await seenOf("p1");
+    if (theirs === "edit") await repo.savePrize("p1", fields("他の人"), seen);
+    else await repo.deletePrizes([seen]);
+    const attempt = mine === "edit" ? repo.savePrize("p1", fields("自分"), seen) : repo.deletePrizes([seen]);
+    await expect(attempt).rejects.toBeInstanceOf(StaleEditError);
+    expect(await names()).toEqual(theirs === "edit" ? ["他の人"] : []);
+  });
+
+  it("参照する素材が同じ名前で差し替えられた景品の編集は止める", async () => {
+    await add("p1", { image: "a.png" }, files({ "a.png": png("old") }));
+    const seen = await seenOf("p1");
+    await saveScreen("demo", { bgm: "", items: [{ image: "a.png" }] }, files({ "a.png": png("new!!") }));
+    await expect(repo.savePrize("p1", fields("改名", { image: "a.png" }), seen)).rejects.toBeInstanceOf(StaleEditError);
+    expect(await names()).toEqual(["p1"]);
+  });
+
+  it("複数削除は、1件でも他の人が変えていたら全部中止する", async () => {
+    await add("a");
+    await add("b");
+    const seen = [await seenOf("a"), await seenOf("b")];
+    await repo.savePrize("b", fields("b2"), seen[1]);
+    await expect(repo.deletePrizes(seen)).rejects.toBeInstanceOf(StaleEditError);
+    expect(await names()).toEqual(["a", "b2"]);
+  });
+
+  it("応答が失われたあとの押し直し(追加・編集・削除)は、二重にならず成功する", async () => {
+    const original = server.api.saveRecord;
+    const loseResponse = () => {
+      server.api.saveRecord = async (a) => {
+        await original(a);
+        server.api.saveRecord = original;
+        throw new Error("timeout");
+      };
+    };
+    loseResponse();
+    await expect(add("p1")).rejects.toThrow("timeout");
+    await add("p1");
+    expect(await names()).toEqual(["p1"]);
+    const seen = await seenOf("p1");
+    loseResponse();
+    await expect(repo.savePrize("p1", fields("A"), seen)).rejects.toThrow("timeout");
+    await repo.savePrize("p1", fields("A"), seen);
+    const seen2 = await seenOf("p1");
+    loseResponse();
+    await expect(repo.deletePrizes([seen2])).rejects.toThrow("timeout");
+    await repo.deletePrizes([seen2]);
+    expect(await names()).toEqual([]);
+  });
+
+  it("画面設定の保存は、最新の値に当てる(別の画面・景品の変更は残る)", async () => {
+    await saveScreen("demo", { bgm: "", rounds: 1 });
+    await clearJackpotDevice();
+    const other = server.open();
+    await add("x", {}, undefined, other);
+    const seenByChange: unknown[] = [];
+    await other.saveScreenSetting("demo", "demo-settings", (current) => {
+      seenByChange.push(current);
+      return { ...(current as object), rounds: 2 };
+    });
+    expect(seenByChange).toEqual([{ bgm: "", rounds: 1 }]);
+    expect(await names()).toEqual(["x"]);
+  });
+
+  it("読むだけではサーバーに何も書かない(版の無い・空のレコードでも)", async () => {
+    const save = vi.spyOn(server.api, "saveRecord");
+    expect(await repo.readRecord()).toMatchObject({ schemaVersion: 2, prizes: [] });
+    await repo.getPrizeRows();
+    await repo.pull();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("控えが無い端末は、読むときにサーバーから取り込む。取り込めなければ空", async () => {
+    await add("p1", { image: "a.png" }, files({ "a.png": png("one") }));
+    await clearJackpotDevice();
+    const other = server.open();
+    expect((await other.getPrizes()).map((p) => p.id)).toEqual(["p1"]);
+    expect(await other.blobOf("a.png")).not.toBeNull();
+    await clearJackpotDevice();
+    server.api.getRecord = async () => {
+      throw new Error("offline");
+    };
+    expect(await server.open().getPrizes()).toEqual([]);
+  });
+
+  it("壊れた形のレコードは、空と扱わず保存も拒否する", async () => {
+    await server.api.saveRecord({ baseVersion: 0, json: JSON.stringify([{ id: "old" }]) });
+    await expect(add("p1")).rejects.toThrow("形式");
+    expect(jackpotRecordHashes([{ id: "old", hash: "e".repeat(32) }])).toEqual([]);
+  });
+
+  it("素材は名前で参照され、同じ名前は1つ。景品と画面設定が参照しなくなるとサーバーのファイルも消える", async () => {
+    await add("p1", { image: "a.png", bgm1: "shared.mp3" }, files({ "a.png": png("one"), "shared.mp3": mp3("s"), "unused.mp3": mp3("u") }));
+    await saveScreen("demo", { bgm: "shared.mp3" });
     const { media } = await repo.readRecord();
-    expect(Object.keys(media).sort()).toEqual(["a.png", "b.mp3"]);
-    expect(media["a.png"]).toMatchObject({ mime: "image/png", size: 3 });
-    expect(media["a.png"].hash).toBe(await hashBlob(png("one")));
-    expect(await repo.blobOf("a.png")).not.toBeNull();
-    expect(await repo.blobOf("none.png")).toBeNull();
-    expect(await repo.blobOf(undefined)).toBeNull();
+    expect(Object.keys(media).sort()).toEqual(["a.png", "shared.mp3"]);
+    expect(media["a.png"]).toMatchObject({ mime: "image/png", size: 3, hash: await hashBlob(png("one")) });
+    expect(await server.blobCount()).toBe(2);
+    await repo.deletePrizes([await seenOf("p1")]);
+    expect(await server.blobCount()).toBe(1);
+    expect(await repo.blobOf("shared.mp3")).not.toBeNull();
+    await saveScreen("demo", { bgm: "" });
+    expect(await server.blobCount()).toBe(0);
   });
 
-  describe("素材の索引は保存のたびに作り直す", () => {
-    it("景品と画面設定が共有している素材は、景品を消しても残り、どちらも参照しなくなると消える", async () => {
-      await repo.addPrizes([prize("p1", { bgm1: "shared.mp3" })], files({ "shared.mp3": mp3("s") }));
-      await repo.updateScreenSettings([screen("demo", { bgm: "shared.mp3" })]);
-      expect(Object.keys((await repo.readRecord()).media)).toEqual(["shared.mp3"]);
-
-      await repo.deletePrizes(["p1"]);
-      expect(Object.keys((await repo.readRecord()).media)).toEqual(["shared.mp3"]);
-      expect(await repo.blobOf("shared.mp3")).not.toBeNull();
-
-      await repo.updateScreenSettings([screen("demo", { demoBgm: "" })]);
-      expect((await repo.readRecord()).media).toEqual({});
-      expect(await repo.blobOf("shared.mp3")).toBeNull();
-    });
-
-    it("画面設定の入れ子(コンテンツの画像・効果音、BGM の一覧)の参照も数える", async () => {
-      await repo.updateScreenSettings(
-        [screen("opening", { bgm: "o.mp3", items: [{ kind: "画像", image: "i.png", se: "se.mp3" }, { kind: "テキスト" }] }), screen("main", { memberLotteryBgms: ["m1.mp3", ""], prizeLotteryBgms: ["p1.mp3"] })],
-        files({ "o.mp3": mp3("1"), "i.png": png("2"), "se.mp3": mp3("3"), "m1.mp3": mp3("4"), "p1.mp3": mp3("6"), "unused.mp3": mp3("5") })
-      );
-      expect(Object.keys((await repo.readRecord()).media).sort()).toEqual(["i.png", "m1.mp3", "o.mp3", "p1.mp3", "se.mp3"]);
-    });
-
-    it("同じ名前で別の中身のファイルを渡すと、その名前の素材を差し替える", async () => {
-      await repo.addPrizes([prize("p1", { image: "a.png" })], files({ "a.png": png("old") }));
-      const before = (await repo.readRecord()).media["a.png"].hash;
-      await repo.addPrizes([prize("p2", { image: "a.png" })], files({ "a.png": png("newer!") }));
-      const after = (await repo.readRecord()).media["a.png"];
-      expect(after.hash).not.toBe(before);
-      expect(after.size).toBe(6);
-    });
-
-    it("参照先の素材が無い保存は、何も書かずに断る(参照切れは作れない)", async () => {
-      await repo.addPrizes([prize("p1")]);
-      await expect(repo.addPrizes([prize("p2", { image: "missing.png" })])).rejects.toThrow("missing.png");
-      await expect(repo.updateScreenSettings([screen("demo", { bgm: "missing.mp3" })])).rejects.toThrow("missing.mp3");
-      const record = await repo.readRecord();
-      expect(record.prizes.map((p) => p.id)).toEqual(["p1"]);
-      expect(record.screens).toEqual([]);
-    });
+  it("参照先の素材が無い保存は、理由を出して何も書かない", async () => {
+    await add("p1");
+    await expect(add("p2", { image: "missing.png" })).rejects.toMatchObject({ name: "SaveInputError", message: expect.stringContaining("missing.png") });
+    await expect(saveScreen("demo", { bgm: "missing.mp3" })).rejects.toThrow("missing.mp3");
+    expect(await names()).toEqual(["p1"]);
+    expect(await screenNames()).toEqual([]);
   });
 
-  it("applyPrizeImport は景品の全部を置き換え、素材を入れてレコードを1回だけ書く", async () => {
-    await repo.addPrizes([prize("old", { image: "gone.png" })], files({ "gone.png": png("g") }));
-    const hash = await hashBlob(png("new"));
-    await repo.applyPrizeImport([prize("n1", { image: "new.png" }), prize("n2", { order: 2 })], new Map([["new.png", { blob: png("new"), hash }]]));
-    const record = await repo.readRecord();
-    expect(record.prizes.map((p) => p.id)).toEqual(["n1", "n2"]);
-    expect(Object.keys(record.media)).toEqual(["new.png"]);
-    expect(record.media["new.png"].hash).toBe(hash);
-  });
-
-  it("以前の形式(配列)のレコードは、空のレコードとして扱う", async () => {
-    await new LocalStorageService("jackpot-game", "JackpotData").save("record", { data: [{ id: "old" }], updatedAt: 1 });
-    expect(await repo.readRecord()).toEqual({ schemaVersion: 2, prizes: [], screens: [], media: {} });
-    await repo.addPrizes([prize("p1")]);
-    expect((await repo.getPrizes()).map((p) => p.id)).toEqual(["p1"]);
-  });
-
-  describe("同期", () => {
-    it("サーバーにファイルとレコードが上がり、景品を消して同期するとサーバーのファイルも消える", async () => {
-      await repo.addPrizes([prize("p1", { image: "a.png", bgm1: "b.mp3" })], files({ "a.png": png("one"), "b.mp3": mp3("two") }));
-      expect((await sync(repo)).map((r) => r.result)).toEqual(["pushed"]);
-      expect(await server.blobCount()).toBe(2);
-
-      await repo.deletePrizes(["p1"]);
-      await sync(repo);
-      expect(await server.blobCount()).toBe(0);
-      expect(JSON.parse((await server.api.getRecord()).json!).data).toEqual({ schemaVersion: 2, prizes: [], screens: [], media: {} });
-      await sync(repo);
-      expect(await repo.getPrizes()).toEqual([]);
+  describe("取込は、プレビューで読んだ版のままのときだけ", () => {
+    it("景品の取込は景品を置き換え、画面設定は残る。同じ取込の押し直しは成功する", async () => {
+      await add("old", { image: "gone.png" }, files({ "gone.png": png("g") }));
+      await saveScreen("demo", { bgm: "" });
+      const { version } = await repo.readLatest();
+      const next = [{ id: "n1", name: "n1", order: 1, kakuhen: false, image: "new.png" }];
+      const newFiles = new Map([["new.png", { blob: png("new"), hash: await hashBlob(png("new")) }]]);
+      await repo.applyPrizeImport(version, next, newFiles);
+      await repo.applyPrizeImport(version, next, newFiles);
+      expect(await names()).toEqual(["n1"]);
+      expect(await screenNames()).toEqual(["demo"]);
+      expect(await server.blobCount()).toBe(1);
     });
 
-    it("別の端末が、レコードと素材の中身を取り込む", async () => {
-      await repo.addPrizes([prize("p1", { image: "a.png" })], files({ "a.png": png("one") }));
-      await repo.updateScreenSettings([screen("demo", { demoBgm: "a.png" })]);
-      await sync(repo);
-
-      await clearLocal();
-      const other = new JackpotRepository(server.api as never, server.client);
-      expect((await sync(other)).map((r) => r.result)).toEqual(["pulled"]);
-      expect((await other.getPrizes()).map((p) => p.id)).toEqual(["p1"]);
-      expect(await other.blobOf("a.png")).not.toBeNull();
-    });
-
-    it("サーバーにファイルだけが残っていても、素材は現れない", async () => {
-      await server.api.putBlob({ hash: "e".repeat(32), dataUrl: "data:audio/mpeg;base64,QUJD" });
-      await sync(repo);
-      expect((await repo.readRecord()).media).toEqual({});
-    });
-
-    it("サーバーの古い形式(配列)のレコードは参照を持たないものとして扱う", () => {
-      expect(jackpotRecordHashes([{ id: "old", hash: "e".repeat(32) }])).toEqual([]);
+    it("プレビューのあとに他の人が変えたら、景品も画面設定も中止する", async () => {
+      await add("a");
+      const { version } = await repo.readLatest();
+      await add("b");
+      await expect(repo.applyPrizeImport(version, [], new Map())).rejects.toThrow("プレビューし直してください");
+      await expect(repo.importScreenSettings(version, [{ screenName: "demo", settingName: "demo-settings", settingValue: "{}" }])).rejects.toBeInstanceOf(StaleEditError);
+      expect(await names()).toEqual(["a", "b"]);
+      expect(await screenNames()).toEqual([]);
     });
   });
 });

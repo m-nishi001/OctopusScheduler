@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
-import { ADMIN_TOKEN, adminRpc, isGas } from "../fixtures";
+import { adminRpc, putServerBlob, updateServerAssets } from "../fixtures";
 
 /** 1x1 の PNG(自作の最小の画像)。 */
 export const PNG_1X1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64");
@@ -30,19 +30,12 @@ export const uid = () => Math.random().toString(36).slice(2, 8);
 /** サーバーの素材置き場に素材を 1 件入れる(管理者として)。中身をハッシュのファイルに置き、素材の一覧に 1 件足す。id は英数字だけ(`_` は素材 ID の区切りに使われる)。 */
 export async function seedServerAsset(request: APIRequestContext, asset: { id: string; fileName: string; mime: string; body: Buffer; directoryId?: string }): Promise<void> {
   const hash = blobHash(asset.body);
-  // ファイルの送り方は、実行環境ごとに違う(アプリの api-client と同じ)。Cloudflare はバイナリの PUT /blobs/<module>/<hash>、GAS は /rpc に base64 のデータURL。
-  if (isGas) {
-    await adminRpc(request, "octopusScheduler_putAssetBlob", { hash, dataUrl: `data:${asset.mime};base64,${asset.body.toString("base64")}` });
-  } else {
-    const put = await request.put(`/blobs/octopus-scheduler/${hash}`, { headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": asset.mime }, data: asset.body });
-    if (put.status() !== 204) throw new Error(`PUT /blobs/octopus-scheduler/${hash}: ${put.status()} ${await put.text()}`);
-  }
-  const { json } = await adminRpc<{ json: string | null }>(request, "octopusScheduler_getAssetRecord", {});
-  const data: Record<string, unknown>[] = json ? JSON.parse(json).data : [];
+  await putServerBlob(request, { module: "octopus-scheduler", gasPut: "octopusScheduler_putAssetBlob" }, { hash, mime: asset.mime, body: asset.body });
   const now = new Date().toISOString();
-  data.push({ id: asset.id, name: asset.fileName, mime: asset.mime, hash, size: asset.body.length, uploadedAt: now, lastUpdated: now, ...(asset.directoryId ? { directoryId: asset.directoryId } : {}) });
-  // 一覧の更新日時は数値(ミリ秒)。文字列だと、アプリの同期が「サーバーに一覧は無い」と読んでしまう
-  await adminRpc(request, "octopusScheduler_saveAssetRecord", { json: JSON.stringify({ updatedAt: Date.now(), data }) });
+  await updateServerAssets<Record<string, unknown>>(request, (entries) => [
+    ...entries,
+    { id: asset.id, name: asset.fileName, mime: asset.mime, hash, size: asset.body.length, uploadedAt: now, lastUpdated: now, ...(asset.directoryId ? { directoryId: asset.directoryId } : {}) },
+  ]);
 }
 
 /** 音を鳴らす部品の呼び出しを数える(ヘッドレスでは音が聞こえないので、再生の開始と停止の呼び出しで確かめる)。ページを開く前に入れる。 */
@@ -122,24 +115,6 @@ export function deleteLocalBlob(page: Page, body: Buffer): Promise<void> {
 }
 
 /**
- * この端末(ページ)から、サーバーへのファイルのアップロードを止めておく。返す `release` を呼ぶまで、アップロードは進まない
- * (「アップロードが終わる前」の状態を作る)。送り方は実行環境ごと: Cloudflare は PUT /blobs、GAS は /rpc の `*_putBlob` / `putAssetBlob`。
- */
-export async function holdUploads(page: Page): Promise<{ release: () => void }> {
-  let release: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/blobs/**", async (route) => {
-    if (route.request().method() === "PUT") await gate;
-    await route.continue();
-  });
-  await page.route("**/rpc", async (route) => {
-    if (/_(putBlob|putAssetBlob)"/.test(route.request().postData() ?? "")) await gate;
-    await route.continue();
-  });
-  return { release };
-}
-
-/**
  * この端末のファイル(`GET /blobs/**`)の取得を、release するまで止める。取得の要求が来た回数は requested で分かる。
  * 「まだ取っていない素材」の状態を、バックグラウンドの先読みとの競争にせず、テストが決めた間だけ保つ。
  */
@@ -165,7 +140,7 @@ export async function holdDownloads(page: Page): Promise<{ release: () => void; 
   return { release, requested: () => count };
 }
 
-/** 設定の「アセット」から素材を1件追加する(この端末の一覧に入り、あとでバックグラウンドでアップロードされる)。 */
+/** 設定の「アセット」から素材を1件追加する(サーバーの保存を確かめてから、一覧に出る)。 */
 export async function addAssetInSettings(page: Page, file: { name: string; mimeType: string; buffer: Buffer }): Promise<void> {
   await page.goto("/#/settings?tab=assets");
   await page.getByRole("button", { name: "追加", exact: true }).click();
@@ -182,8 +157,5 @@ export async function serverHasAsset(request: APIRequestContext, name: string): 
 }
 
 /** サーバーの素材の一覧から、その id の素材を外す(一覧から外れたファイルは、サーバーが消す)。 */
-export async function removeServerAsset(request: APIRequestContext, id: string): Promise<void> {
-  const { json } = await adminRpc<{ json: string | null }>(request, "octopusScheduler_getAssetRecord", {});
-  const data = (json ? (JSON.parse(json).data as { id: string }[]) : []).filter((e) => e.id !== id);
-  await adminRpc(request, "octopusScheduler_saveAssetRecord", { json: JSON.stringify({ updatedAt: Date.now(), data }) });
-}
+export const removeServerAsset = (request: APIRequestContext, id: string): Promise<void> =>
+  updateServerAssets(request, (entries) => entries.filter((e) => e.id !== id));

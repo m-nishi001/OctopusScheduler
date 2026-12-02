@@ -23,9 +23,7 @@ import {
   ensureDeviceDataFor,
   needsReset,
   readDeviceDataState,
-  readSyncGuard,
   resetDeviceData,
-  syncGuardMode,
 } from "./app-indexeddb-manager";
 
 /** 消した DB の名前を控える indexedDB の代わり。`behavior` で、開けない・応答が無いを作る。 */
@@ -63,23 +61,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const state = (instanceId: string | null, wiping = false) => ({ epoch: "e1", instanceId, wiping });
-
-describe("needsReset / syncGuardMode", () => {
+describe("needsReset", () => {
   it("未記録・環境違い・消し残しは消し、同じ環境は消さない", () => {
     expect(needsReset(null, "a")).toBe(true);
-    expect(needsReset(state("b"), "a")).toBe(true);
-    expect(needsReset(state(null), "a")).toBe(true);
-    expect(needsReset(state("a", true), "a")).toBe(true);
-    expect(needsReset(state("a"), "a")).toBe(false);
-  });
-
-  it("消し終えていなければ止め、消したあと同期できるまではサーバー側を採る", () => {
-    expect(syncGuardMode(null, undefined)).toBe("normal");
-    expect(syncGuardMode(state(null, true), "e1")).toBe("blocked");
-    expect(syncGuardMode(state("a"), undefined)).toBe("prefer-remote");
-    expect(syncGuardMode(state("a"), "old")).toBe("prefer-remote");
-    expect(syncGuardMode(state("a"), "e1")).toBe("normal");
+    expect(needsReset({ instanceId: "b" }, "a")).toBe(true);
+    expect(needsReset({ instanceId: null }, "a")).toBe(true);
+    expect(needsReset({ instanceId: "a" }, "a")).toBe(false);
   });
 });
 
@@ -88,7 +75,7 @@ describe("ensureDeviceDataFor", () => {
     const cleared = fakeIndexedDb();
     await ensureDeviceDataFor("a");
     expect([...cleared].sort()).toEqual([...APP_DB_NAMES].sort());
-    expect(await readDeviceDataState()).toMatchObject({ instanceId: "a", wiping: false });
+    expect(await readDeviceDataState()).toEqual({ instanceId: "a" });
     cleared.length = 0;
     await ensureDeviceDataFor("a");
     expect(cleared).toEqual([]);
@@ -97,15 +84,14 @@ describe("ensureDeviceDataFor", () => {
     expect(await readDeviceDataState()).toMatchObject({ instanceId: "b" });
   });
 
-  it("1つでも消せなければ新しい環境を記録せず、同期を止める。次の機会にやり直す", async () => {
+  it("1つでも消せなければ新しい環境を記録せず、次の機会にやり直す", async () => {
     fakeIndexedDb((name) => (name === "quiz-game" ? "error" : "ok"));
     await expect(ensureDeviceDataFor("b")).rejects.toBeInstanceOf(DeviceResetError);
-    expect(await readDeviceDataState()).toMatchObject({ instanceId: null, wiping: true });
-    expect((await readSyncGuard("quizzes")).mode).toBe("blocked");
+    expect(await readDeviceDataState()).toEqual({ instanceId: null });
 
     fakeIndexedDb();
     await ensureDeviceDataFor("b");
-    expect(await readDeviceDataState()).toMatchObject({ instanceId: "b", wiping: false });
+    expect(await readDeviceDataState()).toEqual({ instanceId: "b" });
   });
 
   it("時間内に終わらなければ失敗にする(成功とみなさない)", async () => {
@@ -114,7 +100,7 @@ describe("ensureDeviceDataFor", () => {
     const result = expect(ensureDeviceDataFor("b")).rejects.toBeInstanceOf(DeviceResetError);
     await vi.advanceTimersByTimeAsync(10_000);
     await result;
-    expect(await readDeviceDataState()).toMatchObject({ instanceId: null, wiping: true });
+    expect(await readDeviceDataState()).toEqual({ instanceId: null });
   });
 
   it("indexedDB が使えなければ失敗にする", async () => {
@@ -123,26 +109,14 @@ describe("ensureDeviceDataFor", () => {
   });
 });
 
-describe("最初の同期の印", () => {
-  it("対象ごとに、同期できたら外れる。もう一度消すと、また付く", async () => {
-    fakeIndexedDb();
+describe("resetDeviceData(null)", () => {
+  it("全部消したあと環境を記録しないので、次のログインでもう一度消す", async () => {
+    const cleared = fakeIndexedDb();
     await resetDeviceData("a");
-    const guard = await readSyncGuard("quizzes");
-    expect(guard.mode).toBe("prefer-remote");
-    await guard.complete();
-    expect((await readSyncGuard("quizzes")).mode).toBe("normal");
-    expect((await readSyncGuard("jackpot")).mode).toBe("prefer-remote");
     await resetDeviceData(null);
-    expect((await readSyncGuard("quizzes")).mode).toBe("prefer-remote");
-  });
-
-  it("同期の途中で消されたら、その同期の完了では印は外れない", async () => {
-    fakeIndexedDb();
-    await resetDeviceData("a");
-    const stale = await readSyncGuard("asset");
-    await resetDeviceData("b");
-    await stale.complete();
-    expect((await readSyncGuard("asset")).mode).toBe("prefer-remote");
+    cleared.length = 0;
+    await ensureDeviceDataFor("a");
+    expect(cleared).toHaveLength(APP_DB_NAMES.length);
   });
 });
 
@@ -164,7 +138,7 @@ describe("APP_DB_NAMES", () => {
     const unresolved: string[] = [];
     for (const path of sources) {
       const text = readFileSync(path, "utf8");
-      for (const [, arg] of text.matchAll(/new (?:LocalStorageService|BlobRecordStore|HashedBlobStore)(?:<[^()]*>)?\(\s*([^,()]+),/g)) {
+      for (const [, arg] of text.matchAll(/new (?:LocalStorageService|VersionedRecordCache|HashedBlobStore)(?:<[^()]*>)?\(\s*([^,()]+),/g)) {
         const literal = /^"(.*)"$/.exec(arg)?.[1] ?? new RegExp(`const ${arg} = "([^"]+)"`).exec(text)?.[1];
         if (literal) found.add(literal);
         else unresolved.push(`${path}: ${arg}`);

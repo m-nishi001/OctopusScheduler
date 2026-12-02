@@ -1,5 +1,6 @@
 import { injectable, inject } from "tsyringe";
 import type { UpdateQuizDto } from "../dto/quiz-dto";
+import type { UploadProgress } from "@octopus/sync-engine";
 import { Quiz } from "../../model/quiz";
 import { QuizService } from "../../model/quiz-service";
 
@@ -8,7 +9,7 @@ import { QuizService } from "../../model/quiz-service";
 export class UpdateQuizUseCase {
   constructor(@inject(QuizService) private quizService: QuizService) {}
 
-  async execute(dto: UpdateQuizDto): Promise<void> {
+  async execute(dto: UpdateQuizDto, onProgress?: (p: UploadProgress) => void): Promise<void> {
     const updatedQuiz = {
       id: dto.id,
       title: dto.title,
@@ -38,6 +39,6 @@ export class UpdateQuizUseCase {
 
     const quizInstance = new Quiz(updatedQuiz);
 
-    await this.quizService.updateQuiz(quizInstance);
+    await this.quizService.saveQuiz(quizInstance, dto.seen, onProgress);
   }
 }

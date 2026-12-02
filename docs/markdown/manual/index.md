@@ -5,7 +5,7 @@
 ## 章一覧 {#chapters}
 
 <div class="cards">
-<a href="01-participant.md"><b>1. 参加者の方へ</b><span>スマホでログインし、エントリー・クイズ回答・結果の確認をする。</span></a><a href="02-prep-people.md"><b>2. 事前準備:人と景品</b><span>参加者の登録と受付QR、メンバー(共通の名簿)、景品を整える。</span></a><a href="03-prep-quiz.md"><b>3. 事前準備:クイズと画面</b><span>クイズの作成、抽選会の画面、同期の状態の確認。</span></a><a href="04-day.md"><b>4. 当日の進行</b><span>会場PCと手元の操作画面で、クイズとジャックポットを進める。リハーサルのやり方も。</span></a><a href="05-faq.md"><b>5. 困ったときのQ&amp;A・用語集</b><span>よくあるトラブルの対処と、用語の意味。</span></a><a href="credits.md"><b>出典・参考</b><span>画面写真に使った素材の出典。</span></a>
+<a href="01-participant.md"><b>1. 参加者の方へ</b><span>スマホでログインし、エントリー・クイズ回答・結果の確認をする。</span></a><a href="02-prep-people.md"><b>2. 事前準備:人と景品</b><span>参加者の登録と受付QR、メンバー(共通の名簿)、景品を整える。</span></a><a href="03-prep-quiz.md"><b>3. 事前準備:クイズと画面</b><span>クイズの作成、抽選会の画面、保存のしくみ。</span></a><a href="04-day.md"><b>4. 当日の進行</b><span>会場PCと手元の操作画面で、クイズとジャックポットを進める。リハーサルのやり方も。</span></a><a href="05-faq.md"><b>5. 困ったときのQ&amp;A・用語集</b><span>よくあるトラブルの対処と、用語の意味。</span></a><a href="credits.md"><b>出典・参考</b><span>画面写真に使った素材の出典。</span></a>
 <a href="architecture.md"><b>しくみ(開発者向け図解)</b><span>アプリの構成と、管理者・参加者・サーバーのつながりを図で説明する。</span></a>
 </div>
 

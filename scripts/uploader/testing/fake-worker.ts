@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { InMemoryKeyValueStorage } from "../../../packages/infrastructures/src/testing/in-memory-key-value-storage";
 import { createBlobRoute } from "../../../packages/infrastructures/src/cloudflare/blob-route";
 import { createHashedBlobStore } from "../../../packages/infrastructures/src/compositions/hashed-blobs";
-import { StorageKind, StorageModule, storagePath } from "../../../packages/infrastructures/src/compositions/storage-paths";
+import { StorageModule } from "../../../packages/infrastructures/src/compositions/storage-paths";
 import { unwrapAuth } from "../../../packages/infrastructures/src/interfaces/auth-envelope";
 import { respond } from "../../../packages/infrastructures/src/interfaces/domain-error";
 import { applyRosterChange } from "../../../packages/accounts/src/server/roster-domain";
@@ -15,7 +15,7 @@ import { existsMemberPhotos, putMemberPhoto } from "../../../packages/accounts/s
 import type { Member } from "../../../packages/accounts/src/server/accounts-api-contract";
 import { applyImportEvents, emptyScheduleRecord } from "../../../apps/app-scheduler/src/server/schedule-events-record";
 import { ASSET_RECORD_FILE, assetRecordHashes } from "../../../apps/app-scheduler/src/server/scheduler-api-contract";
-import { JACKPOT_RECORD_FILE, jackpotRecordHashes } from "../../../packages/game-jackpot/src/server/jackpot-api-contract";
+import { JACKPOT_RECORD_FILE, MEMBER_EXTRAS_FILE, jackpotRecordHashes } from "../../../packages/game-jackpot/src/server/jackpot-api-contract";
 import { QUIZ_RECORD_FILE, quizRecordHashes } from "../../../packages/game-quiz/src/server/quiz-api-contract";
 
 export const ADMIN_ID = "admin";
@@ -54,15 +54,16 @@ export async function startFakeWorker() {
 
   const blobRoute = createBlobRoute({ isAdmin: async (token) => token === TOKEN, storage: () => storage, stores });
 
-  const record = (module: keyof typeof stores, fileName: string, hashesOf: (data: unknown) => string[]) => ({
-    get: () => stores[module].getRecord(deps, { fileName }),
-    save: (args: { json: string }) => stores[module].saveRecord(deps, { fileName, json: args.json }, hashesOf),
+  /** 版付きのレコード1件の読み書き。 */
+  const versioned = (module: keyof typeof stores, fileName: string, hashesOf: (data: unknown) => string[]) => ({
+    get: () => stores[module].getVersionedRecord(deps, { fileName }),
+    save: (args: { baseVersion: number; json: string }) => stores[module].saveVersionedRecord(deps, { fileName, ...args }, hashesOf),
     exists: (args: { hashes: string[] }) => stores[module].exists(deps, args),
   });
-  const assets = record(StorageModule.Scheduler, ASSET_RECORD_FILE, assetRecordHashes);
-  const jackpot = record(StorageModule.Jackpot, JACKPOT_RECORD_FILE, jackpotRecordHashes);
-  const quiz = record(StorageModule.Quiz, QUIZ_RECORD_FILE, quizRecordHashes);
-  const jsonKey = (fileName: string) => storagePath(StorageModule.Jackpot, StorageKind.Json, fileName);
+  const assets = versioned(StorageModule.Scheduler, ASSET_RECORD_FILE, assetRecordHashes);
+  const jackpot = versioned(StorageModule.Jackpot, JACKPOT_RECORD_FILE, jackpotRecordHashes);
+  const memberExtras = versioned(StorageModule.Jackpot, MEMBER_EXTRAS_FILE, () => []);
+  const quiz = versioned(StorageModule.Quiz, QUIZ_RECORD_FILE, quizRecordHashes);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const handlers: Record<string, (args: any) => unknown> = {
@@ -85,10 +86,8 @@ export async function startFakeWorker() {
     jackpotGame_getRecord: jackpot.get,
     jackpotGame_saveRecord: jackpot.save,
     jackpotGame_existsBlobs: jackpot.exists,
-    jackpotGame_getJson: async (fileName: string) => ({ json: await storage.getContentAsText(jsonKey(fileName)) }),
-    jackpotGame_addJson: async (args) => {
-      await storage.putText(jsonKey(args.fileName), args.json, "application/json");
-    },
+    jackpotGame_getMemberExtras: memberExtras.get,
+    jackpotGame_saveMemberExtras: memberExtras.save,
     quizGame_getRecord: quiz.get,
     quizGame_saveRecord: quiz.save,
     quizGame_existsBlobs: quiz.exists,
@@ -176,7 +175,7 @@ export async function startFakeWorker() {
       assets: () => readRecord(assets.get),
       jackpot: () => readRecord(jackpot.get),
       quiz: () => readRecord(quiz.get),
-      extras: async () => JSON.parse((await storage.getContentAsText(jsonKey("member-extras.json"))) ?? "null"),
+      extras: () => readRecord(memberExtras.get),
     },
     close: () =>
       new Promise<void>((resolve) => {

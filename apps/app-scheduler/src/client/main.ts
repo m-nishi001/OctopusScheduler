@@ -14,7 +14,7 @@ import type { SoundSystem } from "@octopus/client-common/audio/sound-system";
 import { exposeSoundProbe } from "@octopus/client-common/audio/sound-probe";
 import router from "./control/router";
 import { followLogoutFromOtherTabs, onBeforeSignOut, useAuthSession } from "./control/auth/auth-session";
-import { stopBackgroundSync } from "./ui/composables/use-background-sync";
+import { stopAdminPull } from "./ui/composables/use-admin-pull";
 import { ScreenRouterToken } from "./control/media/screen";
 import { SoundSystemToken } from "./control/media/audio";
 import { registerEventHandlers } from "./ui/composables/register-event-handlers";
@@ -54,9 +54,9 @@ const hostAgent = setupHostAgent(router);
 // ジャックポットの抽選の対象を、イベントの設定（参加者全員(自動) / エントリーした人だけ）に従わせる。
 // JackpotContainer.register() のあとに差し替える（後から登録したものが優先される）。
 setDrawPoolProvider(createSessionDrawPool(hostAgent));
-// ログアウトするとき: 先に同期を止め、ホストなら退室する(このあと sessionStorage を空にする)。
+// ログアウトするとき: 先に定期の取り込みを止め、ホストなら退室する(このあと sessionStorage を空にする)。
 onBeforeSignOut(() => {
-  stopBackgroundSync();
+  stopAdminPull();
   hostAgent.connection.leave();
 });
 // 同じトークンの別タブ(「実行画面を開く」で開いたタブなど)がログアウトしたら、ログイン画面へ移る。

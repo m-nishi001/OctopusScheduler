@@ -136,6 +136,8 @@ export class GasKeyValueStorage implements IKeyValueStorage {
     name: string
   ): GoogleAppsScript.Drive.Folder {
     const lock = LockService.getScriptLock();
+    // すでに保持している(レコードの保存の中など)ときは、取り直しも解放もしない。内側で解放すると、外側のロックが外れる。
+    if (lock.hasLock()) return this.findChildFolder(parent, name) ?? parent.createFolder(name);
     try {
       lock.waitLock(FOLDER_LOCK_TIMEOUT_MS);
     } catch {
@@ -207,21 +209,16 @@ export class GasKeyValueStorage implements IKeyValueStorage {
     return this.toMeta(file, dir, localName);
   }
 
-  /** key のファイルを探す。ルート未設定は例外、それ以外の失敗は null。 */
+  /** key のファイルを探す。無いときだけ null。Drive の読み取りの失敗は例外(「無い」と取り違えて上書きされないように)。 */
   private findFile(
     key: string
   ): { file: GoogleAppsScript.Drive.File; dir: string; localName: string } | null {
     const { dir, localName } = this.splitKey(key);
-    try {
-      const folder = this.resolveDir(dir, false);
-      if (!folder) return null;
-      const files = folder.getFilesByName(localName);
-      if (!files.hasNext()) return null;
-      return { file: files.next(), dir, localName };
-    } catch (error) {
-      if (error instanceof StorageNotConfiguredError) throw error;
-      return null;
-    }
+    const folder = this.resolveDir(dir, false);
+    if (!folder) return null;
+    const files = folder.getFilesByName(localName);
+    if (!files.hasNext()) return null;
+    return { file: files.next(), dir, localName };
   }
 
   async putText(key: string, content: string, mimeType: string): Promise<StoredItemMeta> {

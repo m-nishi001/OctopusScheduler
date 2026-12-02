@@ -13,6 +13,8 @@ export interface QuizProgress {
   page: string;
   phase: string;
   title?: string;
+  quizId?: string;
+  roundKey?: string | null;
 }
 
 export interface GuidanceInput {
@@ -46,6 +48,11 @@ export interface Guidance {
    * 押すと、その人を以降の抽選から外し、同じ景品で当選者を引き直す。押せないとき(演出中・候補がいない)は disabled と理由を付ける。
    */
   skip?: { label: string; hint: string; memberId: string; memberName: string; disabled: boolean; reason: string | null } | null;
+  /**
+   * 副ボタン「やり直す」(クイズ)。受付が終わった問題の回答を破棄して、エントリー画面から出し直す。
+   * 同じ問題を出題し直しても回答は残るので、破棄はこの操作だけ。
+   */
+  redo?: { label: string; hint: string; roundKey: string; path: string } | null;
   /** 副ボタン「前へ」(説明のスライドを戻す)。戻れるときだけ。 */
   back?: { label: string; hint: string } | null;
 }
@@ -70,9 +77,22 @@ function jackpotPage(path: string): string | null {
   return m ? `/${m[1]}` : null;
 }
 
-function quizPage(path: string): string | null {
-  const m = /^\/(?:execute\/)?quiz\/[^/]+\/(intro|entry|play|answer|result)$/.exec(path);
-  return m ? m[1] : null;
+function quizPage(path: string): { quizId: string; page: string } | null {
+  const m = /^\/(?:execute\/)?quiz\/([^/]+)\/(intro|entry|play|answer|result)$/.exec(path);
+  return m ? { quizId: m[1], page: m[2] } : null;
+}
+
+/** 受付が終わった回を表示している画面(出題の締切後・正解・結果)だけ、「やり直す」を出す。 */
+function describeRedo(input: GuidanceInput, quizId: string, page: string): Guidance["redo"] {
+  const quiz = input.quiz;
+  // 画面を移った直後は、前の画面の公開が残っていることがある
+  if (!quiz?.roundKey || quiz.quizId !== quizId || quiz.page !== page || quiz.phase !== "closed") return null;
+  return {
+    label: "やり直す",
+    hint: "この問題の回答を破棄して、エントリー画面に戻します。「次へ」で出題し直します",
+    roundKey: quiz.roundKey,
+    path: withDemo(`/quiz/${quizId}/entry`, input.demo),
+  };
 }
 
 function describeQuiz(input: GuidanceInput, page: string): Guidance {
@@ -105,7 +125,7 @@ function describeQuiz(input: GuidanceInput, page: string): Guidance {
       return {
         game: "quiz",
         now: `クイズ${title}: 結果発表中`,
-        main: advance("次へ", "順位の発表が終わったあと押すと、当選者がいれば景品を、いなければロビーに戻ります"),
+        main: advance("次へ", "順位の発表が終わったあと押すと、当選者がいて景品が設定されていれば景品を、それ以外はロビーに戻ります"),
       };
   }
 }
@@ -212,7 +232,7 @@ export function describeProgress(input: GuidanceInput): Guidance {
 
   const hostPath = input.hostPath.split("?")[0];
   const quiz = quizPage(hostPath);
-  if (quiz) return describeQuiz(input, quiz);
+  if (quiz) return { ...describeQuiz(input, quiz.page), redo: describeRedo(input, quiz.quizId, quiz.page) };
 
   const jp = jackpotPage(hostPath);
   if (jp === "/jackpot-draw") return describeJackpotDraw(input.jackpot);

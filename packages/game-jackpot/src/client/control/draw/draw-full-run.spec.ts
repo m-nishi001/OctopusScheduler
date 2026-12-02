@@ -6,7 +6,7 @@ import { AllMembersDrawPool } from "../../model/draw/draw-pool";
 import type { DrawPoolProvider } from "../../model/draw/draw-pool";
 import { NoEligibleMembersError } from "../../model/errors";
 import type { KakuhenPlan } from "../../model/draw/kakuhen-plan";
-import { DrawConflictError } from "../../model/errors";
+import { DrawConflictError, NoAvailablePrizesError } from "../../model/errors";
 import { CycleSource } from "../../ui/pages/main-draw/cycle-source";
 
 /** 全員・全景品を最後まで引き切る通しの検証（本番と同じ抽選ロジック + メモリ上の保存先）。 */
@@ -74,9 +74,10 @@ describe("通し抽選: 異常な入力", () => {
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-  it("メンバー0人・景品0件でも初期化で落ちず、抽選は明示的なエラーになる", async () => {
-    const { service, initializer } = build(0, 0);
-    await initializer.initialize([]);
+  it("景品0件では確変の予定を作らず(あとから作り直せないため)、明示的なエラーにする。抽選もエラーになる", async () => {
+    const { service, store, initializer } = build(0, 0);
+    await expect(initializer.initialize([])).rejects.toThrow(NoAvailablePrizesError);
+    expect(await store.plan()).toBeNull();
     await expect(service.executeDraw({ memberRequestCount: 10, prizeRequestCount: 8 })).rejects.toThrow();
   });
 
@@ -200,7 +201,6 @@ describe("通し抽選: 終了の判定(景品 > メンバー でも終わる)",
     await expect(noEntrants.service.executeDraw({ memberRequestCount: 10, prizeRequestCount: 8 })).rejects.toThrow(NoEligibleMembersError);
 
     const noPrizes = build(4, 0);
-    await noPrizes.initializer.initialize([]);
     expect(await noPrizes.service.getDrawProgress()).toMatchObject({ endReason: null, remainingPrizes: 0, drawn: 0 });
   });
 

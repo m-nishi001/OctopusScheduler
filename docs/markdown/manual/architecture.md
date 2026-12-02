@@ -89,7 +89,7 @@ RPC は「遠くにある関数を、名前を指定して呼ぶ」しくみで�
 | **`accounts_*`** | accounts | `login`・`loginWithKey`・`listMembers`・`applyRoster`・`getSession` |
 | **`sessionHub_*`** | session-hub | `createSession`・`joinOperator`・`poll`・`issueCommand`・`submitAnswer` |
 | **`quizGame_*`** | game-quiz | `getRecord`・`saveRecord`・`existsBlobs` |
-| **`jackpotGame_*`** | game-jackpot | `getRecord`・`saveRecord`・`addJson`・`getJson` |
+| **`jackpotGame_*`** | game-jackpot | `getRecord`・`saveRecord`・`getMemberExtras`・`saveMemberExtras` |
 | **`octopusScheduler_*`** | app-scheduler | `doGet`(画面配信)・`getAssetRecord`・`saveAssetRecord` |
 
 素材のファイル(画像・音声・動画)は、この RPC ではなく Cloudflare ではバイナリのまま `PUT` / `GET /blobs/<モジュール名>/<ハッシュ>` で送受信します(GAS だけは、文字列しか送れないので api-client の中で base64 にして RPC で送ります)。
@@ -159,9 +159,9 @@ RPC は「遠くにある関数を、名前を指定して呼ぶ」しくみで�
 <div class="lead pts"><span>要点</span>
 <ul>
 <li>保存するものを4種類(単純な値・ファイルとJSON・キャッシュと排他・セッションルーム)に分け、GASとCloudflareで置き場所を変える</li>
-<li>端末(ブラウザ)の <code>IndexedDB</code> がまず画面を出し、背景で<b>sync-engine</b>がサーバーと揃える</li>
-<li>同期は「新しい書き込みが勝つ」。通信待ちを画面に出さない</li>
-<li>正はサーバー。端末のデータは、サーバーの環境が変わったときと「キャッシュを削除」で消し、消した直後の最初の同期はサーバー側を採る(ログアウトでは消さない)</li>
+<li>正はサーバー。端末(ブラウザ)の <code>IndexedDB</code> は控えで、<b>sync-engine</b>がサーバーから取り込む</li>
+<li>保存はサーバーの応答まで待つ。版が古ければ最新に当て直し、他の人が同じ項目を変えていたら上書きせずに止める</li>
+<li>端末のデータは、サーバーの環境が変わったときと「キャッシュを削除」で消す(ログアウトでは消さない)</li>
 </ul></div>
 
 ![データの保存先マップ](../../assets/diagrams/storage-map.svg "上が端末、下がサーバー側の保存先。行ごとに、GASとCloudflareの置き場所を並べています。")
@@ -173,9 +173,9 @@ RPC は「遠くにある関数を、名前を指定して呼ぶ」しくみで�
 | **キャッシュ・排他** | CacheService・ScriptLock | D1(`cache_entries`・`locks`) |
 | **セッションルーム** | スクリプト プロパティ(KV) | Durable Object(`SESSION_ROOM`) |
 
-ファイルと JSON は、環境を問わず `<module>/<kind>/<name>` のパスで指し、パスの組み立ては `storage-paths.ts` に集めてあります。一覧は種類ごとに `{ data, updatedAt }` を1件持ち、更新日時の新しいほうが勝ちます。
+ファイルと JSON は、環境を問わず `<module>/<kind>/<name>` のパスで指し、パスの組み立ては `storage-paths.ts` に集めてあります。クイズ・景品と画面設定・当選しやすさ・素材の一覧は、版を持つ `{ version, data }` の1件で、版はサーバーが振ります。
 
-<p class="warn"><b>注意</b>2台でほぼ同時に別の項目を編集すると、あとから保存した一覧が残ります(一覧全体を1つの単位として同期するため)。</p>
+<p class="note"><b>ポイント</b>2台で別の項目を編集すると両方残ります。同じ項目は、あとから保存した端末に「他の人が更新しました」と出て、上書きしません。</p>
 
 ## 8. コードの構成(パッケージ地図) {#a8}
 
@@ -197,7 +197,7 @@ RPC は「遠くにある関数を、名前を指定して呼ぶ」しくみで�
 | **participant-portal** | ログイン済み参加者向けのスマホ画面 |
 | **game-jackpot / game-quiz** | ジャックポット抽選 / クイズ |
 | **infrastructures** | GAS/Cloudflareの実装を差し替える層 |
-| **sync-engine** | 端末とサーバーの同期 |
+| **sync-engine** | 版を確かめる保存と、端末の控えへの取り込み |
 | **client-common / composables / ui-kit** | 共通サービス / 共通ロジック / 共通UI部品 |
 | **table-io** | 表の一括入出力。CSV の読み書きと、素材を同梱した ZIP、取込前のプレビュー(行ごとの追加・更新・エラー)、古い見出しのエラー、置き換え取込 |
 
@@ -251,7 +251,7 @@ RPC は「遠くにある関数を、名前を指定して呼ぶ」しくみで�
 ### 関連ドキュメント {#related}
 
 <div class="cards">
-<a href="../dev/architecture.md"><b>architecture.md</b><span>パッケージ構成、依存ルール、保存パス、同期</span></a>
+<a href="../dev/architecture.md"><b>architecture.md</b><span>パッケージ構成、依存ルール、保存パス、保存と取り込み</span></a>
 <a href="../dev/session-hub.md"><b>session-hub.md</b><span>セッション基盤の設計と運用</span></a>
 <a href="../dev/authentication.md"><b>authentication.md</b><span>ログイン、初回管理者、復旧</span></a>
 <a href="../dev/deploy-gas.md"><b>deploy-gas.md</b><span>GASへのデプロイ</span></a>

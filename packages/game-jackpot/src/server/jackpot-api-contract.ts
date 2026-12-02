@@ -1,7 +1,7 @@
 /**
  * jackpot-game の GAS エンドポイント契約(唯一の正準定義)。
  */
-import type { ApiCallOptions, BlobRoute } from "@octopus/infrastructures/interfaces";
+import type { ApiCallOptions, BlobRoute, SaveRecordResult, SaveVersionedRecordArgs } from "@octopus/infrastructures/interfaces";
 import { StorageModule } from "@octopus/infrastructures/compositions";
 
 export const JACKPOT_GAME_PREFIX = "jackpotGame" as const;
@@ -19,8 +19,8 @@ export const JACKPOT_GAME_ENDPOINTS = [
   "existsBlobs",
   "putBlob",
   "getBlob",
-  "addJson",
-  "getJson",
+  "getMemberExtras",
+  "saveMemberExtras",
 ] as const;
 
 export type JackpotGameEndpointName = (typeof JACKPOT_GAME_ENDPOINTS)[number];
@@ -77,12 +77,12 @@ export interface MediaInfo {
 }
 
 /**
- * 同期するレコードの1件。景品と画面設定をまとめて持つ(景品と画面設定にまたがる素材の参照も、ここで1つに数えられる)。
+ * 景品と画面設定のレコードの data。景品と画面設定をまとめて持つ(景品と画面設定にまたがる素材の参照も、ここで1つに数えられる)。
  * `media` は「景品と画面設定が参照している名前 → 素材」の索引で、保存のたびに作り直す(状態として別に持たない)。
  * 同じ名前は同じ素材として、ジャックポットの中で1つだけ持つ。
  */
 export interface JackpotRecord {
-  /** データ形式の版。古い(または無い)版を読み込んだときに、一度だけ移行する(`migrateJackpotRecord`)。 */
+  /** データ形式の版(保存の版とは別)。 */
   schemaVersion?: number;
   prizes: Prize[];
   screens: ScreenSettingRecord[];
@@ -134,11 +134,8 @@ export const jackpotMediaRefs = (r: Pick<JackpotRecord, "prizes" | "screens">): 
 /** 景品と画面設定のレコードのサーバー上の名前。 */
 export const JACKPOT_RECORD_FILE = "jackpot-config.json";
 
-/** 同期の `{ updatedAt, data }` のテキスト1件の保存(ファイル名はサーバー側の保存先の名前)。 */
-export interface JsonBlobWrite {
-  fileName: string;
-  json: string;
-}
+/** メンバーの拡張設定(当選しやすさ・抽選対象)のサーバー上の名前。 */
+export const MEMBER_EXTRAS_FILE = "member-extras.json";
 
 /** レコードが参照するハッシュは、索引 `media` の値。形が違っても例外にしない(その場合は何も参照していない)。 */
 export function jackpotRecordHashes(data: unknown): string[] {
@@ -153,17 +150,17 @@ export function jackpotRecordHashes(data: unknown): string[] {
  * その先の use-case 実装の実際のシグネチャに合わせている。
  */
 export interface JackpotGameApi {
-  /** 景品・画面設定のレコードのテキストをそのまま返す。まだ保存されていなければ json は null。 */
+  /** 景品・画面設定のレコード(`{ version, data }` のテキスト)を返す。まだ保存されていなければ json は null。形式が違えば失敗。 */
   getRecord(args?: undefined, options?: ApiCallOptions): Promise<{ json: string | null }>;
-  /** レコード(`{ updatedAt, data }` のテキスト)を保存する。参照先のファイルが無ければ断り、レコードから外れたファイルを消す。 */
-  saveRecord(args: { json: string }, options?: ApiCallOptions): Promise<void>;
+  /** レコードを、元にした版を添えて保存する。版が違えば書かずに現在のレコードを返し、参照先のファイルが無ければ書かない。レコードから外れたファイルは消す。 */
+  saveRecord(args: SaveVersionedRecordArgs, options?: ApiCallOptions): Promise<SaveRecordResult>;
   existsBlobs(args: { hashes: string[] }, options?: ApiCallOptions): Promise<{ existing: string[] }>;
   putBlob(args: { hash: string; dataUrl: string }, options?: ApiCallOptions): Promise<void>;
   getBlob(args: { hash: string }, options?: ApiCallOptions): Promise<{ dataUrl: string | null }>;
-  /** 同期の `{ updatedAt, data }` のテキストを、中身を見ずにそのまま保存する(メンバーの拡張設定)。 */
-  addJson(blob: JsonBlobWrite, options?: ApiCallOptions): Promise<void>;
-  /** 保存してあるテキストをそのまま返す。まだ保存されていなければ json は null。 */
-  getJson(fileName: string, options?: ApiCallOptions): Promise<{ json: string | null }>;
+  /** メンバーの拡張設定(`{ version, data }` のテキスト)を返す。まだ保存されていなければ json は null。 */
+  getMemberExtras(args?: undefined, options?: ApiCallOptions): Promise<{ json: string | null }>;
+  /** メンバーの拡張設定を、元にした版を添えて保存する。版が違えば書かずに現在のレコードを返す。 */
+  saveMemberExtras(args: SaveVersionedRecordArgs, options?: ApiCallOptions): Promise<SaveRecordResult>;
 }
 
 /** `JackpotGameApi` をDI解決するためのトークン。 */

@@ -133,7 +133,7 @@ export function registerEventHost(agent: HostAgent, options: EventHostOptions = 
     const key = event.entry?.key ?? entryRoundKey(event.id);
     try {
       // 以前に受付を始めたイベントなら、エントリー済みの人を残したまま再開する
-      await agent.connection.openEntryRound(key, [...ENTRY_OPTIONS], event.entry !== undefined);
+      await agent.connection.openEntryRound(key, [...ENTRY_OPTIONS]);
     } catch (error) {
       console.error("エントリー受付を開始できませんでした", error);
       return;
@@ -226,11 +226,12 @@ export function registerEventHost(agent: HostAgent, options: EventHostOptions = 
     }
   }, null);
 
-  // ホストとして(再)接続したら、保存してあるイベントを公開し直す。
+  // ホストとして(再)接続したら、保存してあるイベントを公開し直す。サーバーの返事は待たない: 再読み込みの直後に
+  // 開く出題画面は、回答の回のキーにイベントのIDを入れる。復元が遅れると別の回になり、集めた回答が失われる。
   let restoredFor: string | null = null;
   const unsubscribe = agent.connection.subscribe((state) => {
-    const sessionId = state.session?.id ?? null;
-    if (state.phase !== "connected" || state.role !== "host" || !sessionId) {
+    const sessionId = agent.connection.joinedSessionId;
+    if (state.role !== "host" || !sessionId) {
       if (state.phase === "idle") restoredFor = null;
       return;
     }
@@ -288,7 +289,19 @@ function loadEntrantSnapshot(storage: EventStorage, sessionId: string, key: stri
 /** ジャックポットのメンバー拡張設定(抽選対象のフラグ)を取得する。取得できなければ例外。 */
 export type EligibilityLoader = () => Promise<ReadonlyMap<string, { eligible?: boolean }>>;
 
-const defaultEligibilityLoader: EligibilityLoader = () => container.resolve(MemberRepository).readExtras();
+/** 抽選のたびにサーバーの最新を読む(開きっぱなしのホストでも、管理画面での変更が反映される)。読めなければ端末の控えを使う。 */
+export function createEligibilityLoader(repository: Pick<MemberRepository, "readLatestExtras" | "readExtras">): EligibilityLoader {
+  return async () => {
+    try {
+      return (await repository.readLatestExtras()).data;
+    } catch (error) {
+      console.warn("抽選対象の最新を取得できなかったため、端末の控えを使います", error);
+      return repository.readExtras();
+    }
+  };
+}
+
+const defaultEligibilityLoader: EligibilityLoader = () => createEligibilityLoader(container.resolve(MemberRepository))();
 
 /**
  * ジャックポットの抽選の対象を、イベントの設定から決める。いずれも、メンバーごとの「抽選対象」フラグが ON の人だけ

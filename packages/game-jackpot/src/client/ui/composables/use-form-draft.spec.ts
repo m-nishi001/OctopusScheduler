@@ -61,7 +61,7 @@ describe('useFormDraft', () => {
     const loading = form.load();
     form.set('sec', 9);
     const sent: Cfg[] = [];
-    const saving = form.save(async (s) => { sent.push(s); });
+    const saving = form.save(async (apply) => { sent.push(apply({ sec: 4, mode: 'fixed', bgms: ['a'] })); });
     await tick();
     expect(sent).toEqual([]); // まだ読み込み中なので送らない
     c.resolve({ sec: 4, mode: 'fixed', bgms: ['a'] });
@@ -78,7 +78,7 @@ describe('useFormDraft', () => {
     const form = useFormDraft(EMPTY, async () => ({ ...server }));
     await form.load();
     form.set('sec', 9);
-    await form.save(async (s) => { server = s; });
+    await form.save(async (apply) => { server = apply(server); });
     expect(form.dirty.value).toBe(false);
     expect(form.view.value.sec).toBe(9);
   });
@@ -97,8 +97,8 @@ describe('useFormDraft', () => {
     const form = useFormDraft(EMPTY, async () => ({ ...server }));
     await form.load();
     form.set('sec', 9);
-    await form.save(async (s) => {
-      server = s;
+    await form.save(async (apply) => {
+      server = apply(server);
       form.set('mode', 'fixed'); // 保存の最中の入力
       form.set('sec', 11); // 保存した項目を、さらに書き換えた
     });
@@ -151,5 +151,94 @@ describe('useFormDraft', () => {
     c.resolve({ sec: 5, mode: 'auto', bgms: [] }, 0);
     await first;
     expect(form.view.value.sec).toBe(8);
+  });
+
+  describe('保存は最新に当てる(seen は最初に触れた時の値)', () => {
+    const setup = async (normalize?: (v: Cfg) => Cfg) => {
+      const state = { server: { sec: 4, mode: 'auto', bgms: ['a'] } as Cfg };
+      const form = useFormDraft(EMPTY, async () => JSON.parse(JSON.stringify(state.server)) as Cfg, normalize);
+      await form.load();
+      const save = () => form.save(async (apply) => { state.server = apply(state.server); });
+      return { state, form, save };
+    };
+
+    it('開いたあとに他の人が同じ項目を変えて、取り込んだあとでも、保存は止まる(上書きしない)', async () => {
+      const { state, form, save } = await setup();
+      form.set('sec', 9);
+      state.server = { ...state.server, sec: 7 };
+      await form.load();
+      await expect(save()).rejects.toMatchObject({ name: 'StaleEditError' });
+      expect(state.server.sec).toBe(7);
+      expect(form.view.value.sec).toBe(9); // 入力は残る
+    });
+
+    it('取り込む前でも、保存の時点の最新が違えば止まる', async () => {
+      const { state, form, save } = await setup();
+      form.set('sec', 9);
+      state.server = { ...state.server, sec: 7 };
+      await expect(save()).rejects.toMatchObject({ name: 'StaleEditError' });
+      expect(state.server.sec).toBe(7);
+    });
+
+    it('他の人が変えたのが別の項目なら、両方残る', async () => {
+      const { state, form, save } = await setup();
+      form.set('sec', 9);
+      state.server = { ...state.server, mode: 'fixed', bgms: ['x'] };
+      await save();
+      expect(state.server).toEqual({ sec: 9, mode: 'fixed', bgms: ['x'] });
+    });
+
+    it('配列は配列全体で1項目', async () => {
+      const { state, form, save } = await setup();
+      form.edit('bgms', (b) => { b.push('mine'); });
+      state.server = { ...state.server, bgms: ['a', 'theirs'] };
+      await expect(save()).rejects.toMatchObject({ name: 'StaleEditError' });
+      expect(state.server.bgms).toEqual(['a', 'theirs']);
+    });
+
+    it('最新がすでに自分の値なら通る(応答が失われたあとの押し直し)', async () => {
+      const { state, form, save } = await setup();
+      form.set('sec', 9);
+      await expect(form.save(async (apply) => { state.server = apply(state.server); throw new Error('timeout'); })).rejects.toThrow('timeout');
+      await save();
+      expect(state.server.sec).toBe(9);
+      expect(form.dirty.value).toBe(false);
+    });
+
+    it('値は保存する形にそろえてから比べる', async () => {
+      const { state, form, save } = await setup((v) => ({ ...v, sec: Math.min(10, Number(v.sec)) }));
+      form.set('sec', 99);
+      await expect(form.save(async (apply) => { state.server = apply(state.server); throw new Error('timeout'); })).rejects.toThrow('timeout');
+      await save();
+      expect(state.server.sec).toBe(10);
+    });
+
+    it('読み込み前の入力の前提は、最初に読み込んだ値', async () => {
+      const state = { server: { sec: 4, mode: 'auto', bgms: [] } as Cfg };
+      const form = useFormDraft(EMPTY, async () => ({ ...state.server }));
+      form.set('sec', 9);
+      await form.load();
+      state.server = { ...state.server, sec: 7 };
+      await form.load();
+      await expect(form.save(async (apply) => { state.server = apply(state.server); })).rejects.toMatchObject({ name: 'StaleEditError' });
+    });
+
+    it('保存中に同じ項目を書き換えても、次の保存は自分の保存を他の人の変更と取り違えない', async () => {
+      const { state, form, save } = await setup();
+      form.set('sec', 9);
+      await form.save(async (apply) => { state.server = apply(state.server); form.set('sec', 11); });
+      await save();
+      expect(state.server.sec).toBe(11);
+    });
+
+    it('ダイアログを開いた時点の値から編集すると、開いている間に取り込んだ他の人の変更で止まる', async () => {
+      const { state, form, save } = await setup();
+      const opened = form.snapshot('bgms');
+      state.server = { ...state.server, bgms: ['theirs'] };
+      await form.load();
+      form.edit('bgms', (b) => { b.splice(0, 1, 'mine'); }, opened);
+      await expect(save()).rejects.toMatchObject({ name: 'StaleEditError' });
+      expect(state.server.bgms).toEqual(['theirs']);
+    });
   });
 });

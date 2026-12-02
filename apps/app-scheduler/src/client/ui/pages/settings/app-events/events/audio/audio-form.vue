@@ -29,6 +29,9 @@ import { watch } from 'vue';
 import type { AudioEventDto } from '../../../../../../control/app-event/dto/app-event-dto';
 import { container } from 'tsyringe';
 import { AssetService } from '../../../../../../control/asset/asset-service';
+import { ASSET_RECORD_KIND } from '../../../../../../model/asset/asset-repository';
+import { eventBus } from '@octopus/client-common/events/event-bus';
+import { describeSaveFailure } from '@octopus/composables/use-save';
 import type { Asset } from '../../../../../../model/asset/asset';
 import { classifyMedia } from '../../../../../../model/media/media-kind';
 
@@ -87,32 +90,19 @@ const refreshAssets = async () => {
         console.error('Failed to load audio assets:', error);
     }
 };
-const assetsUpdatedHandler = (ev: Event) => {
-    const ce = ev as CustomEvent;
-    setTimeout(async () => {
-        await refreshAssets();
-        const added: string[] | undefined = ce?.detail?.added;
-        if (Array.isArray(added) && added.length > 0) {
-            for (const id of added) {
-                const found = audioAssets.value.find(a => a.id === id);
-                if (found) {
-                    if (!formData.audioId) formData.audioId = id;
-                    break;
-                }
-            }
-        }
-    }, 0);
-};
+const onRecordsChanged = ({ kind }: { kind: string }) => { if (kind === ASSET_RECORD_KIND) void refreshAssets(); };
 
 onMounted(async () => {
     await refreshAssets();
-    window.addEventListener('assets:updated', assetsUpdatedHandler as EventListener);
+    eventBus.on('records:changed', onRecordsChanged);
 });
 
 onBeforeUnmount(() => {
-    window.removeEventListener('assets:updated', assetsUpdatedHandler as EventListener);
+    eventBus.off('records:changed', onRecordsChanged);
     disposePreview();
 });
+
+let pendingId = '';
 
 const handleFileUpload = async (event: Event) => {
     const target = event.target as HTMLInputElement;
@@ -120,6 +110,8 @@ const handleFileUpload = async (event: Event) => {
     if (!file) return;
 
     formData.audioFile = file;
+    // 追加する素材の id は、選んだ時点で決める(応答が失われて押し直しても、二重にならない)
+    pendingId = crypto.randomUUID();
 };
 
 const triggerFileUpload = () => { fileInput.value?.click(); };
@@ -145,7 +137,7 @@ const save = async () => {
     if (formData.audioFile) {
         try {
             const asset: Asset = {
-                id: '',
+                id: pendingId,
                 blob: formData.audioFile,
                 name: formData.audioFile.name,
                 uploadedAt: new Date().toISOString(),
@@ -156,11 +148,12 @@ const save = async () => {
             const addedIds = await assetService.addAssets([asset]);
             if (addedIds.length > 0) {
                 formData.audioId = addedIds[0];
+                formData.audioFile = null;
                 const assets = await assetService.getAssets();
                 audioAssets.value = assets.filter(asset => classifyMedia(asset.blob.type, asset.name) === 'audio');
             }
         } catch (error) {
-            throw new Error('音声のアップロードに失敗しました: ' + (error instanceof Error ? error.message : String(error)));
+            throw new Error(describeSaveFailure(error).message);
         }
     }
 
