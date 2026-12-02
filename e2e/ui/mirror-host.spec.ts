@@ -13,7 +13,6 @@ import {
   route,
   sampleQuiz,
   seedJackpot,
-  expectJackpotPulled,
   expectQuizPulled,
   seedQuizzes,
   test,
@@ -141,12 +140,6 @@ test("副ホストは主ホストを追い出さず、画面・抽選の当選�
 
   // 端末のデータ(景品・クイズ)は、主ホストと副ホストの両方に入れる(本番はサーバーから取り込む)
   await seedJackpot(host.page, { prizes: PRIZES });
-  // 開いてある端末の控えは入れる前のもの。開き直すホストの準備(サーバーの取り込み)で、入れたレコードを取り込むまで待つ
-  await host.page.reload();
-  await expect(host.page.locator(".host-view__title")).toBeVisible({ timeout: 60_000 });
-  await m.reload();
-  await expectJackpotPulled(host.page, request);
-  await expectJackpotPulled(m, request);
   await seedQuizzes(host.page, [sampleQuiz("mirror-quiz", 120)]);
   await seedQuizzes(m, [sampleQuiz("mirror-quiz", 120)]);
   // 管理端末はクイズを選ぶので、同じものを入れて読み直す

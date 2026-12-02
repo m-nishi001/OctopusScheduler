@@ -12,6 +12,7 @@
             <p v-else-if="rehearsal" class="draw-badge" data-testid="rehearsal-badge">リハーサル（結果は保存されません）</p>
             <p v-if="notice" class="draw-notice" role="alert" data-testid="draw-notice">{{ notice }}</p>
             <p v-if="setupError" class="draw-setup-error" role="alert" data-testid="draw-setup-error">{{ setupError }}</p>
+            <button v-if="pullFailed" type="button" class="draw-reload" data-testid="draw-reload" @click="reload">再取得</button>
 
             <div class="rich-layout">
                 <section class="member-area-fullscreen jp-stage" v-if="phase === 'member'">
@@ -94,6 +95,15 @@ export default {
     max-width: 1024px;
 }
 
+.draw-reload {
+    display: block;
+    margin: 12px auto 0;
+    padding: 8px 24px;
+    border-radius: 8px;
+    background: #fff;
+    color: #b42318;
+    font-weight: bold;
+}
 .draw-setup-error {
     margin: 30vh auto 0;
     max-width: 32em;
