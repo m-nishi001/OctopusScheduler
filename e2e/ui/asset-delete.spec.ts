@@ -2,7 +2,7 @@ import { adminRpc, expect, newDevice, test } from "./fixtures";
 import type { APIRequestContext } from "@playwright/test";
 
 /**
- * アプリのアセットの削除: 一覧が正で、削除は一覧から外すだけ。同期のあと再読み込みしても戻らず、
+ * アプリのアセットの削除: 一覧が正で、削除は一覧から外すだけ。再読み込みしても戻らず、
  * サーバーの一覧からもファイルからも消える。
  */
 
@@ -21,7 +21,7 @@ const blobsExisting = async (request: APIRequestContext, endpoint: string, hashe
   (await adminRpc<{ existing: string[] }>(request, endpoint, { hashes })).existing;
 
 test.describe("アセットの削除", () => {
-  test("アプリのアセット: 削除 → 同期 → 再読み込みしても戻らず、サーバーのファイルも消える", async ({ browser, request }) => {
+  test("アプリのアセット: 削除 → 再読み込みしても戻らず、サーバーのファイルも消える", async ({ browser, request }) => {
     const d = await newDevice(browser, { signedIn: true });
     const { page } = d;
     const name = `e2e-app-asset-${Date.now()}.png`;

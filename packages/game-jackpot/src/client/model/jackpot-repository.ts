@@ -18,7 +18,6 @@ import type { PrizeItem } from "./jackpot-record";
 import { stageImported, stageMedia } from "./jackpot-media";
 import type { ImportedFile } from "./jackpot-media";
 import { JACKPOT_RECORD_KIND, SAVE_TIMEOUT_MS } from "./jackpot-record-kinds";
-import { assertDeviceReady } from "./jackpot-device-ready";
 import type { PrizeFields } from "./prize/prize";
 
 export type { ImportedFile };
@@ -59,7 +58,6 @@ export class JackpotRepository {
       decode: decodeJackpotRecord,
       hashesOf: (data) => jackpotRecordHashes(data).filter((h) => BLOB_HASH_PATTERN.test(h)),
       pool: { concurrency: policy.maxConcurrency(JACKPOT_RECORD_KIND) },
-      ready: () => assertDeviceReady(JACKPOT_RECORD_KIND),
     });
   }
 

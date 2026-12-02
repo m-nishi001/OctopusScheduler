@@ -55,7 +55,7 @@ function defaultDeps(): HostAgentSetupDeps {
  *   - 保存済みの入室情報があれば復帰する(リロード・誤操作からの自動復帰)
  *   - 管理端末からの画面遷移コマンド(`session.navigate`)を実行する。許可リスト外のパスは
  *     ホスト側で必ず拒否する(管理画面を投影画面に開かせない)
- *   - 管理端末の音楽・スクリーンの指示(`media.*`)を受け、ホストで再生・表示する。素材の一覧の差(アップロード前の素材)と再生の失敗は、状態 `media` として公開する
+ *   - 管理端末の音楽・スクリーンの指示(`media.*`)を受け、ホストで再生・表示する。素材が変わった番号と再生の失敗は、状態 `media` として公開する
  *   - 管理端末のイベント開始/終了(`event.*`)を受け、参加者ポータルに出すイベントを公開する
  *   - ゲーム以外の画面からゲームの画面へ入るとき、開始前の画面を覚え、背景BGMを一時停止する。
  *     ゲームの終了画面からゲーム以外の画面(開始前の画面。無ければロビー)へ戻ったら、エントリー受付を締め切ってイベントを終了する(運営の手動操作を不要にする)。
@@ -91,7 +91,7 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
   registerEventHost(agent);
 
   // 管理端末の音楽・スクリーンの指示(`media.*`)。再生できなかったら、管理端末へ知らせる。
-  // あわせて、ホストの素材の一覧とサーバーの一覧の差(アップロード前の素材など)を公開する。
+  // あわせて、ホストの素材の控えが変わったことを公開する(管理端末が一覧を読み直す)。
   const mediaSync = registerMediaSyncPublisher(agent);
   registerMediaCommands(agent, undefined, mediaSync.reportFailure);
   // ホストが実際に鳴らしている曲を、状態 `playback` として公開する(管理端末の「いま流れているもの」)。映っている画面は、下の `session.path` から導く。

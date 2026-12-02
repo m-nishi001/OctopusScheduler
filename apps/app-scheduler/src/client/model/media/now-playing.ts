@@ -90,7 +90,7 @@ export function screenFromPath(path: string | null | undefined): ScreenSpec | nu
   return parseScreenSpec({ kind: match[1] === "show-image" ? "image" : "video", id: param });
 }
 
-/** 一覧に無い素材(削除済み・アップロード前で一覧にまだ出ていない)の表示名。 */
+/** 一覧に無い素材(削除済み・一覧をまだ読み直していない)の表示名。 */
 export const UNKNOWN_ASSET_NAME = "(名前の分からない素材)";
 
 export interface NowPlayingAudioRow {

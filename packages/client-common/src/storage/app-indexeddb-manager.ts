@@ -1,11 +1,10 @@
 /**
- * この端末の IndexedDB の後始末。正はサーバーで、端末のデータは作業用の複製。
- * IndexedDB は、サーバーの環境(instanceId)が変わったとき(未記録を含む)と、利用者が「キャッシュを削除」を押したときだけ消す。
+ * この端末の IndexedDB の後始末。正はサーバーで、端末のデータは控え。
+ * IndexedDB は、サーバーの環境(instanceId)が変わったとき(未記録を含む)と、利用者が「キャッシュを削除」を押したときだけ消す
+ * (版が戻る新しい環境では、古い控えが「新しい版」として残ってしまうため)。
  *
- * 状態は、別のデータベース(`octopus-app-meta`)の1件のレコード。
- * - 消し始める前に `wiping: true` を書く。全部消せたときだけ `wiping: false` と新しい instanceId を書く。
- *   途中で失敗・タイムアウトしたら `wiping` のまま残り、同期はすべて止まる(古いデータをサーバーへ送らない)。
- * - 消すたびに `epoch` を変える。同期の対象ごとに、いまの `epoch` で一度レコードをサーバーと合わせるまでは、サーバー側を正とする。
+ * 状態は、別のデータベース(`octopus-app-meta`)の1件のレコード `{ instanceId }`。
+ * 消し始める前に null を書き、全部消せたときだけ新しい instanceId を書く。null のままなら、次のログインでもう一度消す。
  */
 import { LocalStorageService } from "./local-storage-service";
 
@@ -24,32 +23,17 @@ export const APP_DB_NAMES = [
 export const APP_META_DB = "octopus-app-meta";
 const META_STORE = "meta";
 const STATE_KEY = "state";
-const syncedKey = (targetId: string) => `synced:${targetId}`;
 
 const CLEAR_TIMEOUT_MS = 10_000;
 
 export interface DeviceDataState {
-  /** 最後に消したときに変わる値。 */
-  epoch: string;
-  /** この端末のデータがどのサーバー環境のものか。消している途中と「キャッシュを削除」のあとは null。 */
+  /** この端末のデータがどのサーバー環境のものか。消している途中・消し残し・「キャッシュを削除」のあとは null。 */
   instanceId: string | null;
-  /** 消し終えていない。 */
-  wiping: boolean;
 }
 
 /** ログインした環境に合わせて、端末のデータを消す必要があるか。未記録・消し残し・環境違いは消す。 */
 export function needsReset(state: DeviceDataState | null, instanceId: string): boolean {
-  return state === null || state.wiping || state.instanceId !== instanceId;
-}
-
-/** 同期してよいか。`blocked` は同期しない。`prefer-remote` は、両方にレコードがあればサーバー側を採る。 */
-export type SyncGuardMode = "blocked" | "prefer-remote" | "normal";
-
-/** 状態と、その対象のレコードを最後に合わせたときの `epoch` から、同期のしかたを決める。一度も消していない端末は `normal`。 */
-export function syncGuardMode(state: DeviceDataState | null, syncedEpoch: string | undefined): SyncGuardMode {
-  if (state === null) return "normal";
-  if (state.wiping) return "blocked";
-  return syncedEpoch === state.epoch ? "normal" : "prefer-remote";
+  return state?.instanceId !== instanceId;
 }
 
 /** 端末のデータを消せなかった(次のログインでやり直す)。 */
@@ -69,24 +53,6 @@ export async function readDeviceDataState(): Promise<DeviceDataState | null> {
 }
 
 const writeState = (state: DeviceDataState) => meta().save(STATE_KEY, state);
-
-export interface SyncGuard {
-  mode: SyncGuardMode;
-  /** `prefer-remote` の対象のレコードを合わせ終えたら呼ぶ。判定のあとに端末のデータが消されていたら、印は外れない(`epoch` が違う)。 */
-  complete(): Promise<void>;
-}
-
-/** 同期の対象ごとの、いまの同期のしかた。 */
-export async function readSyncGuard(targetId: string): Promise<SyncGuard> {
-  const state = await readDeviceDataState();
-  const synced = state ? await meta().get<string>(syncedKey(targetId)) : undefined;
-  return {
-    mode: syncGuardMode(state, synced),
-    complete: async () => {
-      if (state) await meta().save(syncedKey(targetId), state.epoch);
-    },
-  };
-}
 
 /**
  * データベースの中身(全ストア)を消す。データベースそのものは消さない: `deleteDatabase` は、開いたままの接続
@@ -166,15 +132,14 @@ export async function clearAllAppIndexedDbs(): Promise<void> {
 }
 
 /**
- * 端末のデータを消して、`instanceId` の環境のものとして記録し直す(null は、次のログインでもう一度確かめる)。
- * 失敗したら {@link DeviceResetError}。instanceId は記録されず、消し残しの状態のまま同期は止まる。
+ * 端末のデータを消して、`instanceId` の環境のものとして記録し直す(null は、次のログインでもう一度消す)。
+ * 失敗したら {@link DeviceResetError}。instanceId は記録されない。
  */
 export async function resetDeviceData(instanceId: string | null): Promise<void> {
-  const epoch = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   try {
-    await writeState({ epoch, instanceId: null, wiping: true });
+    await writeState({ instanceId: null });
     await clearAllAppIndexedDbs();
-    await writeState({ epoch, instanceId, wiping: false });
+    await writeState({ instanceId });
   } catch (e) {
     throw new DeviceResetError(e);
   }

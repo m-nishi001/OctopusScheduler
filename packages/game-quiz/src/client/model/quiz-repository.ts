@@ -1,4 +1,3 @@
-import { readSyncGuard } from "@octopus/client-common/storage/app-indexeddb-manager";
 import { inject, injectable } from "tsyringe";
 import {
   BLOB_HASH_PATTERN,
@@ -64,11 +63,6 @@ export class QuizRepository {
       decode: decodeQuizRecord,
       hashesOf: (data) => quizRecordHashes(data).filter((h) => BLOB_HASH_PATTERN.test(h)),
       pool: { concurrency: policy.maxConcurrency(QUIZ_RECORD_KIND) },
-      ready: async () => {
-        if ((await readSyncGuard(QUIZ_RECORD_KIND)).mode === "blocked") {
-          throw new Error("この端末の古いデータを消し終えていません。ログインし直してください。");
-        }
-      },
     });
   }
 

@@ -8,6 +8,9 @@
                 @import="importOpen = true" />
         </UiToolbar>
 
+        <UiNotice v-if="failure && !showAddModal" class="failure" :message="failure.message"
+            :action-label="failure.stale ? '最新を読み込む' : undefined" data-testid="asset-list-error" @action="reloadList" />
+
         <DataTable :columns="columns" :rows="rows" row-key="id" selectable v-model:selected="selectedAssets"
             empty-text="アセットはありません">
             <template #cell-preview="{ row }">
@@ -31,30 +34,26 @@
         <TableImportDialog v-model="importOpen" :on-preview="assetIo.onPreviewImport" allow-replace media-label="素材フォルダ"
             media-hint="CSVの「名前」列と同じファイル名のファイルが入ったフォルダ。ZIPなら不要です。置き換えでも、イベントが使っている素材は削除しません" />
 
-        <UiDialog :model-value="showAddModal" title="アセットを追加" size="md" :persistent="uploading"
-            confirm-label="追加" :loading="uploading" :confirm-disabled="!selectedFiles.length"
+        <UiDialog :model-value="showAddModal" title="アセットを追加" size="md" :persistent="saving"
+            confirm-label="追加" :loading="saving" :confirm-disabled="!selectedFiles.length"
             @confirm="confirmAdd" @cancel="closeAddModal" @close="closeAddModal">
+            <UiNotice v-if="failure" class="failure" :message="failure.message" data-testid="asset-add-error" />
             <p class="modal-lead">追加するファイルを選択してください。</p>
             <input type="file" @change="onFileChange" accept="image/*,audio/*,video/*" multiple
-                class="file-input" :disabled="uploading" />
+                class="file-input" :disabled="saving" />
 
             <div class="selected-files" v-if="selectedFiles.length">
                 <strong>選択中（{{ selectedFiles.length }}）:</strong>
                 <ul>
-                    <li v-for="(f, idx) in selectedFiles" :key="f.name + '-' + idx">
+                    <li v-for="{ id, file: f } in selectedFiles" :key="id">
                         <div class="modal-file-row">
                             <span class="file-name">{{ f.name }}</span>
                             <span class="file-size">({{ f.size }} bytes)</span>
-                            <span class="file-status" v-if="uploading">(保存中...)</span>
                         </div>
                     </li>
                 </ul>
             </div>
         </UiDialog>
-
-        <!-- per-screen sync removed: background sync (useBackgroundSync) runs automatically -->
-
-        <!-- Drive->Local replace flow removed (use Bulk Sync which handles backups and confirmations) -->
 
         <UiDialog :model-value="!!previewAsset" title="プレビュー" size="lg" @close="closePreview">
             <template v-if="previewAsset">
@@ -67,11 +66,15 @@
             </template>
         </UiDialog>
 
+        <UiBusyOverlay :visible="saving" title="サーバーに保存しています" :message="progress" />
     </div>
 </template>
 
 <script setup lang="ts">
-import { DataTable, TableImportDialog, TableIoToolbar, UiButton, UiDialog, UiToolbar, toast, useConfirm } from '@octopus/ui-kit';
+import { DataTable, TableImportDialog, TableIoToolbar, UiBusyOverlay, UiButton, UiDialog, UiNotice, UiToolbar, toast, useConfirm } from '@octopus/ui-kit';
+import { useSave } from '@octopus/composables/use-save';
+import { uploadProgressText } from '@octopus/sync-engine/commit-record';
+import { ASSET_RECORD_KIND } from '../../../../model/asset/asset-repository';
 import type { DataTableColumn } from '@octopus/ui-kit';
 import { ref, onMounted, computed, onBeforeUnmount } from 'vue';
 import { container } from 'tsyringe';
@@ -86,23 +89,14 @@ import { folderOf } from '../../../../model/media/media-catalog';
 const assetService = container.resolve(AssetService);
 
 const assets = ref<any[]>([]);
-// map of asset.id -> object URL created for UI preview
+// 中身のハッシュ → 画面のプレビュー用の object URL(読み直しても、同じ中身は同じ URL のまま)
 const objectUrlMap = new Map<string, string>();
-const selectedFiles = ref<File[]>([]);
+/** 追加するファイル。id は選んだ時点で決める(応答が失われて押し直しても、二重にならない)。 */
+const selectedFiles = ref<{ id: string; file: File }[]>([]);
 const selectedAssets = ref<string[]>([]);
 const importOpen = ref(false);
-/** サーバーに送れなかった素材(上限超過など)の id → 理由。一覧に印を付ける。 */
-const rejected = ref<Map<string, string>>(new Map());
-const refreshRejected = async () => { rejected.value = await assetService.rejectedEntries(); };
-/**
- * バックグラウンド同期が1回終わるたびに、サーバーから取り込んだ素材を一覧に反映する(別の端末で入れた素材が、再読み込みなしで出る)。
- * 一覧の素材の数と、中身が手元に揃った素材の数がずれているとき(同期の途中)だけ読み直す。送れなかった素材の印も、ここで更新する。
- */
-const onSyncDone = async () => {
-    const entries = await assetService.readEntries();
-    if (entries.length !== assets.value.length) await fetchAssets();
-    await refreshRejected();
-};
+// 追加と削除は同時に1つだけ(サーバーの応答まで画面を覆う)
+const { saving, failure, progress, run, clear: clearFailure } = useSave();
 
 // CSV の書き出し・取込。取り込んだら一覧を読み直す。
 const assetIo = assetTableIo({
@@ -127,7 +121,7 @@ const rows = computed(() =>
         name: asset.name,
         kind: deriveAssetKind(asset),
         folder: folderOf(asset.directoryId),
-        sizeLabel: `${(asset.size / 1024 / 1024).toFixed(2)} MB${rejected.value.has(asset.id) ? ` ・ サーバーに送れません(${MAX_BLOB_MB}MB の上限を超えています。圧縮してください)` : ''}`,
+        sizeLabel: `${(asset.size / 1024 / 1024).toFixed(2)} MB`,
         asset,
     }))
 );
@@ -135,116 +129,90 @@ const rows = computed(() =>
 const { confirmDelete } = useConfirm();
 
 const showAddModal = ref(false);
-const openAddModal = () => { showAddModal.value = true; };
-const closeAddModal = () => { showAddModal.value = false; selectedFiles.value = []; };
-const confirmAdd = async () => { await addAssets(); closeAddModal(); };
-
-const uploading = ref(false);
-// per-screen syncing removed; assets sync automatically in the background
+const openAddModal = () => { clearFailure(); showAddModal.value = true; };
+const closeAddModal = () => { showAddModal.value = false; selectedFiles.value = []; clearFailure(); };
 
 const previewAsset = ref<any>(null);
 const previewAssetType = ref<string | null>(null);
 
 const fetchAssets = async () => {
     const raw = await assetService.getAssets();
-    // create object URLs for UI preview when blob exists
-    assets.value = raw.map(a => {
-        const copy: any = { ...a };
-        if (!copy.url && copy.blob) {
-            try {
-                const url = URL.createObjectURL(copy.blob);
-                copy.url = url;
-                if (copy.id) objectUrlMap.set(copy.id, url);
-            } catch (err) {
-                console.error('Failed to create object URL for asset', err);
-            }
-        }
-        return copy;
+    const used = new Set<string>();
+    assets.value = raw.map((a) => {
+        const hash = a.seen!.hash;
+        used.add(hash);
+        let url = objectUrlMap.get(hash);
+        if (!url) objectUrlMap.set(hash, (url = URL.createObjectURL(a.blob)));
+        return { ...a, url };
     });
+    for (const [hash, url] of objectUrlMap) {
+        if (used.has(hash)) continue;
+        URL.revokeObjectURL(url);
+        objectUrlMap.delete(hash);
+    }
+    selectedAssets.value = selectedAssets.value.filter((id) => assets.value.some((a) => a.id === id));
 };
 
-const onFileChange = (e: Event) => { const files = (e.target as HTMLInputElement).files; if (files) selectedFiles.value = Array.from(files); };
+// 端末の控えが変わったら(他の端末の変更を取り込んだ・保存した)一覧を読み直す
+const onRecordsChanged = ({ kind }: { kind: string }) => {
+    if (kind === ASSET_RECORD_KIND) void fetchAssets();
+};
 
-const addAssets = async () => {
+const onFileChange = (e: Event) => {
+    const files = (e.target as HTMLInputElement).files;
+    if (files) selectedFiles.value = Array.from(files, (file) => ({ id: crypto.randomUUID(), file }));
+};
+
+/** 追加する。失敗したら、ダイアログと選んだファイルを残して理由を出す。 */
+const confirmAdd = async () => {
     // 上限を超えるファイルは、送っても必ず断られる。追加せず、理由を知らせる
-    const tooLarge = selectedFiles.value.filter((f) => f.size > MAX_BLOB_BYTES);
-    for (const f of tooLarge) toast.error(`「${f.name}」は ${(f.size / 1024 / 1024).toFixed(1)}MB で、上限(${MAX_BLOB_MB}MB)を超えているため追加できません。圧縮してください`);
-    selectedFiles.value = selectedFiles.value.filter((f) => f.size <= MAX_BLOB_BYTES);
-    if (!selectedFiles.value.length) return;
-    uploading.value = true;
-    const assetPairs = selectedFiles.value.map((file) => {
-        const id = crypto.randomUUID();
-        const now = new Date().toISOString();
-        const assetForStore: any = {
-            id,
-            blob: file,
-            name: file.name,
-            uploadedAt: now,
-            lastUpdated: now,
-            size: file.size,
-        };
-        const assetForUI = { ...assetForStore, url: URL.createObjectURL(file) };
-        return { store: assetForStore, ui: assetForUI };
+    for (const { file: f } of selectedFiles.value.filter((s) => s.file.size > MAX_BLOB_BYTES)) {
+        toast.error(`「${f.name}」は ${(f.size / 1024 / 1024).toFixed(1)}MB で、上限(${MAX_BLOB_MB}MB)を超えているため追加できません。圧縮してください`);
+    }
+    selectedFiles.value = selectedFiles.value.filter((s) => s.file.size <= MAX_BLOB_BYTES);
+    if (!selectedFiles.value.length) return closeAddModal();
+    const now = new Date().toISOString();
+    const added = selectedFiles.value.map(({ id, file }) => ({ id, blob: file, name: file.name, uploadedAt: now, lastUpdated: now, size: file.size }));
+    const ok = await run(async () => {
+        await assetService.addAssets(added, (p) => (progress.value = uploadProgressText(p)));
     });
+    if (!ok) return;
+    closeAddModal();
+    await fetchAssets();
+};
+
+// 表示していた内容を前提にして消す(確認を待つ間に一覧が入れ替わっても、別の内容は消さない)。複数でも保存は1回。
+const deleteRows = async (ids: string[], message: string) => {
+    const seen = assets.value.filter((a) => ids.includes(a.id)).map((a) => a.seen);
+    if (!seen.length || !(await confirmDelete(message))) return;
+    if (await run(() => assetService.deleteAssets(seen))) await fetchAssets();
+};
+const deleteAsset = (id: string) => deleteRows([id], 'このアセットを削除しますか?');
+const deleteSelectedAssets = () => deleteRows(selectedAssets.value, `選択した${selectedAssets.value.length}件のアセットを削除しますか?`);
+
+const reloadList = async () => {
     try {
-        // store assets (persist blobs)
-        await assetService.addAssets(assetPairs.map(p => p.store));
-        // push UI copies with object URLs and register in map
-        for (const p of assetPairs) {
-            assets.value.push(p.ui);
-            if (p.ui.id) objectUrlMap.set(p.ui.id, p.ui.url);
-        }
-    } finally {
-        uploading.value = false;
-        selectedFiles.value = [];
+        await assetService.pull();
+        clearFailure();
+    } catch (e) {
+        console.error('Failed to pull assets', e);
+        toast.error('最新を取得できませんでした');
     }
+    await fetchAssets();
 };
-
-const deleteAsset = async (id: string) => {
-    if (!(await confirmDelete('このアセットを削除しますか?'))) return;
-    await assetService.deleteAssets([id]);
-    // revoke object URL if we created one
-    const url = objectUrlMap.get(id);
-    if (url) {
-        try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
-        objectUrlMap.delete(id);
-    }
-    assets.value = assets.value.filter(a => a.id !== id);
-};
-const deleteSelectedAssets = async () => {
-    if (!selectedAssets.value.length) return;
-    if (!(await confirmDelete(`選択した${selectedAssets.value.length}件のアセットを削除しますか?`))) return;
-    await assetService.deleteAssets(selectedAssets.value);
-    // revoke urls
-    for (const id of selectedAssets.value) {
-        const url = objectUrlMap.get(id);
-        if (url) {
-            try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
-            objectUrlMap.delete(id);
-        }
-    }
-    assets.value = assets.value.filter(a => !selectedAssets.value.includes(a.id));
-    selectedAssets.value = [];
-};
-
-// per-screen sync functions removed; syncing is handled by the background sync engine
 
 const onPreview = (asset: any) => { previewAsset.value = asset; previewAssetType.value = deriveAssetKind(asset); };
 const closePreview = () => { previewAsset.value = null; previewAssetType.value = null; };
 
 onBeforeUnmount(() => {
-    eventBus.off('syncDone', onSyncDone);
-    // revoke all created object URLs
-    for (const url of objectUrlMap.values()) {
-        try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
-    }
+    eventBus.off('records:changed', onRecordsChanged);
+    for (const url of objectUrlMap.values()) URL.revokeObjectURL(url);
     objectUrlMap.clear();
 });
 
-onMounted(async () => {
-    await fetchAssets();
-    await refreshRejected();
-    eventBus.on('syncDone', onSyncDone);
+onMounted(() => {
+    eventBus.on('records:changed', onRecordsChanged);
+    void fetchAssets();
 });
 
 function deriveAssetKind(asset: any): string {
@@ -267,6 +235,10 @@ function deriveAssetKind(asset: any): string {
 
 .preview-audio {
     max-width: 100%;
+}
+
+.failure {
+    margin-bottom: var(--ui-space-3, 12px);
 }
 
 .selected-files ul {

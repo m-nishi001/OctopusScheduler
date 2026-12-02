@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "複数の同期対象(ファイル/JSONブロブ)をファイル単位で差分検出し、環境ごとに並列度を切り替えて同期する共通エンジン。",
+  "description": "正がサーバーのレコードの、版を確かめる保存と端末の控えへの取り込み。ファイルは内容のハッシュで扱う。",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {

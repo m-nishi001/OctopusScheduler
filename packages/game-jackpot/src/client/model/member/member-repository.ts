@@ -10,7 +10,6 @@ import { decodeMemberExtras, importMemberExtras, putMemberExtra, resetMemberExtr
 import type { ExtraRow } from "./member-extras";
 import type { MemberExtraData } from "../schema-migration";
 import { MEMBER_EXTRAS_KIND, SAVE_TIMEOUT_MS } from "../jackpot-record-kinds";
-import { assertDeviceReady } from "../jackpot-device-ready";
 import { IJackpotGameApiToken } from "../../../server/jackpot-api-contract";
 import type { JackpotGameApi } from "../../../server/jackpot-api-contract";
 
@@ -44,7 +43,6 @@ export class MemberRepository {
       },
       decode: decodeMemberExtras,
       hashesOf: () => [],
-      ready: () => assertDeviceReady(MEMBER_EXTRAS_KIND),
     });
   }
 
