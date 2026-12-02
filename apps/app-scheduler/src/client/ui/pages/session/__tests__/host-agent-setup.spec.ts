@@ -94,14 +94,29 @@ describe("setupHostAgent: session.navigate", () => {
     const { router, admin } = await hostedScene();
     let release!: () => void;
     vi.mocked(prepareHostData).mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ ok: true, errors: [] }); }));
-    const push = vi.spyOn(router, "push");
     await admin.conn.issue("session", "navigate", { path: "/jackpot-opening" });
     await settle(5000);
-    expect(push).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.fullPath).not.toBe("/execute/jackpot-opening");
     release();
     await settle(5000);
-    expect(push).toHaveBeenCalledOnce();
     expect(router.currentRoute.value.fullPath).toBe("/execute/jackpot-opening");
+  });
+
+  it("直接の遷移(URL・Enter 相当の router.push)でも、ゲームの画面を開く前に最新化が通る。ゲーム以外の画面では取り込まない", async () => {
+    const { router } = await hostedScene();
+    vi.mocked(prepareHostData).mockClear();
+    let release!: () => void;
+    vi.mocked(prepareHostData).mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ ok: true, errors: [] }); }));
+    const pushing = router.push("/jackpot-opening");
+    await settle(5000);
+    expect(prepareHostData).toHaveBeenCalledOnce();
+    expect(router.currentRoute.value.fullPath).not.toBe("/execute/jackpot-opening");
+    release();
+    await pushing;
+    expect(router.currentRoute.value.fullPath).toBe("/execute/jackpot-opening");
+    vi.mocked(prepareHostData).mockClear();
+    await router.push("/");
+    expect(prepareHostData).not.toHaveBeenCalled();
   });
 
   it("取り込みが失敗(結果 ok=false / 例外)しても、警告を出して画面は開く", async () => {
