@@ -82,33 +82,36 @@ describe("メンバー抽選の列(待機と回転)", () => {
     await vi.waitFor(() => expect(bgm.playRandom).toHaveBeenCalled());
   };
 
-  it("当選者とダミー(10人未満なので繰り返し)で並べ、START で顔ぶれと並びが変わらない。対象外は出ない", async () => {
+  it("待機中はダミーだけで並べ(当選者は出さない)、START で当選者を含めて組み直す。対象外は出ない", async () => {
     const dummyIds = ["c", "a", "d", "b", "x", "c", "a", "d", "b"];
     const wrapper = mount(MemberDrawAnimation, { props: { members: roster, memberRes: { drawId: "1", winnerId: "w", dummyIds }, externalDialog: true } });
     const vm = wrapper.vm as unknown as Vm;
-    const waiting = lineup(vm);
 
-    expect(lap(vm).filter((id) => id !== "w" && !id.startsWith("empty-"))).toEqual(dummyIds.filter((id) => id !== "x"));
-    expect(lap(vm).filter((id) => id === "w")).toHaveLength(1);
+    expect(lineup(vm)).not.toContain("w");
+    expect(lineup(vm)).not.toContain("x");
+    expect(lineup(vm).some((id) => id.startsWith("empty-"))).toBe(false);
     await start(vm, "w");
-    expect(lineup(vm)).toEqual(waiting);
+    expect(lap(vm).filter((id) => id === "w")).toHaveLength(1);
+    expect(lap(vm).filter((id) => id !== "w" && !id.startsWith("empty-"))).toEqual(dummyIds.filter((id) => id !== "x"));
+    expect(lineup(vm)).not.toContain("x");
     wrapper.unmount();
   });
 
-  it("結果があとから届いたら、START を待たずにその顔ぶれに並べ直す", async () => {
+  it("結果があとから届いたら、START を待たずにダミーの顔ぶれに並べ直す(当選者は出さない)", async () => {
     const wrapper = mount(MemberDrawAnimation, { props: { members: roster, externalDialog: true } });
     const vm = wrapper.vm as unknown as Vm;
     expect(lineup(vm)).not.toContain("x");
 
     await wrapper.setProps({ memberRes: { drawId: "1", winnerId: "w", dummyIds: ["a", "b", "c", "d", "a", "b", "c", "d", "a"] } });
     const waiting = lineup(vm);
-    expect(waiting).toContain("w");
+    expect(waiting).not.toContain("w");
+    expect(waiting).toContain("a");
     await start(vm, "w");
-    expect(lineup(vm)).toEqual(waiting);
+    expect(lineup(vm)).toContain("w");
     wrapper.unmount();
   });
 
-  it("待機の列に当選者がいなければ START で作り直す。先頭から固定順にせず、乱数で選ぶ。対象外は出ない", async () => {
+  it("待機の列に当選者はいないので START で当選者を含めて作り直す。先頭から固定順にせず、乱数で選ぶ。対象外は出ない", async () => {
     const many = Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, name: `m${i}`, eligible: i !== 29 }));
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     const wrapper = mount(MemberDrawAnimation, { props: { members: many, externalDialog: true } });

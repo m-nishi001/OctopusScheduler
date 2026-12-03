@@ -89,27 +89,40 @@ export default {
         let lineupWinnerId: string | null = null;
 
         // 列を作る。顔ぶれは抽選で決まった当選者とダミー(並びはランダム)。ダミーが無ければ、対象の人からランダムに選ぶ。
-        const buildDisplay = (winnerId: string | null = props.memberRes?.winnerId ?? null) => {
+        // includeWinner=false(待機中)は、窓に当選者が映ってネタバレにならないよう、当選者を列から外す。回転を始めるとき true で組み直す。
+        const buildDisplay = (winnerId: string | null = props.memberRes?.winnerId ?? null, includeWinner = true) => {
             const visible = Math.max(props.visibleCount ?? 1, 1);
             const all: MemberDto[] = props.members.slice();
             const planned: DrawMemberResponse | null = props.memberRes;
             const winner = winnerId ? all.find((m) => m.id === winnerId) ?? null : null;
             const byId = new Map(eligibleOnly(all).map((m) => [m.id, m]));
             const dummies = winner && planned?.winnerId === winner.id
-                ? planned.dummyIds.map((id) => byId.get(id)).filter((m): m is MemberDto => !!m)
+                ? planned.dummyIds.map((id) => byId.get(id)).filter((m): m is MemberDto => !!m && m.id !== winner.id)
                 : [];
-            const others = dummies.length
-                ? dummies
-                : sampleReelMembers([...byId.values()].filter((m) => m.id !== winner?.id), winner ? visible - 1 : visible, Math.random);
-            lineupWinnerId = winner?.id ?? null;
-            displayMembers.value = repeatReel(buildReelLap(others, winner, visible, Math.random));
+            const shown = includeWinner ? winner : null;
+            let others: MemberDto[];
+            if (dummies.length) {
+                // 待機中は当選者の枠が無い分、ダミーを繰り返して表示数まで埋める(空の枠を見せない)
+                others = includeWinner ? dummies : Array.from({ length: Math.max(visible, dummies.length) }, (_, i) => dummies[i % dummies.length]);
+            } else {
+                others = sampleReelMembers([...byId.values()].filter((m) => m.id !== winner?.id), shown ? visible - 1 : visible, Math.random);
+            }
+            lineupWinnerId = shown?.id ?? null;
+            displayMembers.value = repeatReel(buildReelLap(others, shown, visible, Math.random));
         };
 
         // Ensure the planned winner (if provided) is included in the visible display list.
         // Called from startDraw so stopAt can locate the planned winner among duplicated items.
-        // 待機で並べた列に当選者がいれば作り直さない(START で顔ぶれが切り替わらないように)。
+        // 待機中の列は当選者を含まないので、回転の直前に当選者を含めて組み直す(組み直しの前後で位置を揃える)。
         const ensureWinnerInDisplay = async (winnerId: string | null) => {
-            if (displayMembers.value.length === 0 || (winnerId && lineupWinnerId !== winnerId)) buildDisplay(winnerId);
+            if (displayMembers.value.length === 0 || (winnerId && lineupWinnerId !== winnerId)) {
+                try {
+                    alignTrackToNearestChild(0);
+                } catch (e) {
+                    // ignore layout errors
+                }
+                buildDisplay(winnerId, true);
+            }
 
             try {
                 await loadImages();
@@ -130,7 +143,10 @@ export default {
         // 次のサイクルの下ごしらえで先に読んであればここでは待たない。読み込みは並列。
         const loadImages = async () => {
             const base = displayMembers.value.slice(0, Math.max(displayMembers.value.length / 2, 0));
-            await memberImageMap.ensure(base.map((m) => m?.photo));
+            // 待機中は当選者を列に出さないが、回り始めで待たせないよう、結果が届いていれば写真は先に読んでおく
+            const winnerId: string | null = props.memberRes?.winnerId ?? null;
+            const winnerPhotoUrl = winnerId ? (props.members as MemberDto[]).find((m) => m.id === winnerId)?.photo : undefined;
+            await memberImageMap.ensure([...base.map((m) => m?.photo), winnerPhotoUrl]);
         };
 
         const activeIndex = ref<number | null>(null);
@@ -456,7 +472,7 @@ export default {
         // runAutoReroll removed — orchestrator should use start/stop APIs instead
 
         onMounted(async () => {
-            buildDisplay();
+            buildDisplay(undefined, false);
             await loadImages();
             if (unmounted) return;
             updateActiveIndex();
@@ -480,7 +496,7 @@ export default {
         // 待機中に抽選の結果(memberRes)が届いたら、START を待たずにその顔ぶれに並べ直す。回っている間は並べ直さない。
         watch(() => [props.members, props.visibleCount, props.memberRes?.drawId, props.memberRes?.winnerId], async () => {
             if (isAnimating.value) return;
-            buildDisplay();
+            buildDisplay(undefined, false);
             await loadImages();
             if (isAnimating.value) return;
             updateActiveIndex();
