@@ -46,7 +46,7 @@ export interface DrawContext {
   prizeLotteryBgm: LotteryBgmPlayer;
   /** メンバー抽選で、停止から当選者が止まるまでの長さ(秒)。管理画面の設定。 */
   memberStopSec: number;
-  /** 景品抽選で、停止から最後の景品が止まるまでの長さ(秒)。管理画面の設定。スロット・ルーレット共通(確変は対象外)。 */
+  /** 景品抽選で、停止から最後の景品が止まるまでの長さ(秒)。管理画面の設定。スロット・ルーレット・確変共通。 */
   prizeStopSec: number;
   /** 演出の待ち(秒)。省略すると実際に待つ。テストで差し替える。 */
   wait?: (seconds: number) => Promise<void>;

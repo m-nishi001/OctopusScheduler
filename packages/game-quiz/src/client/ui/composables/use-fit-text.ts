@@ -9,12 +9,13 @@ import { largestFittingScale } from '../../model/option-size';
 export function useFitText(frame: Ref<HTMLElement | null>, text: Ref<HTMLElement | null>, source: () => unknown) {
   const fit = () => {
     const el = text.value;
-    if (!el) return;
+    // レイアウト確定前(0x0)に測ると最小まで縮んで張り付くので、測らない
+    if (!el || el.clientHeight === 0 || el.clientWidth === 0) return;
     const apply = (scale: number) => el.style.setProperty('--option-fit', String(scale));
     apply(
       largestFittingScale((scale) => {
         apply(scale);
-        return el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth;
+        return el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1;
       })
     );
   };

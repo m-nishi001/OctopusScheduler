@@ -108,10 +108,6 @@ const handleKeydown = (ev: KeyboardEvent) => {
   --option-font-base: clamp(2rem, 7vmin, 6rem);
 }
 
-:deep(.text-ribbon) {
-  padding: clamp(12px, 3vmin, 40px);
-}
-
 .no-answer {
   color: #f97316;
   font-weight: 700;

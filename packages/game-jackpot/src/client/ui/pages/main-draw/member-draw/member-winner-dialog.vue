@@ -71,9 +71,9 @@ watch(() => props.visible, async (newVal) => {
 .dialog-overlay {
   position: fixed;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
+  padding: 12px;
   overflow: hidden;
   background-color: var(--jp-ink);
   z-index: 10000;
@@ -86,18 +86,32 @@ watch(() => props.visible, async (newVal) => {
 .dialog-content {
   position: relative;
   z-index: 1;
-  padding: 36px 56px;
-  width: min(760px, calc(100vw - 48px));
-  max-height: calc(100vh - 48px);
+  padding: 16px 24px;
+  width: calc(100vw - 24px);
+  height: calc(100vh - 24px);
+  max-width: none;
+  max-height: none;
   box-sizing: border-box;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 12px;
 }
 
+.dialog-content.jp-pop-in {
+  animation-timing-function: cubic-bezier(0.18, 1, 0.4, 1);
+}
+
+@media (max-width: 480px) {
+  .dialog-content {
+    padding: 12px;
+  }
+}
+
 .dialog-kicker {
+  flex: 0 0 auto;
   margin: 0;
   font-size: clamp(1.2rem, 2.4vw, 2rem);
   font-weight: 900;
@@ -106,11 +120,12 @@ watch(() => props.visible, async (newVal) => {
 }
 
 .dialog-title {
+  flex: 0 0 auto;
   margin: 0;
   max-width: 100%;
   font-size: clamp(1.6rem, 3.4vw, 3rem);
   font-weight: 900;
-  line-height: 1.4;
+  line-height: 1.3;
   text-wrap: balance;
   word-break: auto-phrase;
   color: var(--jp-text);
@@ -133,23 +148,31 @@ watch(() => props.visible, async (newVal) => {
   }
 }
 
+/* グローが切れないよう overflow: hidden は付けない */
 .dialog-image-wrap {
+  flex: 1 1 0;
+  width: 100%;
   min-height: 0;
-  display: flex;
-  justify-content: center;
+  min-width: 0;
+  container-type: size;
+  display: grid;
+  place-items: center;
 }
 
 .modal-image {
-  max-width: min(420px, 100%);
-  max-height: min(42vh, 420px);
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
+  aspect-ratio: 1 / 1;
   object-fit: cover;
   display: block;
+  box-sizing: border-box;
   border-radius: 50%;
   border: 5px solid var(--jp-gold);
   box-shadow: var(--jp-glow);
 }
 
 .dialog-actions {
-  margin-top: 8px;
+  flex: 0 0 auto;
+  margin-top: 4px;
 }
 </style>

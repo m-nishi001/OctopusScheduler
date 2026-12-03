@@ -331,6 +331,7 @@ test("@motion メンバー抽選と景品抽選で、停止から止まるまで
 
 test("@motion 確変: 利用者が止めるダミー抽選だけ景品抽選BGMが鳴り、当選BGMの前に即止まる。本抽選(操作なしで止まる)は、回り始めから確変の当選BGMが1回だけ鳴る。当選BGMはどちらもフェードで消える", async ({ browser, request }) => {
   test.setTimeout(420_000);
+  const KK_STOP_SEC = 5; // 景品の停止秒。確変のダミー・本抽選もこれで止まる
   const WIN1 = `lot-kwin1-${stamp}.wav`;
   const WIN2 = `lot-kwin2-${stamp}.wav`;
   const { admin, host, guest, logs, pageErrors, consoleErrors } = await scene(browser, request, "確変BGM", async (page) => {
@@ -355,7 +356,7 @@ test("@motion 確変: 利用者が止めるダミー抽選だけ景品抽選BGM�
     await page.reload();
     await expect(page.getByTestId("table-export")).toBeVisible();
     await page.getByTestId("table-import-open").click();
-    await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,,,${PRIZE_BGM},,,2,3,,,,`));
+    await page.getByTestId("table-import-table").setInputFiles(zipOf(`本抽選,,,,${PRIZE_BGM},,,2,${KK_STOP_SEC},,,,`));
     await page.getByRole("dialog").getByRole("button", { name: "取り込む" }).click();
     await expect(page.getByTestId("table-import-result")).toBeVisible({ timeout: 60_000 });
   });
@@ -394,9 +395,9 @@ test("@motion 確変: 利用者が止めるダミー抽選だけ景品抽選BGM�
   expect(lottery.startAt, "景品抽選BGM: 音量を下げず、即止まる").toBeUndefined();
   expect(lottery.stopAt, "景品抽選BGM: 止まる").toBeDefined();
   expect(lottery.stopAt!, "景品抽選BGMは、ダミーの当選BGMが鳴る前までに止まる").toBeLessThanOrEqual(win1.start + 50);
-  // 本抽選は、全速で1秒回してから5秒かけて止まる。減速の開始で鳴らすなら、フェードの開始は鳴り始めから 3.5 秒後。
+  // 本抽選は、全速で1秒回してから景品の停止秒(KK_STOP_SEC=5)かけて止まる。減速の開始で鳴らすなら、フェードの開始は鳴り始めから 3.5 秒後。
   // 回り始めから鳴っていれば、全速の分を足した約 4.5 秒後(タイマーは遅れる側にしかずれないので、下限で確かめる)
-  expect(win2.startAt! - win2.start, "確変の当選BGMは回り始めから鳴り、全速の回転と減速を通して続く").toBeGreaterThan(4_200);
+  expect(win2.startAt! - win2.start, "確変の当選BGMは回り始めから鳴り、全速の回転と減速を通して続く").toBeGreaterThan((1 + KK_STOP_SEC - 1.5 - 0.3) * 1000);
   expect(win1.stopAt!, "ダミー抽選の当選BGMは、確変の当選BGMが鳴る前に消えている").toBeLessThanOrEqual(win2.start + 50);
   for (const w of [win1, win2]) expect(w.zeroAt! - w.startAt!, "当選BGMはフェードで消える").toBeGreaterThan(0);
   expect(pageErrors).toEqual([]);

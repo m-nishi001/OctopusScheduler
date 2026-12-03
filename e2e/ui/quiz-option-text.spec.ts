@@ -44,17 +44,25 @@ const violations = (page: Page) =>
       const ribbon = card.querySelector<HTMLElement>(".text-ribbon")!;
       const found: string[] = [];
       for (const [name, el] of [["text", text], ["ribbon", ribbon]] as const) {
-        if (el.scrollWidth > el.clientWidth) found.push(`${i}: ${name} width ${el.scrollWidth} > ${el.clientWidth}`);
-        if (el.scrollHeight > el.clientHeight) found.push(`${i}: ${name} height ${el.scrollHeight} > ${el.clientHeight}`);
+        // 実装(useFitText)と同じく、1pxの丸め誤差は許容する
+        if (el.scrollWidth > el.clientWidth + 1) found.push(`${i}: ${name} width ${el.scrollWidth} > ${el.clientWidth}`);
+        if (el.scrollHeight > el.clientHeight + 1) found.push(`${i}: ${name} height ${el.scrollHeight} > ${el.clientHeight}`);
       }
       const box = (el: Element) => el.getBoundingClientRect();
       const inside = (a: DOMRect, b: DOMRect) => a.top >= b.top - 1 && a.bottom <= b.bottom + 1 && a.left >= b.left - 1 && a.right <= b.right + 1;
       if (!inside(box(text), box(ribbon))) found.push(`${i}: text is outside the ribbon`);
       if (!inside(box(ribbon), box(card))) found.push(`${i}: ribbon is outside the card`);
-      // 見えているカード(画像の枠)の高さに対する帯の割合
+      // 見えているカード(画像の枠)の高さに対する帯の割合。
+      // 4択の出題は画像に重ねる帯で 1/3 まで。正解発表(large)は画像の下に縦に積み、文言は全文を出すので 45% まで。
       const frame = box(card.querySelector(".image-wrapper")!);
-      if (card.querySelector("img") && box(ribbon).height > frame.height / 3 + 0.5) {
-        found.push(`${i}: ribbon ${box(ribbon).height} > 1/3 of card ${frame.height}`);
+      const limit = card.classList.contains("option-card--large") ? 0.45 : 1 / 3;
+      if (card.querySelector("img") && box(ribbon).height > frame.height * limit + 0.5) {
+        found.push(`${i}: ribbon ${box(ribbon).height} > ${limit} of card ${frame.height}`);
+      }
+      // 正解発表(large・画像あり)は、文言が画像に重ならず下に積まれること
+      const img = card.querySelector("img");
+      if (img && card.classList.contains("option-card--large") && box(img).bottom > box(ribbon).top + 1) {
+        found.push(`${i}: image overlaps the ribbon`);
       }
       // 出題画面の緊急停止ボタンが、文字に重ならないこと
       const stop = document.querySelector(".emergency-stop-button");

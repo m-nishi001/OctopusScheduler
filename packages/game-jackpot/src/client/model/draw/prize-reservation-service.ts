@@ -16,26 +16,42 @@ export class PrizeReservationService {
 
   /**
    * 確変にする回（何回目の抽選か。1始まり、小さい順）を決める。
-   * おまかせ（既定）は全部の回から、`kakuhenCount`（確変対応ONの景品の数）回を重複なく同じ確率で選ぶ（続けても、最初や最後の回でもよい）。
+   * おまかせ（既定）は、2回目〜最後の回を `kakuhenCount`（確変対応ONの景品の数）個の区間に均等に分け、各区間から1回ずつ選ぶ（序盤から終盤へ分散する）。
+   * 1回目は、全回が確変のときだけ使う。連続した回は、避けられる数なら避ける。
    * 回数が景品の数以上なら全部の回（景品の数まで）。指定（fixed）は指定した回（範囲外は除く）で、`kakuhenCount` は使わない。
    * `kakuhenCount` を省くと2回。
    */
   calculateKakuhenTimings(totalPrizes: number, plan: KakuhenPlan = AUTO_KAKUHEN_PLAN, kakuhenCount = 2): number[] {
     if (plan.mode === "none") return [];
     if (plan.mode === "fixed") return usableKakuhenTimings(plan.fixedTimings, totalPrizes);
-    const count = Math.min(Math.max(0, Math.floor(kakuhenCount)), Math.max(0, totalPrizes));
+    const total = Math.max(0, Math.floor(totalPrizes));
+    const count = Math.min(Math.max(0, Math.floor(kakuhenCount)), total);
     if (count === 0) return [];
-    return this.pickTurns(totalPrizes, count).sort((a, b) => a - b);
+    if (count === total) return Array.from({ length: total }, (_, i) => i + 1);
+    return this.pickTurns(total, count);
   }
 
-  /** 1〜`totalPrizes` から `count` 個を、重複なく同じ確率で選ぶ（先頭 `count` 個だけの Fisher-Yates）。 */
-  private pickTurns(totalPrizes: number, count: number): number[] {
-    const turns = Array.from({ length: totalPrizes }, (_, i) => i + 1);
-    for (let i = 0; i < count; i++) {
-      const j = i + this.rand.nextInt(turns.length - i);
-      [turns[i], turns[j]] = [turns[j], turns[i]];
+  /**
+   * 2〜`total` を `count` 個の区間に均等に分け、各区間から1回ずつ選ぶ（`1 <= count < total`）。
+   * 連続を避けられる数（`count <= ceil(poolLen / 2)`）なら、連続しないよう上限を後ろから決めてから前に選ぶ。避けられないときは区間ごとに独立に選ぶ。
+   */
+  private pickTurns(total: number, count: number): number[] {
+    const poolLen = total - 1;
+    const lo = (i: number) => 2 + Math.floor((i * poolLen) / count);
+    const hi = (i: number) => 2 + Math.floor(((i + 1) * poolLen) / count) - 1;
+    const result: number[] = [];
+    if (count > Math.ceil(poolLen / 2)) {
+      for (let i = 0; i < count; i++) result.push(lo(i) + this.rand.nextInt(hi(i) - lo(i) + 1));
+      return result;
     }
-    return turns.slice(0, count);
+    const maxAllowed = new Array<number>(count);
+    maxAllowed[count - 1] = hi(count - 1);
+    for (let i = count - 2; i >= 0; i--) maxAllowed[i] = Math.min(hi(i), maxAllowed[i + 1] - 2);
+    for (let i = 0; i < count; i++) {
+      const minChoice = i === 0 ? lo(i) : Math.max(lo(i), result[i - 1] + 2);
+      result.push(minChoice + this.rand.nextInt(maxAllowed[i] - minChoice + 1));
+    }
+    return result;
   }
 
   private createPool(reservedCount: number, prizes: Prize[]) {
