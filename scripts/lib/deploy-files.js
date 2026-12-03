@@ -10,7 +10,7 @@ export const TOOL_SOURCES = Object.freeze({
 });
 
 /** /tools/ に揃うべきファイル(upload-data.mjs はビルドで作る)。 */
-export const TOOL_FILES = Object.freeze(["upload-data.mjs", ...Object.keys(TOOL_SOURCES)]);
+export const TOOL_FILES = Object.freeze(["upload-data.mjs", "sheet-uploader.js", ...Object.keys(TOOL_SOURCES)]);
 
 /** ビルド済みと見なすのに必要なファイル(リポジトリのルートからの相対パス)。 */
 export const BUILT_FILES = Object.freeze([

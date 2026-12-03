@@ -34,6 +34,8 @@ export class LoginLockedError extends Error {}
 export interface RemoteClientOptions {
   /** {@link normalizeAppUrl} を通した URL。 */
   baseUrl: string;
+  /** ログイン済みのトークン(ブラウザの直接反映で、ログインを別の呼び出しで済ませているとき)。 */
+  token?: string;
   fetch?: typeof globalThis.fetch;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -90,7 +92,7 @@ export function createRemoteClient(options: RemoteClientOptions) {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
   const putSlot = limiter(MAX_PARALLEL_BLOB_PUTS);
-  let token: string | null = null;
+  let token: string | null = options.token ?? null;
   let authFailed = false;
   /** 429 を受けたあと、この時刻まではどの要求も始めない。 */
   let pausedUntil = 0;
@@ -168,6 +170,11 @@ export function createRemoteClient(options: RemoteClientOptions) {
   const authHeader = (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {});
 
   return {
+    /** ログイン後のトークン。 */
+    get token(): string | null {
+      return token;
+    },
+
     /** 認証エラーが一度でも起きたか。 */
     get authFailed(): boolean {
       return authFailed;
