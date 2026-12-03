@@ -56,7 +56,41 @@ export async function buildUploader({ outfile = UPLOADER_OUTFILE } = {}) {
   return { outfile, size };
 }
 
+export const SHEET_UPLOADER_OUTFILE = join(ROOT, "dist", "cloudflare", "assets", "tools", "sheet-uploader.js");
+
+/** スプレッドシートのパネルが読み込む、ブラウザ用の `window.OctopusSheetUploader`(IIFE 1ファイル)。dist/gas/ には出さない。 */
+export async function buildSheetUploader({ outfile = SHEET_UPLOADER_OUTFILE } = {}) {
+  const noPhotoResize = {
+    name: "no-photo-resize",
+    setup(b) {
+      // メンバー写真は GAS で変換済みなので、ブラウザには変換器(pngjs・jpeg-js・Buffer)を入れない
+      b.onResolve({ filter: /\/photo-resize$/ }, () => ({ path: join(ROOT, "scripts", "uploader", "browser-photo-stub.ts") }));
+    },
+  };
+  const result = await build({
+    absWorkingDir: ROOT,
+    entryPoints: ["scripts/uploader/browser-entry.ts"],
+    outfile,
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    target: "es2022",
+    tsconfig: join(ROOT, "scripts", "uploader", "tsconfig.json"),
+    plugins: [noPhotoResize],
+    minify: true,
+    metafile: true,
+    logLevel: "warning",
+  });
+  const forbidden = findForbiddenPackages(result.metafile).concat(
+    Object.values(result.metafile.outputs).flatMap((o) => Object.keys(o.inputs).filter((i) => /node_modules\/(pngjs|jpeg-js)\//.test(i)))
+  );
+  if (forbidden.length > 0) throw new Error(`sheet-uploader.js に入れてはいけないものが混ざりました: ${forbidden.join(", ")}`);
+  return { outfile, size: statSync(outfile).size };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { outfile, size } = await buildUploader();
   console.log(`${outfile} (${size} bytes)`);
+  const sheet = await buildSheetUploader();
+  console.log(`${sheet.outfile} (${sheet.size} bytes)`);
 }

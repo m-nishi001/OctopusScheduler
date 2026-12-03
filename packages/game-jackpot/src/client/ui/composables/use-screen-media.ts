@@ -2,6 +2,7 @@ import { onMounted, onScopeDispose, shallowRef } from "vue";
 import { useScreenSound } from "./use-screen-sound";
 import type { ShallowRef } from "vue";
 import { container } from "tsyringe";
+import { useDataUpdated } from "@octopus/composables";
 import { JackpotRepository } from "@model/jackpot-repository";
 import { ScreenSettingsService } from "@control/screen-config/screen-settings-service";
 
@@ -95,6 +96,8 @@ export interface ScreenMediaOptions<TConfig> {
 export interface ScreenMedia<TConfig> {
   /** 素材の準備が終わった設定。準備中は null（画面は「読み込み中」を出す）。 */
   config: ShallowRef<TConfig | null>;
+  /** 設定と素材を読み直して `config` を差し替える(BGM は鳴らし直さない)。ホストのデータ最新化で自動的に呼ばれる。 */
+  reload(): Promise<void>;
 }
 
 /**
@@ -113,7 +116,8 @@ export function useScreenMedia<TConfig extends { bgm: string }>(
     disposed = true;
   });
 
-  onMounted(async () => {
+  /** 設定を読んで素材を用意し、準備のできた設定を返す。画面を離れていたら null。 */
+  async function load(): Promise<TConfig | null> {
     let raw: unknown = null;
     try {
       raw = await deps.fetchSetting(options.screenName, options.settingName);
@@ -122,13 +126,30 @@ export function useScreenMedia<TConfig extends { bgm: string }>(
       console.error(`[ScreenMedia] failed to load ${options.screenName} settings`, error);
     }
     const loaded = options.parse(raw);
-    if (disposed) return;
+    if (disposed) return null;
     await sound.preload(loaded.bgm);
     await assetUrls.attach(options.items(loaded));
-    if (disposed) return;
+    return disposed ? null : loaded;
+  }
+
+  onMounted(async () => {
+    const loaded = await load();
+    if (!loaded) return;
     config.value = loaded;
     void sound.play(loaded.bgm, options.bgmDelayMs);
   });
 
-  return { config };
+  /** 表示中の設定を新しい内容に差し替える。BGM は止めず鳴らし直さない(曲が変わっても次の画面から)。 */
+  async function reload(): Promise<void> {
+    if (!config.value) return;
+    try {
+      const loaded = await load();
+      if (loaded) config.value = loaded;
+    } catch (error) {
+      console.warn("[ScreenMedia] reload failed (keeping current config)", error);
+    }
+  }
+  useDataUpdated(["screens", "assets"], () => void reload());
+
+  return { config, reload };
 }

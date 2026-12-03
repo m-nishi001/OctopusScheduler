@@ -2,6 +2,7 @@
  * 「サーバの更新をどう受け取るか」の抽象。GAS/標準はポーリング、Cloudflare は WebSocket
  * (Durable Object)。SessionConnection はこのインターフェースだけを知る。
  */
+import type { DataCategory } from "../../shared/ws-protocol";
 import type { IssueCommandResult, PollArgs, PollResult, SubmitAnswerResult } from "../../shared/protocol";
 
 export interface TransportSource {
@@ -14,6 +15,8 @@ export interface TransportSource {
    * 'retry' ならバックオフして再試行する。
    */
   onError(error: unknown, consecutiveFailures: number): "retry" | "stop";
+  /** サーバーから「データが更新された」通知(WebSocket のみ。ホスト・副ホスト・管理端末へ届く)。 */
+  onDataUpdated?(categories: DataCategory[]): void;
 }
 
 export interface IssueRequest {

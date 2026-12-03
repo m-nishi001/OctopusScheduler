@@ -150,6 +150,8 @@ test("エントリーした人のみでは、オープニングの次にエン�
     // エントリー受付から始めたイベントの対象は「エントリーした人のみ」。そのままジャックポットを始める
     await admin.page.getByTestId("start-entry").click();
     await expect(admin.page.getByTestId("pool-state")).toContainText("エントリーした人のみ");
+    // ホストが受付の画面を開き終えてから次の開始操作を送る(開き終える前は、管理端末の「準備できた」表示が古いことがある)
+    await expect.poll(() => route(host.page), { timeout: 60_000 }).toBe("/event-entry");
     await admin.page.getByTestId("start-jackpot").click();
     await expect.poll(() => route(host.page), { timeout: 60_000 }).toBe("/execute/jackpot-entry");
     await expect(admin.page.getByTestId("now")).toContainText("エントリー画面表示中");

@@ -67,7 +67,7 @@ test("判定: 未ログインは成功の終了でも分かる。R2 の未有効
   assert.equal(isLoggedIn({ ok: true, output: "You are logged in" }), true);
   assert.ok(isR2NotEnabled("Please enable R2 through the Cloudflare Dashboard. [code: 10042]"));
   assert.ok(!isR2NotEnabled("fetch failed"));
-  assert.equal(missingBuildFiles(ROOT, () => false).length, 8);
+  assert.equal(missingBuildFiles(ROOT, () => false).length, 9);
 });
 
 test("--help と --check-only は Cloudflare に接続しない", async () => {

@@ -11,6 +11,7 @@ import { ScreenSettingsService } from "@control/screen-config/screen-settings-se
 import { PullJackpotUseCase } from "@control/use-cases/pull-jackpot-use-case";
 import { MemberPhotoCache } from "@octopus/accounts";
 import type { Prize } from "@model/prize/prize";
+import { hostDataBus } from "@octopus/composables";
 import { useDrawOrchestrator } from "./use-draw-orchestrator";
 
 const channel = { play: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) };
@@ -168,5 +169,26 @@ describe("useDrawOrchestrator: 開くとき最新のデータを取り込む", (
     await flushPromises();
     expect(calls.filter((c) => c === "pull")).toHaveLength(1);
     wrapper.unmount();
+  });
+
+  it("ホストのデータ最新化で景品の一覧だけ読み直す。演出中の結果には触れず、画面を離れたら購読を外す", async () => {
+    setup();
+    prizes.push(prize("a"));
+    const { wrapper, state } = open();
+    await flushPromises();
+    const onStage = state().latestResult.value;
+    const before = calls.filter((c) => c === "getPrizes").length;
+
+    prizes.push(prize("b"));
+    hostDataBus.emit("dataUpdated", ["prizes"]);
+    await flushPromises();
+    expect(calls.filter((c) => c === "getPrizes").length).toBe(before + 1);
+    expect(state().prizes.value.map((p) => p.id)).toContain(prize("b").id);
+    expect(state().latestResult.value).toBe(onStage);
+
+    wrapper.unmount();
+    hostDataBus.emit("dataUpdated", ["prizes"]);
+    await flushPromises();
+    expect(calls.filter((c) => c === "getPrizes").length).toBe(before + 1);
   });
 });

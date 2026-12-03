@@ -17,8 +17,11 @@ import type {
   JoinOperatorArgs,
   PollArgs,
   PublishStateArgs,
+  NotifyDataUpdatedArgs,
 } from "../../shared/protocol";
 import {
+  isDataCategory,
+  receivesDataUpdated,
   WS_CLOSE_REPLACED,
   WS_CLOSE_SESSION_ENDED,
   WS_CLOSE_UNAUTHORIZED,
@@ -169,6 +172,9 @@ export class SessionRoomCore {
         if (result.removed) await this.scheduleAnswerFlush();
         return result;
       }
+      case "notifyDataUpdated":
+        this.notifyDataUpdated((args as NotifyDataUpdatedArgs).categories);
+        return null;
       case "getAnswers":
         return engine.getAnswers(deps, args as GetAnswersArgs);
       case "listParticipants":
@@ -402,6 +408,23 @@ export class SessionRoomCore {
     };
   }
 
+  /** 管理データの更新を host / mirror / admin の接続へ通知する(client へは送らない)。 */
+  private notifyDataUpdated(categories: unknown): void {
+    if (!Array.isArray(categories) || categories.length === 0 || !categories.every(isDataCategory)) {
+      throw new DomainError("[INVALID_ARGUMENT] categories が不正です");
+    }
+    const json = JSON.stringify({ t: "dataUpdated", categories, at: this.ctx.now() } satisfies ServerWsMessage);
+    for (const ws of this.ctx.sockets()) {
+      const a = ws.getAttachment();
+      if (!a || !receivesDataUpdated(a.role)) continue;
+      try {
+        ws.send(json);
+      } catch {
+        continue;
+      }
+    }
+  }
+
   /**
    * 接続中の全端末へ最新の更新を push する。同じ内容(役割グループ・差分の基準が同じ)は
    * 1 回だけ組み立てて文字列を使い回すので、参加者が数百人でも CPU は小さい。
@@ -437,3 +460,4 @@ export class SessionRoomCore {
     }
   }
 }
+

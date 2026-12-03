@@ -17,6 +17,7 @@ import { registerCloudflareInfrastructures } from "./container";
 import { runWithRequestEnv } from "./request-context";
 import type { CloudflareEnv } from "./env";
 import { withSimulatedLatency } from "./simulated-latency";
+import { corsPreflight, withCors } from "./cors";
 import { allowRequest, clientKey, limiterKindForRpc, tooManyRequests } from "./rate-limit";
 
 import { QUIZ_GAME_PREFIX, QUIZ_GAME_HANDLERS } from "@octopus/game-quiz/server";
@@ -115,10 +116,25 @@ async function handleWebSocket(request: Request, env: CloudflareEnv, sessionId: 
   return stub.fetch(forwarded);
 }
 
+async function withCorsOnAll(request: Request, env: CloudflareEnv, run: () => Promise<Response>): Promise<Response> {
+  let response: Response;
+  try {
+    response = await run();
+  } catch (e) {
+    console.error(e);
+    response = new Response("Internal Server Error", { status: 500 });
+  }
+  return withCors(request, response, env);
+}
+
 export default {
   async fetch(request: Request, env: CloudflareEnv, _ctx: ExecutionContext): Promise<Response> {
     // ローカルの負荷テストでだけ、R2 / D1 に本番相当の遅延を足す(環境変数が無ければ素通し)。
-    return runWithRequestEnv(withSimulatedLatency(env), async () => {
+    // 許可オリジンの preflight はレート制限・ルーティングより前に返す。
+    const preflight = corsPreflight(request, env);
+    if (preflight) return preflight;
+    // 最外層で CORS ヘッダを付ける(401/400/413/429/500 にも付く)。
+    return withCorsOnAll(request, env, () => runWithRequestEnv(withSimulatedLatency(env), async () => {
       const url = new URL(request.url);
       if (url.pathname === "/rpc" && request.method === "POST") {
         return handleRpc(request, env);
@@ -132,6 +148,6 @@ export default {
         return handleWebSocket(request, env, decodeURIComponent(url.pathname.slice("/ws/".length)));
       }
       return env.ASSETS.fetch(request);
-    });
+    }));
   },
 };

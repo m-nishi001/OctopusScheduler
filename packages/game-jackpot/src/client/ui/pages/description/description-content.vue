@@ -65,6 +65,10 @@ export default {
 		const total = computed(() => pages.value.length);
 		const index = ref(0);
 		const page = computed(() => pages.value[index.value] ?? null);
+		// 最新化でページ数が減ったときだけ、最後のページに収める(今のページは動かさない)
+		watch(total, (count) => {
+			if (count > 0 && index.value >= count) index.value = count - 1;
+		});
 
 		// 画像のページは、外側を画像の縁の色にする。求められない・画像でないときは既存の暗い背景のまま
 		const edge = ref<string | null>(null);

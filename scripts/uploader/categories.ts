@@ -35,6 +35,8 @@ export interface ImportContext {
   mode: ImportMode;
   /** 途中経過の表示。 */
   progress: (message: string) => void;
+  /** CSV と一緒に渡す素材(ブラウザの直接反映では、アップロード済みの素材を中身なしで渡す)。 */
+  media?: readonly File[];
 }
 
 /** 取り込んだ結果の1行の要約と、補足。 */
@@ -94,7 +96,7 @@ const ID_TABLES: Partial<Record<Category, { headers: HeadersSource; retired?: Re
   quizzes: { headers: quizHeadersFromNames },
 };
 
-const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && Buffer.from(a).equals(Buffer.from(b));
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
 /**
  * 分割された素材の ZIP を、1回の取り込みの入力にまとめる(`replace` で、ほかの分割分の素材が消えないように)。
@@ -137,7 +139,7 @@ function cachedEncoder(): (file: Blob) => Promise<EncodedImage> {
   const cache = new Map<string, Promise<EncodedImage>>();
   return async (file) => {
     const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-    const key = Buffer.from(digest).toString("hex");
+    const key = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
     let result = cache.get(key);
     if (!result) cache.set(key, (result = encodePhoto(file)));
     return result;
@@ -156,13 +158,14 @@ const rosterSummary = (s: RosterImportStats): string =>
 async function importMembers(file: File, context: ImportContext): Promise<ImportResult> {
   const encode = cachedEncoder();
   const deps: RosterImportDeps = { repo: context.ports.roster, currentUserId: context.currentUserId, idRequired: true, encode };
-  const preview = await previewRosterImport({ table: file, media: [], mode: context.mode }, deps, ADMIN_ROSTER_TABLE);
+  const preview = await previewRosterImport({ table: file, media: context.media ?? [], mode: context.mode }, deps, ADMIN_ROSTER_TABLE);
   if (!preview.ok) failList(preview.errors);
   if (!preview.plan.ok) failList(rowErrors(preview.plan.rows));
 
   // 取り込みの本体は、整えられない写真の行を飛ばすだけなので、書く前にすべて確かめる
-  const zipped = readZip(new Uint8Array(await file.arrayBuffer()));
+  const zipped = /\.zip$/i.test(file.name) ? readZip(new Uint8Array(await file.arrayBuffer())) : { media: new Map<string, Uint8Array>() };
   const images = new Map([...zipped.media].map(([name, bytes]) => [photoFileKey(name), { name, bytes }] as const));
+  for (const f of context.media ?? []) images.set(photoFileKey(f.name), { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
   const wanted = [...new Set(preview.plan.upserts.flatMap((m) => (m.photoFile ? [m.photoFile] : [])))];
   const unusable: string[] = [];
   for (const key of wanted) {
@@ -204,11 +207,11 @@ export async function importCategory(category: Category, files: readonly File[],
   switch (category) {
     case "assets": {
       const input = await mergeAssetParts(files);
-      return applyPreview(await previewAssetImport({ ...input, mode }, { assets: ports.assets, events: ports.events }), progress);
+      return applyPreview(await previewAssetImport({ ...input, media: [...input.media, ...(context.media ?? [])], mode }, { assets: ports.assets, events: ports.events }), progress);
     }
     case "events":
       return applyPreview(
-        await previewEventImport({ table: file, media: [], mode }, { assets: ports.assets, events: ports.events }),
+        await previewEventImport({ table: file, media: context.media ?? [], mode }, { assets: ports.assets, events: ports.events }),
         progress
       );
     case "members":
@@ -216,11 +219,11 @@ export async function importCategory(category: Category, files: readonly File[],
     case "jackpot-members":
       return importJackpotMembers(file, context);
     case "prizes":
-      return applyPreview(await previewPrizeImport({ table: file, media: [], mode }, { repo: ports.prizes }), progress);
+      return applyPreview(await previewPrizeImport({ table: file, media: context.media ?? [], mode }, { repo: ports.prizes }), progress);
     case "screens":
-      return applyPreview(await previewScreenImport({ table: file, media: [], mode }, { repo: ports.screens }), progress);
+      return applyPreview(await previewScreenImport({ table: file, media: context.media ?? [], mode }, { repo: ports.screens }), progress);
     case "quizzes":
-      return applyPreview(await previewQuizImport({ table: file, media: [], mode }, { repo: ports.quizzes }), progress);
+      return applyPreview(await previewQuizImport({ table: file, media: context.media ?? [], mode }, { repo: ports.quizzes }), progress);
   }
 }
 

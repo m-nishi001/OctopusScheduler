@@ -21,4 +21,6 @@ export interface CloudflareEnv {
   SIM_D1_LATENCY_MS?: string;
   /** 初回管理者のブートストラップ用パスワード(`wrangler secret put`)。管理者が1人でもログイン可能になれば無効。 */
   OCTOPUS_BOOTSTRAP_ADMIN_PASSWORD?: string;
+  /** ローカル検証専用。CORS で追加許可するオリジン1件(完全一致)。本番・staging では設定しない。 */
+  OCTOPUS_DEV_CORS_ORIGIN?: string;
 }

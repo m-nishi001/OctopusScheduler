@@ -20,7 +20,7 @@ const METAS = [
 function mountPanel(options: { canSend?: boolean; loadMetas?: () => Promise<DriveMetadata[]>; roomData?: Record<string, unknown> | null } = {}) {
   const issue = vi.fn(async (..._args: unknown[]) => undefined);
   const wrapper = mount(MediaPanel, {
-    props: { connection: { issue } as never, canSend: options.canSend ?? true, loadMetas: options.loadMetas ?? (async () => METAS), roomData: options.roomData },
+    props: { connection: { issue, subscribeDataUpdated: () => () => undefined } as never, canSend: options.canSend ?? true, loadMetas: options.loadMetas ?? (async () => METAS), roomData: options.roomData },
   });
   return { wrapper, issue };
 }

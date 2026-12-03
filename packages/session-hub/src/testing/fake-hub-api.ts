@@ -81,6 +81,10 @@ export function createFakeHubApi(
       operator();
       await service.closeSession(hub.deps, args);
     }),
+    notifyDataUpdated: (args) => run("notifyDataUpdated", args, async () => {
+      operator();
+      return { notified: 0 };
+    }),
     joinOperator: (args) => run("joinOperator", args, () => service.joinOperator(hub.deps, args, operator())),
     setPortalSession: (args) => run("setPortalSession", args, async () => {
       operator();
