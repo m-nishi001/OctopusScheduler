@@ -26,6 +26,7 @@ import type {
   OpenRoundArgs,
   SubmitAnswerArgs,
   CloseSessionArgs,
+  NotifyDataUpdatedArgs,
   CreateSessionArgs,
   CommitJackpotDrawArgs,
   EnsureJackpotPlanArgs,
@@ -89,6 +90,7 @@ function backend(): SessionHubBackend {
 declare let _sessionHub_createSession: (args: CreateSessionArgs) => Promise<string>;
 declare let _sessionHub_listSessions: (args?: undefined) => Promise<string>;
 declare let _sessionHub_closeSession: (args: CloseSessionArgs) => Promise<string>;
+declare let _sessionHub_notifyDataUpdated: (args: NotifyDataUpdatedArgs) => Promise<string>;
 declare let _sessionHub_joinOperator: (args: JoinOperatorArgs) => Promise<string>;
 declare let _sessionHub_setPortalSession: (args: SetPortalSessionArgs) => Promise<string>;
 declare let _sessionHub_joinPortal: (args: JoinPortalArgs) => Promise<string>;
@@ -122,6 +124,10 @@ _sessionHub_listSessions = secure("admin", async (): Promise<string> => {
 
 _sessionHub_closeSession = secure("admin", async (args: CloseSessionArgs): Promise<string> => {
   return respond(() => backend().closeSession(args));
+});
+
+_sessionHub_notifyDataUpdated = secure("admin", async (args: NotifyDataUpdatedArgs): Promise<string> => {
+  return respond(() => backend().notifyDataUpdated(args));
 });
 
 _sessionHub_joinOperator = secureAdminWithMember(async (args: JoinOperatorArgs, member) => {
@@ -229,6 +235,7 @@ export const SESSION_HUB_HANDLERS: Record<SessionHubEndpointName, (args: any) =>
   createSession: _sessionHub_createSession,
   listSessions: _sessionHub_listSessions,
   closeSession: _sessionHub_closeSession,
+  notifyDataUpdated: _sessionHub_notifyDataUpdated,
   joinOperator: _sessionHub_joinOperator,
   setPortalSession: _sessionHub_setPortalSession,
   joinPortal: _sessionHub_joinPortal,

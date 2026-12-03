@@ -15,10 +15,21 @@ import type {
   SessionSummary,
 } from "./session-types";
 import type { JackpotPlan } from "./results";
+import type { DataCategory } from "./ws-protocol";
 
 export interface CreateSessionArgs {
   name: string;
   mode?: SessionMode;
+}
+
+/** 管理データの更新を、進行中の全セッションの host / mirror / admin へ通知する(管理者のみ)。 */
+export interface NotifyDataUpdatedArgs {
+  categories: DataCategory[];
+}
+
+export interface NotifyDataUpdatedResult {
+  /** 通知できたセッション(部屋)の数。 */
+  notified: number;
 }
 
 export interface CloseSessionArgs {

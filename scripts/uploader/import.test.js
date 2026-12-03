@@ -82,6 +82,8 @@ test("7種が決まった順に入り、2回目は Blob も写真もレコード
   assert.deepEqual(Object.keys(quiz.data.media), ["quiz.mp3"]);
   assert.equal(worker.callsOf(/^PUT \/blobs\//).length, 5);
   assert.equal(worker.callsOf("accounts_putMemberPhoto").length, 1);
+  assert.equal(worker.callsOf("sessionHub_notifyDataUpdated").length, 1);
+  assert.deepEqual(worker.callsOf("sessionHub_notifyDataUpdated")[0].args, { categories: ["assets", "events", "members", "prizes", "screens", "quizzes"] });
 
   const before = { assets, jackpot, quiz, extras };
   worker.calls.length = 0;

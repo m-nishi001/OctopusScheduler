@@ -268,6 +268,16 @@ async function upload(
     }
   }
 
+  // 開いている画面へ、取り込んだ種類を一度だけ知らせる(失敗しても投入結果は変えない)
+  const imported = [...new Set(outcomes.filter((o) => o.state === "ok").map((o) => (o.category === "jackpot-members" ? "members" : o.category)))];
+  if (imported.length > 0 && !aborted) {
+    try {
+      await client.rpc("sessionHub_notifyDataUpdated", { categories: imported });
+    } catch (e) {
+      print(`画面への更新通知に失敗しました(投入は完了しています): ${(e as Error).message}`);
+    }
+  }
+
   print("");
   print("結果:");
   const labels = { ok: "成功", failed: "失敗", skipped: "スキップ" } as const;
