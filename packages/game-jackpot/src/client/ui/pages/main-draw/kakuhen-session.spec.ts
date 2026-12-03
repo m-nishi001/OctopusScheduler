@@ -45,12 +45,13 @@ describe("KakuhenSession", () => {
       await settle(spinsOf(ctx, session).startDummy());
 
       const shown = ctx.preparePrizes.mock.calls[0][0] as any[];
-      expect(shown.map((p) => p.id)).toEqual(["p1__k1", "p1__k2"]);
-      expect(shown[0]).toMatchObject({ originalPrizeId: "p1", image: "img1" });
-      expect(shown[1]).toMatchObject({ originalPrizeId: "p1", image: "img2" });
+      expect(shown.map((p) => p.id).sort()).toEqual(["p1__k1", "p1__k2"]); // 並びはランダム
+      const byId = (id: string) => shown.find((p) => p.id === id);
+      expect(byId("p1__k1")).toMatchObject({ originalPrizeId: "p1", image: "img1" });
+      expect(byId("p1__k2")).toMatchObject({ originalPrizeId: "p1", image: "img2" });
       // 当選ダイアログに出す画像も、1つ目は画像1側・2つ目は画像2側になる(景品の名前と ID は同じ)
-      expect(shown[0]).toMatchObject({ name: "p1", winningImage1: "win1" });
-      expect(shown[1]).toMatchObject({ name: "p1", winningImage1: "win2" });
+      expect(byId("p1__k1")).toMatchObject({ name: "p1", winningImage1: "win1" });
+      expect(byId("p1__k2")).toMatchObject({ name: "p1", winningImage1: "win2" });
       expect(ctx.prizeAnim.value.updatePrizes).toHaveBeenCalled();
       expect(ctx.prizeAnim.value.startSpin).toHaveBeenCalled();
     });
@@ -61,7 +62,7 @@ describe("KakuhenSession", () => {
 
       await settle(spinsOf(ctx, session).stopDummy());
 
-      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(ctx.prizeStopSec, "p1__k1", 1);
+      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(ctx.prizeStopSec, "p1__k1");
     });
   });
 
@@ -121,7 +122,7 @@ describe("KakuhenSession", () => {
 
       await settle(spinsOf(ctx, session).stopFinal());
 
-      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2", 1);
+      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2");
       expect(ctx.preparePrizes).toHaveBeenLastCalledWith([winner, { id: "p2", name: "p2", order: 2 }]); // 複製を除いた元の一覧
       expect(ctx.result.value?.wonPrize).toMatchObject({
         id: "p1",
@@ -137,7 +138,7 @@ describe("KakuhenSession", () => {
 
       await settle(spinsOf(ctx, session).stopFinal());
 
-      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "unrelated", 1);
+      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "unrelated");
     });
 
     it("内部アイテムが空でも落ちず、2つ目のセクターを指定して止める", async () => {
@@ -146,7 +147,7 @@ describe("KakuhenSession", () => {
 
       await settle(spinsOf(ctx, session).stopFinal());
 
-      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2", 1);
+      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2");
     });
 
     it("ダミー抽選をしていない状態で止めようとしたら、原因の分かるエラーにする", async () => {
@@ -170,10 +171,10 @@ describe("KakuhenSession", () => {
       const { ctx, session } = withDummy();
       await settle(spinsOf(ctx, session).startDummy());
       const shown = ctx.preparePrizes.mock.calls[0][0] as any[];
-      expect(shown.map((p) => p.id)).toEqual(["p2__k1", "p1__k2", "p3"]);
+      expect(shown.map((p) => p.id).sort()).toEqual(["p1__k2", "p2__k1", "p3"]); // 並びはランダム、漏れなく含む
 
       await settle(spinsOf(ctx, session).stopDummy());
-      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(ctx.prizeStopSec, "p2__k1", 1);
+      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(ctx.prizeStopSec, "p2__k1");
 
       await settle(session.showDummyPrizeDialog());
       expect(ctx.result.value?.wonPrize).toMatchObject({ id: "p2__k1", name: "ダミー景品", originalPrizeId: "p2", winningImage1: "d-win" });
@@ -197,14 +198,14 @@ describe("KakuhenSession", () => {
       ctx.prizeAnim.value.getInternalItems = vi.fn(() => [{ id: "p2__k1" }, { id: "p1__k2" }, { id: "p3" }]);
       await settle(spinsOf(ctx, session).startDummy());
       await settle(spinsOf(ctx, session).stopFinal());
-      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2", 1);
+      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2");
       expect(ctx.result.value?.wonPrize).toMatchObject({ id: "p1", name: "確変景品" });
     });
 
     it("指定が無い(null)ときは、本物の景品の複製(今までどおり)", async () => {
       const { ctx, session } = setup();
       await settle(spinsOf(ctx, session).startDummy());
-      expect((ctx.preparePrizes.mock.calls[0][0] as any[]).map((p) => p.id)).toEqual(["p1__k1", "p1__k2"]);
+      expect((ctx.preparePrizes.mock.calls[0][0] as any[]).map((p) => p.id).sort()).toEqual(["p1__k1", "p1__k2"]);
     });
   });
 
@@ -264,7 +265,7 @@ describe("KakuhenSession", () => {
       await settle(spinsOf(ctx, session).stopFinal());
       expect(ctx.prizeLotteryBgm.playRandom).not.toHaveBeenCalled();
       expect(ctx.prizeLotteryBgm.fadeOut).not.toHaveBeenCalled();
-      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2", 1);
+      expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2");
     });
   });
 
@@ -277,7 +278,7 @@ describe("KakuhenSession", () => {
     await settle(session.showDummyPrizeDialog());
     await settle(spinsOf(ctx, session).startFinal());
     await settle(spinsOf(ctx, session).stopFinal());
-    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2", 1);
+    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(ctx.prizeStopSec, "p1__k2");
   });
 
   it("景品の停止秒(prizeStopSec)を変えると、ダミー・本抽選の停止と本抽選BGMのフェードすべてに同じ秒数が渡る", async () => {
@@ -285,12 +286,12 @@ describe("KakuhenSession", () => {
     ctx.prizeStopSec = 7;
     await settle(spinsOf(ctx, session).startDummy());
     await settle(spinsOf(ctx, session).stopDummy());
-    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(7, "p1__k1", 1);
+    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(7, "p1__k1");
     expect(playWinningBgm).toHaveBeenLastCalledWith("w1.mp3", 7, expect.anything());
 
     await settle(spinsOf(ctx, session).startFinal());
     await settle(spinsOf(ctx, session).stopFinal());
-    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(7, "p1__k2", 1);
+    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenLastCalledWith(7, "p1__k2");
     expect(fadeOutWinningBgm).toHaveBeenLastCalledWith("w2.mp3", 7, expect.anything());
   });
 

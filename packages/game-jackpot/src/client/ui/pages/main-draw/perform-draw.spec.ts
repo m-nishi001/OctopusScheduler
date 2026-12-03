@@ -12,11 +12,20 @@ const prizeRes = (over: Record<string, unknown> = {}): any => ({
 
 describe("buildPrizesToPrepare", () => {
   it("当選景品、ダミー当選、ダミー景品の順に並べる。ダミーは一意なIDの複製で、元のIDを残す", () => {
-    const shown = buildPrizesToPrepare(prizes, prizeRes({ dummyWinnerPrizeId: "p2", dummyPrizeIds: ["p3", "p3"] }));
+    const shown = buildPrizesToPrepare(prizes, prizeRes({ dummyWinnerPrizeId: "p2", dummyPrizeIds: ["p3", "p3"] }), () => 0.999); // 乱数が最大寄りなら並びは変わらない
 
     expect(shown.map((p) => p.id)).toEqual(["p1", "p2#dummy-winner", "p3#dup-0", "p3#dup-1"]);
     expect(shown[1]).toMatchObject({ originalPrizeId: "p2" });
     expect(shown[3]).toMatchObject({ originalPrizeId: "p3" });
+  });
+
+  it("並びをシャッフルしても、当選景品とダミーが漏れなく含まれる", () => {
+    const res = prizeRes({ dummyWinnerPrizeId: "p2", dummyPrizeIds: ["p3", "p3"] });
+    const expected = ["p1", "p2#dummy-winner", "p3#dup-0", "p3#dup-1"];
+    for (const rng of [() => 0, () => 0.5, Math.random]) {
+      expect(buildPrizesToPrepare(prizes, res, rng).map((p) => p.id).sort()).toEqual([...expected].sort());
+    }
+    expect(buildPrizesToPrepare(prizes, res, () => 0).map((p) => p.id)).not.toEqual(expected);
   });
 
   it("ダミー当選が当選景品と同じなら重ねない。景品一覧に無いIDは無視する", () => {

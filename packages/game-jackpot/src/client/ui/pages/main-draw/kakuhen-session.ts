@@ -5,6 +5,7 @@ import { KAKUHEN_TIMINGS } from "./kakuhen-timings";
 import { autoStoppedSpinSteps, operatorStoppedSpinSteps, type PrizeSpin } from "./prize-spin";
 import type { RouletteItem } from "./roulette/roulette-image-loader";
 import type { RoulettePrizeDto } from "./roulette/roulette-prize-preparer";
+import { shuffleArray } from "./shuffle-array";
 import { waitForWindowEvent } from "./wait-for-window-event";
 import { throwIfCancelled } from "./cancellation";
 
@@ -94,7 +95,7 @@ export class KakuhenSession {
       if (p) shown.push(p);
     }
 
-    this.prepared = await ctx.preparePrizes(shown);
+    this.prepared = await ctx.preparePrizes(shuffleArray(shown));
     throwIfCancelled(ctx.signal);
     const anim = ctx.prizeAnim.value;
     try {

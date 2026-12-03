@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useRouletteAnimator, UseRouletteOptions } from "./roulette-animator";
 import { InternalRouletteItem } from "./roulette-image-loader";
 
@@ -291,5 +291,66 @@ describe("useRouletteAnimator の破棄", () => {
     executeNextCallback();
     expect(draws).toBe(0);
     expect(animator.spinning.value).toBe(false);
+  });
+});
+
+describe("ルーレットのランダム化", () => {
+  const img = undefined as unknown as HTMLImageElement;
+
+  it("initialRotation 未指定で rng を渡すと、0 以外の初期角から描く", () => {
+    const rotations: number[] = [];
+    const animator = useRouletteAnimator({ rng: () => 0.25 }, (r) => rotations.push(r));
+    expect(animator.getRotation()).toBeCloseTo(Math.PI / 2);
+    expect(animator.getRotation()).not.toBe(0);
+  });
+
+  it("initialRotation を指定すると、その角度から始まる", () => {
+    const animator = useRouletteAnimator({ initialRotation: 1.23, rng: () => 0.9 });
+    expect(animator.getRotation()).toBe(1.23);
+  });
+
+  // 停止角のセクター内ゆらぎ(Math.random)を固定して、セクターの違いだけを見る
+  beforeEach(() => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function stopOnce(rng: () => number, occurrence?: number) {
+    let time = 0;
+    const callbacks: FrameRequestCallback[] = [];
+    const rotations: number[] = [];
+    const items: InternalRouletteItem[] = [
+      { id: "a", index: 0, name: "a", imageElement: img },
+      { id: "b", index: 1, name: "b", imageElement: img },
+    ];
+    const sector = (Math.PI * 2) / 8;
+    const animator = useRouletteAnimator(
+      { raf: (cb) => callbacks.push(cb), cancelRaf: () => callbacks.splice(0), now: () => time, initialRotation: 0, rng },
+      (r) => rotations.push(r)
+    );
+    let done = false;
+    const p = animator.stopSpin("a", items, sector, 1, occurrence).then(() => (done = true));
+    for (let i = 0; i < 200 && !done; i++) {
+      time += 16;
+      callbacks.shift()?.(time);
+      await Promise.resolve();
+    }
+    await p;
+    return rotations[rotations.length - 1];
+  }
+
+  it("occurrence 省略で景品が2件(8分割で4枠ずつ)のとき、乱数によって異なるセクターに止まる", async () => {
+    const results = new Set<number>();
+    for (const v of [0, 0.3, 0.6, 0.99]) results.add(Number((await stopOnce(() => v)).toFixed(6)));
+    expect(results.size).toBeGreaterThan(1);
+    expect(results.size).toBeLessThanOrEqual(4);
+  });
+
+  it("occurrence を明示すれば、乱数に関わらず従来どおりの枠に止まる", async () => {
+    const a = await stopOnce(() => 0, 1);
+    const b = await stopOnce(() => 0.99, 1);
+    expect(a).toBeCloseTo(b);
   });
 });

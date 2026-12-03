@@ -58,7 +58,7 @@ export function useRouletteAnimation(
     prizes: RouletteItem[]
   ): Promise<InternalRouletteItem[]> {
     currentRouletteItems = await convertToInternal(prizes);
-    drawCallback(0); // initial draw
+    drawCallback(animator.getRotation()); // initial draw
     return currentRouletteItems;
   }
 
@@ -72,7 +72,7 @@ export function useRouletteAnimation(
   const stopSpin = async (
     durationSec?: number,
     targetPrizeId?: string | null,
-    occurrence: number = 1,
+    occurrence?: number,
     pattern?: StopPattern
   ): Promise<string | null> => {
     const targetId = targetPrizeId || null;
@@ -101,7 +101,7 @@ export function useRouletteAnimation(
     resizeCanvas();
     resizeObserver = new ResizeObserver(() => {
       resizeCanvas();
-      drawCallback(0);
+      drawCallback(animator.getRotation());
     });
     resizeObserver.observe(canvas.value);
     const initialPrizes = (opts && opts.initialPrizes) ?? props.prizes;
