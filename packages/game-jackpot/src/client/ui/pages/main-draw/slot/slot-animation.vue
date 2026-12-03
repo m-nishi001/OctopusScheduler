@@ -33,7 +33,7 @@ import '../../../theme/jackpot-theme.css';
 import type { PrizeDto } from '@control/prize/dto/prize-dto';
 import type { AnimationItem, AnimationRef } from '../animation-types';
 import {
-    advancePosition, buildReelLoop, computeSlotSize, cycleHeight, planStop, positionAtStop, renderedCount,
+    WINDOW_ROWS, adjacentSameNameCount, advancePosition, buildReelLoop, computeSlotSize, cycleHeight, planStop, positionAtStop, renderedCount,
     settleOffset, spinSpeed, stopSchedule, wrapPosition, DEFAULT_STOP_TOTAL_MS,
 } from './reel-model';
 import type { Rng, StopPlan } from './reel-model';
@@ -93,23 +93,75 @@ export default {
             return base.map((p) => ({ id: p.id, name: p.name, imageUrl: 'imageUrl' in p ? p.imageUrl : undefined }));
         });
 
+        // 回し始める前の待機画面(窓に見える3×3)には、当選景品を出さない(先に分かってしまうため)。
+        // 当選景品以外が1種類も無いとき(景品が1種類だけ等)は、空白にしないため全景品を出す。
+        const idle = ref(true);
+        const hiddenId = computed(() => props.selectedPrize?.id ?? null);
+        const isHidden = (it: AnimationItem) => hiddenId.value !== null && (it.id === hiddenId.value || it.originalPrizeId === hiddenId.value);
+        const idleSource = computed<ReadonlyArray<AnimationItem>>(() => {
+            const rest = source.value.filter((it) => !isHidden(it));
+            return rest.length > 0 ? rest : source.value;
+        });
+
         // リールごとに別の並び(同じ名前が隣り合わない)。景品が変わったときと、回し始めるたびに組み直す。
         const loops = ref<AnimationItem[][]>(Array.from({ length: REEL_COUNT }, () => []));
+        // 待機中だけ、loops(見せる並び)とは別に「回し始めたときの本当の並び」を持つ。
+        let spinLoops: AnimationItem[][] | null = null;
+        // 待機のリール1本: 本当の並び(継ぎ目も含め同じ名前が隣り合わない)を、窓の3マスに当選景品が無い位置が先頭に来るよう回し、
+        // 窓の外の当選景品だけ別の景品に差し替えて見せる。回し始めには本当の並びに戻すので、窓の絵柄は変わらず、継ぎ目も崩れない。
+        const buildIdleReel = (): { shown: AnimationItem[]; real: AnimationItem[] } => {
+            const real = buildReelLoop(source.value, props.rng);
+            const n = real.length;
+            const offset = Math.min(n - 1, Math.floor(props.rng() * n));
+            let rotated: AnimationItem[] | null = null;
+            for (let t = 0; t < n && !rotated; t++) {
+                const at = (offset + t) % n;
+                const cand = [...real.slice(at), ...real.slice(0, at)];
+                // 窓に当選景品があれば、窓の外の別の景品と入れ替える(継ぎ目で同じ名前が隣り合わなくなる入れ替えだけ)
+                for (let k = 0; k < WINDOW_ROWS; k++) {
+                    if (!isHidden(cand[k])) continue;
+                    for (let j = WINDOW_ROWS; j < n; j++) {
+                        if (isHidden(cand[j])) continue;
+                        [cand[k], cand[j]] = [cand[j], cand[k]];
+                        if (adjacentSameNameCount(cand) === 0) break;
+                        [cand[k], cand[j]] = [cand[j], cand[k]];
+                    }
+                }
+                if (cand.slice(0, WINDOW_ROWS).every((it) => !isHidden(it)) && adjacentSameNameCount(cand) === 0) rotated = cand;
+            }
+            if (!rotated) return { shown: real, real }; // 隠せない(景品が1種類だけ等)ときは、そのまま出す
+            const subs = idleSource.value;
+            const shown = rotated.map((it, i) => {
+                if (i < WINDOW_ROWS || !isHidden(it)) return it;
+                const prev = rotated[i - 1].name;
+                const next = rotated[(i + 1) % n].name;
+                return subs.find((c) => c.name !== prev && c.name !== next) ?? subs[i % subs.length];
+            });
+            return { shown, real: rotated };
+        };
         const rebuildLoops = () => {
-            loops.value = reels.value.map(() => buildReelLoop(source.value, props.rng));
+            if (idle.value) {
+                const reelsBuilt = reels.value.map(() => buildIdleReel());
+                loops.value = reelsBuilt.map((r) => r.shown);
+                spinLoops = reelsBuilt.map((r) => r.real);
+            } else loops.value = reels.value.map(() => buildReelLoop(source.value, props.rng));
         };
         const refreshImages = (latest: ReadonlyArray<AnimationItem>) => {
             const byId = new Map(latest.map((it) => [it.id, it]));
-            loops.value = loops.value.map((loop) => loop.map((it) => {
+            const refresh = (list: AnimationItem[][]) => list.map((loop) => loop.map((it) => {
                 const next = byId.get(it.id);
                 return next && next.imageUrl !== it.imageUrl ? { ...it, imageUrl: next.imageUrl } : it;
             }));
+            loops.value = refresh(loops.value);
+            if (spinLoops) spinLoops = refresh(spinLoops);
         };
         // 同じ景品の並びが再び渡されただけ(確変の途中で親が同じ一覧を入れ直す)なら、回っている最中に並びを変えない。
         watch(
-            source,
-            (now, before) => {
-                const same = before && now.length === before.length && now.every((it, i) => it.id === before[i].id);
+            [source, hiddenId],
+            ([now, nowHidden], old) => {
+                const before = old?.[0];
+                const hiddenChanged = idle.value && nowHidden !== old?.[1];
+                const same = !hiddenChanged && before && now.length === before.length && now.every((it, i) => it.id === before[i].id);
                 if (!same) rebuildLoops();
                 // 景品の並びが同じで、画像の URL だけ変わった(確変のあと、親が用意し直した一覧を入れ直した)ときは、
                 // 並びも止まる位置もそのままで、マスの画像だけ最新の URL にする(古い URL は破棄されていることがある)
@@ -166,7 +218,11 @@ export default {
 
         const startSpin = async () => {
             if (unmounted) return;
-            rebuildLoops();
+            if (idle.value) {
+                idle.value = false;
+                if (spinLoops) loops.value = spinLoops;
+                spinLoops = null;
+            } else rebuildLoops();
             clearStopTimers();
             hit.value = false;
             spinning.value = true;
@@ -180,7 +236,7 @@ export default {
         };
 
         const updatePrizes = (next: ReadonlyArray<AnimationItem>) => {
-            items.value = next.map(({ id, name, imageUrl }) => ({ id, name, imageUrl }));
+            items.value = next.map(({ id, name, imageUrl, originalPrizeId }) => ({ id, name, imageUrl, originalPrizeId }));
         };
         const getInternalItems = () => source.value;
 

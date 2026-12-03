@@ -229,6 +229,8 @@ describe("SlotAnimation", () => {
     it("回し始めるたびに並びを組み直す(毎回同じ並びにならない)", async () => {
       const wrapper = mount(SlotAnimation, { props: { prizes, preparedPrizes: prepared, rng: rngOf(3) } });
       const api = wrapper.vm as unknown as Required<AnimationRef>;
+      // 最初の回し始めは待機の窓の絵柄を保つので、組み直しは2回目以降で見る
+      await api.startSpin();
       const before = reelNames(wrapper).map((r) => r.join(","));
       await api.startSpin();
       expect(reelNames(wrapper).map((r) => r.join(","))).not.toEqual(before);
@@ -502,10 +504,16 @@ describe("SlotAnimation: 景品画像", () => {
     { id: "p2", name: "賞2" },
     { id: "p3", name: "賞3", imageUrl: "blob:test/p3" },
   ];
-  const mountItems = () => mount(SlotAnimation, { props: { prizes, preparedPrizes: withImage, selectedPrize: prizes[0] } });
+  // 待機中は当選景品を出さないので、当選景品(賞2)以外の全景品が見えるよう、回し始めてから確かめる
+  const mountItems = async () => {
+    const wrapper = mount(SlotAnimation, { props: { prizes, preparedPrizes: withImage, selectedPrize: prizes[1] } });
+    await (wrapper.vm as unknown as Required<AnimationRef>).startSpin();
+    await wrapper.vm.$nextTick();
+    return wrapper;
+  };
 
-  it("画像のある景品は img.prize-image(src 一致)、無い景品は名前で出る", () => {
-    const wrapper = mountItems();
+  it("画像のある景品は img.prize-image(src 一致)、無い景品は名前で出る", async () => {
+    const wrapper = await mountItems();
     const srcs = new Set(wrapper.findAll("img.prize-image").map((i) => i.attributes("src")));
     expect(srcs).toEqual(new Set(["blob:test/p1", "blob:test/p3"]));
     const names = wrapper.findAll(".prize-name").map((n) => n.text());
@@ -513,7 +521,7 @@ describe("SlotAnimation: 景品画像", () => {
   });
 
   it("画像が読めなかったら、その景品は名前に戻る", async () => {
-    const wrapper = mountItems();
+    const wrapper = await mountItems();
     await wrapper.find('img.prize-image[src="blob:test/p1"]').trigger("error");
     expect(wrapper.find('img.prize-image[src="blob:test/p1"]').exists()).toBe(false);
     expect(new Set(wrapper.findAll(".prize-name").map((n) => n.text()))).toEqual(new Set(["賞1", "賞2"]));
@@ -580,5 +588,58 @@ describe("SlotAnimation: 画面を離れたとき", () => {
     await expect(stopped).resolves.toBeNull();
     expect(vi.getTimerCount()).toBe(0);
     expect(wrapper.emitted("stopped")).toBeUndefined();
+  });
+
+  describe("待機中は当選景品を出さない", () => {
+    const stripNames = (wrapper: ReturnType<typeof mount>) => wrapper.findAll(".prize-item").map((w) => w.text());
+    const visibleRows = (wrapper: ReturnType<typeof mount>) =>
+      wrapper.findAll(".reel").map((reel) => reel.findAll(".prize-item").slice(0, 3).map((w) => w.text()));
+
+    it("selectedPrize 指定かつ他の景品があれば、startSpin 前の帯に当選景品が含まれない", () => {
+      const wrapper = mount(SlotAnimation, { props: { prizes, selectedPrize: prizes[1] } });
+      const names = stripNames(wrapper);
+      expect(names.length).toBeGreaterThan(0);
+      expect(names).not.toContain("賞2");
+    });
+
+    it("startSpin 後は当選景品が含まれ、stopSpin が正常に終わる", async () => {
+      const wrapper = mount(SlotAnimation, { props: { prizes, selectedPrize: prizes[1] } });
+      const api = wrapper.vm as unknown as Required<AnimationRef>;
+      await api.startSpin();
+      await wrapper.vm.$nextTick();
+      expect(stripNames(wrapper)).toContain("賞2");
+      const stopped = api.stopSpin(3, "p2");
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(stopped).resolves.toBe("p2");
+    });
+
+    it("景品が1件だけなら、startSpin 前でも描画され空白にならない", () => {
+      const wrapper = mount(SlotAnimation, { props: { prizes: [prizes[0]], selectedPrize: prizes[0] } });
+      const names = stripNames(wrapper);
+      expect(names.length).toBeGreaterThan(0);
+      expect(names.every((n) => n === "賞1")).toBe(true);
+    });
+
+    it("startSpin 後の並びは、継ぎ目も含めて同じ名前が隣り合わない", async () => {
+      for (let seed = 1; seed <= 30; seed++) {
+        const wrapper = mount(SlotAnimation, { props: { prizes, selectedPrize: prizes[1], rng: () => Math.random() } });
+        await (wrapper.vm as unknown as Required<AnimationRef>).startSpin();
+        await wrapper.vm.$nextTick();
+        for (const reel of wrapper.findAll(".reel")) {
+          const names = reel.findAll(".prize-item").map((w) => w.text());
+          const loop = names.slice(0, names.length - 3);
+          loop.forEach((name, i) => expect(name).not.toBe(loop[(i + 1) % loop.length]));
+        }
+      }
+    });
+
+    it("startSpin の前後で、窓に見えている絵柄が変わらない", async () => {
+      const wrapper = mount(SlotAnimation, { props: { prizes, selectedPrize: prizes[1] } });
+      const before = visibleRows(wrapper);
+      const api = wrapper.vm as unknown as Required<AnimationRef>;
+      await api.startSpin();
+      await wrapper.vm.$nextTick();
+      expect(visibleRows(wrapper)).toEqual(before);
+    });
   });
 });

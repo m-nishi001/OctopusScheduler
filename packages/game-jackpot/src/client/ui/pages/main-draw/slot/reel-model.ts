@@ -31,8 +31,9 @@ function pick(rng: Rng, n: number): number {
  * 景品を最短の長さまで繰り返して埋める。足す景品は「その時点で一番少ない名前」から選ぶので、
  * 名前ごとの数が偏らない(同じ名前が多すぎると、隣り合わない並びが作れなくなるため)。
  * 名前が2種類のときは、交互に並べられるよう長さを偶数にする。
+ * 一番少ない名前が複数あるとき、rng があれば同率の中から乱数で選ぶ(無ければ先頭の名前。先頭の景品に偏らない)。
  */
-export function fillLoop<T extends ReelItem>(items: readonly T[], minLength = MIN_LOOP_LENGTH): T[] {
+export function fillLoop<T extends ReelItem>(items: readonly T[], minLength = MIN_LOOP_LENGTH, rng?: Rng): T[] {
   if (items.length === 0) return [];
   const groups = new Map<string, T[]>();
   for (const item of items) groups.set(item.name, [...(groups.get(item.name) ?? []), item]);
@@ -43,14 +44,15 @@ export function fillLoop<T extends ReelItem>(items: readonly T[], minLength = MI
   const counts = new Map([...groups].map(([name, g]) => [name, g.length]));
   const used = new Map([...groups].map(([name]) => [name, 0]));
   while (filled.length < length) {
-    let name = "";
     let least = Infinity;
+    let candidates: string[] = [];
     for (const [n, c] of counts) {
       if (c < least) {
         least = c;
-        name = n;
-      }
+        candidates = [n];
+      } else if (c === least) candidates.push(n);
     }
+    const name = rng ? candidates[pick(rng, candidates.length)] : candidates[0];
     const group = groups.get(name)!;
     const k = used.get(name)!;
     filled.push(group[k % group.length]);
@@ -122,7 +124,7 @@ export function separateSameNames<T extends ReelItem>(loop: readonly T[], rng: R
  * リールごとに別の乱数で呼べば、3本が違う並びになる。景品が無ければ空。
  */
 export function buildReelLoop<T extends ReelItem>(items: readonly T[], rng: Rng, minLength = MIN_LOOP_LENGTH): T[] {
-  return separateSameNames(fillLoop(items, minLength), rng);
+  return separateSameNames(fillLoop(items, minLength, rng), rng);
 }
 
 /** ループ1周の高さ(px)。 */

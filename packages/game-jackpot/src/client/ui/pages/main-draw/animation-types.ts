@@ -4,6 +4,8 @@ export interface AnimationItem {
   name: string;
   /** 景品画像の URL。無い景品は名前を出す。 */
   imageUrl?: string;
+  /** 確変で複製した景品の、元の景品の id。 */
+  originalPrizeId?: string;
 }
 
 /**
