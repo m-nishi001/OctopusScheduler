@@ -3,6 +3,7 @@ import { createApp, defineComponent, h } from "vue";
 import { FakeSoundBackend } from "@octopus/client-common/audio/fake-sound-backend";
 import { SoundSystem } from "@octopus/client-common/audio/sound-system";
 import { SOUND_KEY } from "@octopus/composables/use-sound";
+import { hostDataBus } from "@octopus/composables";
 import { useScreenAssetUrls, useScreenMedia } from "./use-screen-media";
 import type { MediaDeps } from "./use-screen-media";
 
@@ -200,5 +201,41 @@ describe("useScreenMedia", () => {
     expect(media.config.value).toEqual({ bgm: "missing", items: [] });
     expect(env.backend.playingIds).toEqual([]);
     vi.restoreAllMocks();
+  });
+});
+
+describe("useScreenMedia: ホストのデータ最新化", () => {
+  const options = { screenName: "s", settingName: "x", parse: (raw: unknown) => (raw ?? { bgm: "", items: [] }) as { bgm: string; items: [] }, items: () => [] };
+
+  it("screens / assets の更新で設定を読み直して差し替える。無関係なカテゴリでは読み直さない", async () => {
+    let n = 0;
+    const env = makeDeps();
+    env.deps.fetchSetting = async () => ({ bgm: "", items: [], n: ++n });
+    const { result: media } = mountWith(() => useScreenMedia(options, env.deps), env.sound);
+    await flush();
+    expect((media.config.value as { n?: number }).n).toBe(1);
+
+    hostDataBus.emit("dataUpdated", ["members"]);
+    await flush();
+    expect((media.config.value as { n?: number }).n).toBe(1);
+
+    hostDataBus.emit("dataUpdated", ["assets"]);
+    await flush();
+    expect((media.config.value as { n?: number }).n).toBe(2);
+    hostDataBus.emit("dataUpdated", ["screens"]);
+    await flush();
+    expect((media.config.value as { n?: number }).n).toBe(3);
+  });
+
+  it("画面を離れたら購読を外す(以後の更新で読み直さない)", async () => {
+    const env = makeDeps();
+    const fetchSetting = vi.fn(async () => null);
+    env.deps.fetchSetting = fetchSetting;
+    const { unmount } = mountWith(() => useScreenMedia(options, env.deps), env.sound);
+    await flush();
+    unmount();
+    hostDataBus.emit("dataUpdated", ["screens"]);
+    await flush();
+    expect(fetchSetting).toHaveBeenCalledTimes(1);
   });
 });

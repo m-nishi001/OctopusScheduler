@@ -11,6 +11,7 @@
 import { ref, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { container } from 'tsyringe';
+import { useQuizLiveRefresh } from '../../composables/use-quiz-live-refresh';
 import OptionCard from '../../components/option-card.vue';
 import DisplayStage from '../../components/display/display-stage.vue';
 import { onUnmounted } from 'vue';
@@ -28,6 +29,8 @@ const router = useRouter();
 const quizId = route.params.id as string;
 const session = useQuizSession();
 const quiz = ref<QuizDto | null>(null);
+// ホストのデータ最新化でクイズが更新されたら、表示中の内容だけを差し替える(受付・BGM・進行は触らない)
+useQuizLiveRefresh(quiz, quizId);
 const quizSound = useQuizSound();
 // セッションのホストなら、管理端末の「次へ」でも進める。正解はこの画面になって初めて参加者へ公開する。
 const goResult = () => void router.push({ name: session.routeName('quiz-result'), params: { id: quizId } });

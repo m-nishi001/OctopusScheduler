@@ -7,12 +7,17 @@ import type { HostAgentSetupDeps } from "../../../../control/session/host-agent-
 import { EventReturn } from "../../../../control/session/event-return";
 import { makeDevice, makeRouter, registerHostAgent, setupSessionEnv, settle } from "./session-test-kit";
 import type { SessionEnv } from "./session-test-kit";
+import { refreshHostData } from "../../../../control/session/refresh-host-data";
 import { prepareHostData } from "../../../../control/session/prepare-host-data";
 
 // 復帰時の取り込みは待たれずに走り、ゲームのパッケージの読み込みがテストの終了後まで残るので、呼ばれたことだけを確かめる
 // (中身は prepare-host-data.spec.ts)。
 vi.mock("../../../../control/session/prepare-host-data", () => ({
   prepareHostData: vi.fn(async () => ({ ok: true, errors: [] })),
+}));
+
+vi.mock("../../../../control/session/refresh-host-data", () => ({
+  refreshHostData: vi.fn(async () => ({ ok: true, errors: [] })),
 }));
 
 let env: SessionEnv;
@@ -362,5 +367,23 @@ describe("setupHostAgent: リロード復帰", () => {
     expect(agent2.active).toBe(true);
     expect(device2.conn.state.session?.id).toBe(meta.id);
     expect(router2.currentRoute.value.fullPath).toBe("/execute/jackpot-ending");
+  });
+});
+
+describe("setupHostAgent: データの最新化", () => {
+  it("更新通知(dataUpdated)を受けたら、そのカテゴリで最新化する", async () => {
+    const { agent } = await hostedScene();
+    vi.mocked(refreshHostData).mockClear();
+    agent.connection.onDataUpdated(["assets", "prizes"]);
+    expect(refreshHostData).toHaveBeenCalledWith(["assets", "prizes"]);
+  });
+
+  it("管理端末の session.refreshData で、全カテゴリの最新化を行う", async () => {
+    const { admin, router, meta } = await hostedScene();
+    vi.mocked(refreshHostData).mockClear();
+    await admin.conn.issue("session", "refreshData");
+    await settle(5000);
+    expect(refreshHostData).toHaveBeenCalledWith();
+    expect(router.currentRoute.value.fullPath).toBe(`/session/host/${meta.id}`);
   });
 });

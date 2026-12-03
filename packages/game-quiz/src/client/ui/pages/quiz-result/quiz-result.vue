@@ -13,6 +13,7 @@
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { container } from 'tsyringe';
+import { useQuizLiveRefresh } from '../../composables/use-quiz-live-refresh';
 import { StartQuizUseCase } from '../../../control/use-cases/start-quiz-use-case';
 import { QuizRoundGateway } from '../../../model/quiz-round-gateway';
 import { useQuizHost } from '../../composables/use-quiz-host';
@@ -50,6 +51,7 @@ const recordResult = async () => {
     await container.resolve(QuizRoundGateway).recordResult(result);
 };
 const currentQuiz = ref<QuizDto | null>(null);
+useQuizLiveRefresh(currentQuiz, route.params.id as string);
 const isLoadingResults = ref(true);
 
 const {

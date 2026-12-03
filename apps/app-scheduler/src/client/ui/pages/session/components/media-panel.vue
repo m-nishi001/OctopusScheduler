@@ -103,7 +103,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { container } from 'tsyringe';
 import { UiButton, toast } from '@octopus/ui-kit';
 import { parseHubErrorCode, stripHubErrorCode } from '@octopus/session-hub';
@@ -243,6 +243,9 @@ const startSlideshow = () => (slideshowSpec.value ? send('slideshow', 'show', { 
 const clearScreen = () => send('clear', 'clear', { fadeSec: effectiveFadeSec.value });
 
 onMounted(load);
+// サーバーの「データが更新された」通知でも、一覧を読み直す
+const offDataUpdated = props.connection.subscribeDataUpdated(() => void load());
+onUnmounted(offDataUpdated);
 </script>
 
 <style scoped>

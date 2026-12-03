@@ -11,6 +11,7 @@ import { FakeSoundBackend } from "@octopus/client-common/audio/fake-sound-backen
 import { SoundSystem } from "@octopus/client-common/audio/sound-system";
 import { SOUND_KEY } from "@octopus/composables/use-sound";
 import DescriptionContent from "./description-content.vue";
+import { hostDataBus } from "@octopus/composables";
 import { buildJackpotDescriptionState } from "@model/jackpot-host-state";
 
 beforeEach(() => {
@@ -24,9 +25,11 @@ const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const pages = (n: number) => Array.from({ length: n }, (_, i) => ({ kind: "テキスト", text: `ページ${i + 1}` }));
 
 async function scene(pageCount: number, demo: { enabled?: boolean } = {}) {
+  /** 設定のページ数。最新化のテストで途中で変える。 */
+  const count = { n: pageCount };
   container.register(ScreenSettingsService, {
     useValue: {
-      fetchScreenSetting: async (screen: string) => (screen === "demo" ? { enabled: true, rounds: 1, bgm: "", ...demo } : { bgm: "", pages: pages(pageCount) }),
+      fetchScreenSetting: async (screen: string) => (screen === "demo" ? { enabled: true, rounds: 1, bgm: "", ...demo } : { bgm: "", pages: pages(count.n) }),
     } as unknown as ScreenSettingsService,
   });
 
@@ -63,8 +66,30 @@ async function scene(pageCount: number, demo: { enabled?: boolean } = {}) {
     await tick(4000);
     await flushPromises();
   };
-  return { wrapper, router, published, publishedStep, press, issue };
+  return { count, wrapper, router, published, publishedStep, press, issue };
 }
+
+describe("説明画面: ホストのデータ最新化", () => {
+  it("最新化しても今のページは動かさず、ページ数が減って範囲外になったときだけ最後のページに収める", async () => {
+    const { count, issue, wrapper } = await scene(4);
+    await issue("advance");
+    await issue("advance");
+    expect(wrapper.text()).toContain("ページ3");
+
+    count.n = 5;
+    hostDataBus.emit("dataUpdated", ["screens"]);
+    await flushPromises();
+    await tick(4000);
+    expect(wrapper.text()).toContain("ページ3");
+
+    count.n = 2;
+    hostDataBus.emit("dataUpdated", ["screens"]);
+    await flushPromises();
+    await tick(4000);
+    expect(wrapper.text()).toContain("ページ2");
+    wrapper.unmount();
+  });
+});
 
 describe("説明画面: 1ページずつ。Enter と管理端末の「次へ/前へ」で進む", () => {
   it("読み込み後に、最初のページ(index 0)とページ数を公開する。固定の導入ページは無い", async () => {

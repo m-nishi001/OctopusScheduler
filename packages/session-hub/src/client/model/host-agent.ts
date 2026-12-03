@@ -5,12 +5,15 @@ import { PORTAL_EVENT_NS, readPortalEvent } from "../../shared/portal-event";
 import { NEXT_STEPS_KEY } from "../../shared/next-step";
 import { AUDIO_NS, readAudioVolumes, type AudioVolumes } from "../../shared/audio-volume";
 import { HostCommandRouter } from "./host-command-router";
-import type { ClientInput } from "../../shared/session-types";
+import type { ClientInput, Command } from "../../shared/session-types";
 import type { ListParticipantsResult } from "../../shared/protocol";
 import type { SessionConnection } from "./session-connection";
 
 /** 副ホストが主ホストと同じように適用するコマンドの名前空間(音楽とスクリーンの指示)。 */
 const MIRRORED_COMMAND_GAME = "media";
+/** 副ホストも適用する、データ最新化の指示(`session.refreshData`)。画面遷移など他の `session` コマンドは適用しない。 */
+const isMirroredCommand = (command: Command): boolean =>
+  command.game === MIRRORED_COMMAND_GAME || (command.game === "session" && command.type === "refreshData");
 
 /**
  * ホスト端末(主ホストと副ホスト)のアプリ全体で1つだけ動く「エージェント」。
@@ -23,12 +26,12 @@ const MIRRORED_COMMAND_GAME = "media";
  * が自分のスライスだけを更新し、エージェントがまとめて1つの RoomState として公開する。
  *
  * 副ホスト(`isPrimary === false`)は読み取り専用のミラー。サーバーへの書き込みはすべて何もしない。画面は主ホストが公開した
- * 状態に合わせて動かし、コマンドは音楽・スクリーン(`media`)だけを適用する(ほかは主ホストが処理して状態に反映する)。
+ * 状態に合わせて動かし、コマンドは音楽・スクリーン(`media`)とデータ最新化(`session.refreshData`)だけを適用する(ほかは主ホストが処理して状態に反映する)。
  */
 export class HostAgent {
   readonly router = new HostCommandRouter(
     () => void this.flush(),
-    (command) => !this.mirroring || command.game === MIRRORED_COMMAND_GAME
+    (command) => !this.mirroring || isMirroredCommand(command)
   );
 
   private readonly slices: Record<string, unknown> = {};

@@ -173,6 +173,11 @@
                 <!-- 音楽・スクリーン(ホストへ指示を送る) -->
                 <MediaPanel :connection="connection" :can-send="canSend" :room-data="state.roomState?.data" />
 
+                <!-- ホストのデータを手動で最新化する(通常は更新の通知で自動に取り込まれる) -->
+                <div class="console__refresh">
+                    <UiButton :disabled="busyRefresh !== null || !canSend" :loading="busyRefresh === 'refresh'" data-testid="refresh-host-data" @click="refreshHost">ホストを最新化</UiButton>
+                </div>
+
                 <!-- 普段は使わない操作 -->
                 <details class="console__advanced" data-testid="advanced">
                     <summary>詳細な操作(画面の直接切り替え・ログ など)</summary>
@@ -282,6 +287,7 @@ const errorMessage = ref('');
 const { busy: busyPath, run: runPath } = useBusy<string>(reportError);
 const { busy: mainKey, run: runMainOrBack } = useBusy<'main' | 'back'>(reportError);
 const busyMain = computed(() => mainKey.value !== null);
+const { busy: busyRefresh, run: runRefresh } = useBusy<'refresh'>(reportError);
 const { busy: busyStart, run: runStart } = useBusy<'quiz' | 'jackpot' | 'entry'>(reportError);
 const { busy: busyEvent, run: runEvent } = useBusy<'start' | 'end' | 'abort'>(reportError);
 const { busy: busyEntry, run: runEntry } = useBusy<'openEntry' | 'closeEntry'>(reportError);
@@ -425,6 +431,13 @@ function reportError(e: unknown) {
     const message = e instanceof Error ? e.message : String(e);
     toast.error(parseHubErrorCode(message) ? stripHubErrorCode(message) : `送信できませんでした。通信状況を確認してください(${message})`);
 }
+
+/** ホストへ `session.refreshData` を送り、ホストのデータを最新化させる。連打しても1回だけ送る。 */
+const refreshHost = () =>
+    runRefresh('refresh', async () => {
+        await connection.issue('session', 'refreshData');
+        toast.success('ホストへ最新化を指示しました');
+    });
 
 async function join() {
     if (joining.value) return;
@@ -648,9 +661,15 @@ const onRecordsChanged = ({ kind }: { kind: string }) => {
     if (kind === 'quizzes') void showCachedQuizzes();
 };
 eventBus.on('records:changed', onRecordsChanged);
+// サーバーの「データが更新された」通知で、クイズの一覧を読み直して知らせる(素材の一覧は media-panel が自分で読み直す)。
+const offDataUpdated = connection.subscribeDataUpdated(() => {
+    toast.info('最新データを受信しました');
+    void loadQuizzes();
+});
 
 onUnmounted(() => {
     eventBus.off('records:changed', onRecordsChanged);
+    offDataUpdated();
     window.removeEventListener('keydown', onKeydown);
     if (clock) clearInterval(clock);
 });
@@ -667,6 +686,7 @@ onUnmounted(() => {
 .console__sub.is-warn { color: #ffb300; opacity: 1; }
 .console__warn { margin: 0; padding: 8px 12px; border-radius: 8px; background: rgba(255, 179, 0, 0.15); color: #ffd54f; }
 .console__error { margin: 0; color: #ff8a80; }
+.console__refresh { display: flex; justify-content: flex-end; }
 .console__abort { display: flex; justify-content: flex-end; }
 .console__main { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .console__skip { display: flex; flex-direction: column; gap: 6px; align-items: stretch; margin-top: 8px; }

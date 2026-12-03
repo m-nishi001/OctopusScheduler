@@ -1,4 +1,5 @@
 import { computed, ref, onMounted, onUnmounted, shallowRef, markRaw } from "vue";
+import { useDataUpdated } from "@octopus/composables";
 import type { Component } from "vue";
 import { container } from "tsyringe";
 import { useRouter } from "vue-router";
@@ -68,7 +69,7 @@ export function useDrawOrchestrator() {
   /** 景品抽選BGM(開始から停止開始まで)。当選BGM(bgm.ts)と同じ `screen` チャンネルで鳴らす(同時には鳴らない)。 */
   const prizeLotteryBgm = useLotteryBgm("prizeLotteryBgms");
 
-  const { prizes, selectedPrize, preparedPrizes, updatePrizes, preparePrizes, buildPrizeItems, installPreparedPrizes, updateSelectedPrize, dispose: disposePrizeImages } =
+  const { prizes, setPrizes, selectedPrize, preparedPrizes, updatePrizes, preparePrizes, buildPrizeItems, installPreparedPrizes, updateSelectedPrize, dispose: disposePrizeImages } =
     usePrizeDrawState(prizeRepo);
 
   const members = ref<MemberDto[]>([]);
@@ -624,6 +625,32 @@ export function useDrawOrchestrator() {
     advance();
   };
   onMounted(init);
+
+  /**
+   * ホストのデータ最新化で景品・メンバー・画面設定が更新されたら、景品の一覧・名簿・設定の値だけを読み直す。
+   * 演出中の抽選・結果・確変の予定(kakuhenPlan)・ルーレット画像・先読み済みの抽選には一切触れない。
+   * 新しい一覧・設定は、次に読まれる時点(次の抽選の準備)から効く。読み直しに失敗したら今の内容のまま続ける。
+   */
+  const refreshLive = async () => {
+    if (disposed || !flow.ready) return;
+    try {
+      const [freshPrizes, freshMembers, mainSettings] = await Promise.all([
+        prizeRepo.getPrizes(),
+        memberRepo.getMembers(),
+        container.resolve(ScreenSettingsService).fetchScreenSetting("main", "main-screen-settings"),
+      ]);
+      if (disposed) return;
+      setPrizes(freshPrizes);
+      members.value = freshMembers;
+      ctx.memberStopSec = parseMemberStopSec(mainSettings);
+      ctx.prizeStopSec = parsePrizeStopSec(mainSettings);
+      participantStop = parseParticipantStop(mainSettings);
+      showPrizeName.value = parseShowPrizeName(mainSettings);
+    } catch (e) {
+      console.warn("[DrawOrchestrator] live refresh failed (keeping current data)", e);
+    }
+  };
+  useDataUpdated(["prizes", "screens", "members"], () => void refreshLive());
 
   // 画面を離れたら、キー操作の受付を止め、進行を止め、鳴らしているルーレットの BGM を止め、
   // 景品の画像のURLを破棄する（離れたあとに BGM が鳴り続けたり、URLが残ったりしないように）。
