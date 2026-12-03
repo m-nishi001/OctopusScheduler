@@ -33,7 +33,7 @@ import '../../../theme/jackpot-theme.css';
 import type { PrizeDto } from '@control/prize/dto/prize-dto';
 import type { AnimationItem, AnimationRef } from '../animation-types';
 import {
-    WINDOW_ROWS, advancePosition, buildReelLoop, computeSlotSize, cycleHeight, planStop, positionAtStop, renderedCount,
+    WINDOW_ROWS, adjacentSameNameCount, advancePosition, buildReelLoop, computeSlotSize, cycleHeight, planStop, positionAtStop, renderedCount,
     settleOffset, spinSpeed, stopSchedule, wrapPosition, DEFAULT_STOP_TOTAL_MS,
 } from './reel-model';
 import type { Rng, StopPlan } from './reel-model';
@@ -105,29 +105,55 @@ export default {
 
         // リールごとに別の並び(同じ名前が隣り合わない)。景品が変わったときと、回し始めるたびに組み直す。
         const loops = ref<AnimationItem[][]>(Array.from({ length: REEL_COUNT }, () => []));
-        const rebuildLoops = () => {
-            const list = idle.value ? idleSource.value : source.value;
-            loops.value = reels.value.map(() => buildReelLoop(list, props.rng));
-        };
-        // 待機から回し始めるとき、窓に見えている3マス(位置0)はそのままに、窓の外(これから流れてくる部分)だけ
-        // 当選景品を含む全景品の並びに入れ替える。見えている絵柄は回転開始の瞬間に変わらない。
-        const revealWinnerOutsideWindow = () => {
-            loops.value = loops.value.map((idleLoop) => {
-                const visible = idleLoop.slice(0, WINDOW_ROWS);
-                const rest = buildReelLoop(source.value, props.rng);
-                for (const v of visible) {
-                    const at = rest.findIndex((it) => it.id === v.id);
-                    if (at >= 0) rest.splice(at, 1);
+        // 待機中だけ、loops(見せる並び)とは別に「回し始めたときの本当の並び」を持つ。
+        let spinLoops: AnimationItem[][] | null = null;
+        // 待機のリール1本: 本当の並び(継ぎ目も含め同じ名前が隣り合わない)を、窓の3マスに当選景品が無い位置が先頭に来るよう回し、
+        // 窓の外の当選景品だけ別の景品に差し替えて見せる。回し始めには本当の並びに戻すので、窓の絵柄は変わらず、継ぎ目も崩れない。
+        const buildIdleReel = (): { shown: AnimationItem[]; real: AnimationItem[] } => {
+            const real = buildReelLoop(source.value, props.rng);
+            const n = real.length;
+            const offset = Math.min(n - 1, Math.floor(props.rng() * n));
+            let rotated: AnimationItem[] | null = null;
+            for (let t = 0; t < n && !rotated; t++) {
+                const at = (offset + t) % n;
+                const cand = [...real.slice(at), ...real.slice(0, at)];
+                // 窓に当選景品があれば、窓の外の別の景品と入れ替える(継ぎ目で同じ名前が隣り合わなくなる入れ替えだけ)
+                for (let k = 0; k < WINDOW_ROWS; k++) {
+                    if (!isHidden(cand[k])) continue;
+                    for (let j = WINDOW_ROWS; j < n; j++) {
+                        if (isHidden(cand[j])) continue;
+                        [cand[k], cand[j]] = [cand[j], cand[k]];
+                        if (adjacentSameNameCount(cand) === 0) break;
+                        [cand[k], cand[j]] = [cand[j], cand[k]];
+                    }
                 }
-                return [...visible, ...rest];
+                if (cand.slice(0, WINDOW_ROWS).every((it) => !isHidden(it)) && adjacentSameNameCount(cand) === 0) rotated = cand;
+            }
+            if (!rotated) return { shown: real, real }; // 隠せない(景品が1種類だけ等)ときは、そのまま出す
+            const subs = idleSource.value;
+            const shown = rotated.map((it, i) => {
+                if (i < WINDOW_ROWS || !isHidden(it)) return it;
+                const prev = rotated[i - 1].name;
+                const next = rotated[(i + 1) % n].name;
+                return subs.find((c) => c.name !== prev && c.name !== next) ?? subs[i % subs.length];
             });
+            return { shown, real: rotated };
+        };
+        const rebuildLoops = () => {
+            if (idle.value) {
+                const reelsBuilt = reels.value.map(() => buildIdleReel());
+                loops.value = reelsBuilt.map((r) => r.shown);
+                spinLoops = reelsBuilt.map((r) => r.real);
+            } else loops.value = reels.value.map(() => buildReelLoop(source.value, props.rng));
         };
         const refreshImages = (latest: ReadonlyArray<AnimationItem>) => {
             const byId = new Map(latest.map((it) => [it.id, it]));
-            loops.value = loops.value.map((loop) => loop.map((it) => {
+            const refresh = (list: AnimationItem[][]) => list.map((loop) => loop.map((it) => {
                 const next = byId.get(it.id);
                 return next && next.imageUrl !== it.imageUrl ? { ...it, imageUrl: next.imageUrl } : it;
             }));
+            loops.value = refresh(loops.value);
+            if (spinLoops) spinLoops = refresh(spinLoops);
         };
         // 同じ景品の並びが再び渡されただけ(確変の途中で親が同じ一覧を入れ直す)なら、回っている最中に並びを変えない。
         watch(
@@ -194,7 +220,8 @@ export default {
             if (unmounted) return;
             if (idle.value) {
                 idle.value = false;
-                revealWinnerOutsideWindow();
+                if (spinLoops) loops.value = spinLoops;
+                spinLoops = null;
             } else rebuildLoops();
             clearStopTimers();
             hit.value = false;
