@@ -58,7 +58,7 @@
                     <input type="number" v-model.number="prizeStopSec" class="admin-input"
                         :min="MIN_STOP_SEC" :max="MAX_STOP_SEC" step="0.5" data-testid="prize-stop-sec" />
                     <div class="hint">
-                        停止ボタンを押してから、最後の景品が止まるまでの長さ。スロット・ルーレット共通。確変の演出は変わりません。
+                        停止ボタンを押してから、最後の景品が止まるまでの長さ。スロット・ルーレット・確変共通。
                         {{ MIN_STOP_SEC }}〜{{ MAX_STOP_SEC }}秒(0.5秒刻み)、初期値は{{ DEFAULT_PRIZE_STOP_SEC }}秒です。
                     </div>
                 </div>

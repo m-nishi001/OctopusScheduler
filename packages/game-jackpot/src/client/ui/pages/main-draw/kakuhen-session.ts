@@ -41,7 +41,7 @@ export class KakuhenSession {
   readonly dummySpin: PrizeSpin = {
     prepare: () => this.prepareDummyRoulette(),
     winningBgm: () => this.dummy?.bgm1,
-    stopSec: () => KAKUHEN_TIMINGS.DUMMY_SPIN_DOWN_DURATION_MS / 1000,
+    stopSec: () => this.ctx.prizeStopSec,
     target: () => this.dummy?.id || null,
   };
 
@@ -49,7 +49,7 @@ export class KakuhenSession {
   readonly finalSpin: PrizeSpin = {
     prepare: () => this.sleep(KAKUHEN_TIMINGS.FINAL_DRAW_PRE_SPIN_BUFFER_MS),
     winningBgm: () => this.requireFinal().bgm2,
-    stopSec: () => KAKUHEN_TIMINGS.FINAL_SPIN_DOWN_DURATION_MS / 1000,
+    stopSec: () => this.ctx.prizeStopSec,
     target: () => this.finalTarget(),
     settled: () => this.restoreOriginalPrizes(this.requireFinal()),
   };
