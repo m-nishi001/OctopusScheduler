@@ -58,7 +58,7 @@ async function scene(answers: typeof winnerAnswers | [], settings: Record<string
   });
   await router.push("/quiz/q1/result");
   await router.isReady();
-  const wrapper = mount({ template: "<router-view />" }, { global: { plugins: [router], provide: { [SOUND_KEY as symbol]: new SoundSystem(new FakeSoundBackend()) } } });
+  const wrapper = mount({ template: "<router-view />" }, { global: { plugins: [router], stubs: { teleport: true }, provide: { [SOUND_KEY as symbol]: new SoundSystem(new FakeSoundBackend()) } } });
   await flushPromises();
   await tick(30_000);
   const publishedStep = () => readPublishedNextStep(admin.conn.state.roomState?.data, "quiz");
