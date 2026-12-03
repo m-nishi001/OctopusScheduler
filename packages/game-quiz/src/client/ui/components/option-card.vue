@@ -227,4 +227,34 @@ const onSelect = () => {
         width: 100%;
     }
 }
+
+/* 正解発表(large) x 画像あり: 上に画像、下に文字を縦に積む(重ねない)。4択出題画面には影響させない。 */
+.option-card--large .text-ribbon {
+    padding: clamp(12px, 2vmin, 28px) clamp(16px, 3vmin, 40px);
+}
+
+.option-card--large.option-card--with-image .image-wrapper {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    max-height: calc(100vh - 180px);
+}
+
+.option-card--large.option-card--with-image .option-image {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    height: auto;
+    object-fit: contain;
+}
+
+.option-card--large.option-card--with-image .text-ribbon {
+    position: static;
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: 45%;
+    background: rgba(0, 0, 0, 0.72);
+}
 </style>
