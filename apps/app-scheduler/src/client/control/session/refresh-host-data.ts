@@ -1,6 +1,6 @@
 import { DATA_CATEGORIES, type DataCategory } from "@octopus/session-hub";
 import { hostDataBus } from "@octopus/composables";
-import { prepareHostData, type PrepareResult } from "./prepare-host-data";
+import { prepareHostData, pullHostAssets, type PrepareResult } from "./prepare-host-data";
 
 /**
  * 実行中に届いた更新カテゴリを、待機中の集合へ併合する(純関数。元の集合は変えない)。
@@ -26,6 +26,9 @@ let pending: Pending | null = null;
 function run(categories: DataCategory[]): Promise<PrepareResult> {
   const p = (async () => {
     const result = await prepareHostData();
+    // 素材の先読み(prepareHostData 内)は待たない作りなので、素材の更新を画面へ通知する前に、一覧と中身の取り込みを待つ
+    // (待たないと、通知を受けた画面が古い一覧を読んでしまう)
+    if (result.ok && categories.includes("assets")) await pullHostAssets();
     if (result.ok) hostDataBus.emit("dataUpdated", categories);
     return result;
   })();
