@@ -7,7 +7,9 @@
       <div class="dialog-content jp-frame jp-pop-in">
         <p class="dialog-kicker jp-gold-text">WINNER</p>
         <div v-if="imageUrl" class="dialog-image-wrap">
-          <img :src="imageUrl" alt="winner" class="modal-image" />
+          <div class="dialog-image-frame" :style="{ '--img-ratio': String(imageRatio) }">
+            <img :src="imageUrl" alt="winner" class="modal-image" @load="onImageLoad" />
+          </div>
         </div>
         <h3 class="dialog-title" data-testid="member-winner-name">{{ title }}</h3>
         <div class="dialog-actions">
@@ -37,6 +39,18 @@ const emit = defineEmits<{
 }>();
 
 const nextBtn = ref<HTMLButtonElement | null>(null);
+
+// 画像の自然な縦横比(幅/高さ)。読み込み前・非表示時は 1
+const imageRatio = ref(1);
+const onImageLoad = (e: Event) => {
+  const img = e.target as HTMLImageElement;
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+    imageRatio.value = img.naturalWidth / img.naturalHeight;
+  }
+};
+watch(() => [props.visible, props.imageUrl], () => {
+  imageRatio.value = 1;
+});
 
 let releaseScroll: (() => void) | null = null;
 const unlockScroll = () => {
@@ -148,7 +162,7 @@ watch(() => props.visible, async (newVal) => {
   }
 }
 
-/* グローが切れないよう overflow: hidden は付けない */
+/* グローは枠(.dialog-image-frame)側に付けるため、ここに overflow: hidden は付けない */
 .dialog-image-wrap {
   flex: 1 1 0;
   width: 100%;
@@ -159,16 +173,21 @@ watch(() => props.visible, async (newVal) => {
   place-items: center;
 }
 
-.modal-image {
-  width: min(100cqw, 100cqh);
-  height: min(100cqw, 100cqh);
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
-  display: block;
+.dialog-image-frame {
+  width: min(100cqw, calc(100cqh * var(--img-ratio, 1)));
+  height: min(100cqh, calc(100cqw / var(--img-ratio, 1)));
   box-sizing: border-box;
-  border-radius: 50%;
+  border-radius: 16px;
   border: 5px solid var(--jp-gold);
   box-shadow: var(--jp-glow);
+  overflow: hidden;
+}
+
+.modal-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .dialog-actions {

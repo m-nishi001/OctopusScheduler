@@ -19,8 +19,36 @@ describe("member-winner-dialog", () => {
   it("タイトルと画像を表示する", () => {
     const w = mountDialog({ imageUrl: "blob:test-image" });
     expect(w.get("[data-testid=member-winner-name]").text()).toBe("山田 太郎");
-    const img = w.get(".dialog-image-wrap > img.modal-image");
+    const img = w.get(".dialog-image-wrap img.modal-image");
     expect(img.attributes("src")).toBe("blob:test-image");
+    expect(w.find(".dialog-image-frame > img.modal-image").exists()).toBe(true);
+  });
+
+  const loadImage = async (w: ReturnType<typeof mountDialog>, nw: number, nh: number) => {
+    const el = w.get("img.modal-image").element as HTMLImageElement;
+    Object.defineProperty(el, "naturalWidth", { value: nw, configurable: true });
+    Object.defineProperty(el, "naturalHeight", { value: nh, configurable: true });
+    await w.get("img.modal-image").trigger("load");
+  };
+  const ratioOf = (w: ReturnType<typeof mountDialog>) =>
+    (w.get(".dialog-image-frame").element as HTMLElement).style.getPropertyValue("--img-ratio");
+
+  it("画像の読み込みで --img-ratio が自然な縦横比になり、非表示でリセットされる", async () => {
+    const w = mountDialog({ imageUrl: "blob:a" });
+    expect(ratioOf(w)).toBe("1");
+    await loadImage(w, 800, 400);
+    expect(ratioOf(w)).toBe("2");
+    await w.setProps({ visible: false });
+    await w.setProps({ visible: true });
+    expect(ratioOf(w)).toBe("1");
+  });
+
+  it("imageUrl が変わると --img-ratio は 1 に戻る", async () => {
+    const w = mountDialog({ imageUrl: "blob:a" });
+    await loadImage(w, 800, 400);
+    expect(ratioOf(w)).toBe("2");
+    await w.setProps({ imageUrl: "blob:b" });
+    expect(ratioOf(w)).toBe("1");
   });
 
   it("imageUrl が空なら画像枠を出さず、タイトルと次へボタンは表示する", () => {
