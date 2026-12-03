@@ -33,7 +33,7 @@ import '../../../theme/jackpot-theme.css';
 import type { PrizeDto } from '@control/prize/dto/prize-dto';
 import type { AnimationItem, AnimationRef } from '../animation-types';
 import {
-    advancePosition, buildReelLoop, computeSlotSize, cycleHeight, planStop, positionAtStop, renderedCount,
+    WINDOW_ROWS, advancePosition, buildReelLoop, computeSlotSize, cycleHeight, planStop, positionAtStop, renderedCount,
     settleOffset, spinSpeed, stopSchedule, wrapPosition, DEFAULT_STOP_TOTAL_MS,
 } from './reel-model';
 import type { Rng, StopPlan } from './reel-model';
@@ -93,10 +93,34 @@ export default {
             return base.map((p) => ({ id: p.id, name: p.name, imageUrl: 'imageUrl' in p ? p.imageUrl : undefined }));
         });
 
+        // 回し始める前の待機画面(窓に見える3×3)には、当選景品を出さない(先に分かってしまうため)。
+        // 当選景品以外が1種類も無いとき(景品が1種類だけ等)は、空白にしないため全景品を出す。
+        const idle = ref(true);
+        const hiddenId = computed(() => props.selectedPrize?.id ?? null);
+        const isHidden = (it: AnimationItem) => hiddenId.value !== null && (it.id === hiddenId.value || it.originalPrizeId === hiddenId.value);
+        const idleSource = computed<ReadonlyArray<AnimationItem>>(() => {
+            const rest = source.value.filter((it) => !isHidden(it));
+            return rest.length > 0 ? rest : source.value;
+        });
+
         // リールごとに別の並び(同じ名前が隣り合わない)。景品が変わったときと、回し始めるたびに組み直す。
         const loops = ref<AnimationItem[][]>(Array.from({ length: REEL_COUNT }, () => []));
         const rebuildLoops = () => {
-            loops.value = reels.value.map(() => buildReelLoop(source.value, props.rng));
+            const list = idle.value ? idleSource.value : source.value;
+            loops.value = reels.value.map(() => buildReelLoop(list, props.rng));
+        };
+        // 待機から回し始めるとき、窓に見えている3マス(位置0)はそのままに、窓の外(これから流れてくる部分)だけ
+        // 当選景品を含む全景品の並びに入れ替える。見えている絵柄は回転開始の瞬間に変わらない。
+        const revealWinnerOutsideWindow = () => {
+            loops.value = loops.value.map((idleLoop) => {
+                const visible = idleLoop.slice(0, WINDOW_ROWS);
+                const rest = buildReelLoop(source.value, props.rng);
+                for (const v of visible) {
+                    const at = rest.findIndex((it) => it.id === v.id);
+                    if (at >= 0) rest.splice(at, 1);
+                }
+                return [...visible, ...rest];
+            });
         };
         const refreshImages = (latest: ReadonlyArray<AnimationItem>) => {
             const byId = new Map(latest.map((it) => [it.id, it]));
@@ -107,9 +131,11 @@ export default {
         };
         // 同じ景品の並びが再び渡されただけ(確変の途中で親が同じ一覧を入れ直す)なら、回っている最中に並びを変えない。
         watch(
-            source,
-            (now, before) => {
-                const same = before && now.length === before.length && now.every((it, i) => it.id === before[i].id);
+            [source, hiddenId],
+            ([now, nowHidden], old) => {
+                const before = old?.[0];
+                const hiddenChanged = idle.value && nowHidden !== old?.[1];
+                const same = !hiddenChanged && before && now.length === before.length && now.every((it, i) => it.id === before[i].id);
                 if (!same) rebuildLoops();
                 // 景品の並びが同じで、画像の URL だけ変わった(確変のあと、親が用意し直した一覧を入れ直した)ときは、
                 // 並びも止まる位置もそのままで、マスの画像だけ最新の URL にする(古い URL は破棄されていることがある)
@@ -166,7 +192,10 @@ export default {
 
         const startSpin = async () => {
             if (unmounted) return;
-            rebuildLoops();
+            if (idle.value) {
+                idle.value = false;
+                revealWinnerOutsideWindow();
+            } else rebuildLoops();
             clearStopTimers();
             hit.value = false;
             spinning.value = true;
@@ -180,7 +209,7 @@ export default {
         };
 
         const updatePrizes = (next: ReadonlyArray<AnimationItem>) => {
-            items.value = next.map(({ id, name, imageUrl }) => ({ id, name, imageUrl }));
+            items.value = next.map(({ id, name, imageUrl, originalPrizeId }) => ({ id, name, imageUrl, originalPrizeId }));
         };
         const getInternalItems = () => source.value;
 

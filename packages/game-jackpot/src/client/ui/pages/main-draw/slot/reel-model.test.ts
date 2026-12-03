@@ -71,6 +71,24 @@ describe("fillLoop", () => {
   });
 });
 
+describe("fillLoop の補充枠の偏り", () => {
+  it("rng を渡した buildReelLoop は、多く補充される名前が常に先頭項目にならない", () => {
+    const items = makeItems(["A", "B", "C"]); // 10枠 = 各1 + 補充7。補充が1つ多くなる名前を見る
+    const mostFilled = new Set<string>();
+    for (let seed = 1; seed <= 60; seed++) {
+      const loop = buildReelLoop(items, rngOf(seed));
+      const counts = ["A", "B", "C"].map((n) => loop.filter((i) => i.name === n).length);
+      mostFilled.add(["A", "B", "C"][counts.indexOf(Math.max(...counts))]);
+    }
+    expect(mostFilled.size).toBe(3);
+  });
+
+  it("rng 未指定は従来どおり先頭の名前から補充する", () => {
+    const loop = fillLoop(makeItems(["A", "B", "C"]));
+    expect(loop.filter((i) => i.name === "A")).toHaveLength(4);
+  });
+});
+
 describe("buildReelLoop(同じ名前が隣り合わない)", () => {
   const cases: Array<[string, string[]]> = [
     ["8種類(ルーレットと同じ用意済み)", ["a", "b", "c", "d", "e", "f", "g", "h"]],
