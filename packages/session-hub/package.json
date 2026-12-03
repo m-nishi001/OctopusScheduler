@@ -45,6 +45,7 @@
   },
   "scripts": {
     "lint": "eslint src",
+    "build": "tsc -b",
     "typecheck": "tsc -b",
     "test": "vitest",
     "test:coverage": "vitest run --coverage"
