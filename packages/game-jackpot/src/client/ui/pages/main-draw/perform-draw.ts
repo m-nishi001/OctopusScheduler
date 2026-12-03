@@ -4,6 +4,7 @@ import type { DrawPrizeResponse } from "@control/draw/dto/draw-prize-response";
 import type { DrawResultDto } from "@control/draw/dto/draw-result-dto";
 import type { PrizeDto } from "@control/prize/dto/prize-dto";
 import type { PrizeCounts } from "@model/draw/half-remaining";
+import { shuffleArray } from "./shuffle-array";
 import { DrawStateError } from "./draw-context";
 import type { DrawProgress } from "@control/draw/dto/draw-progress";
 import type { RouletteItem } from "./roulette/roulette-image-loader";
@@ -14,7 +15,7 @@ import type { RoulettePrizeDto } from "./roulette/roulette-prize-preparer";
  * 同じ景品が重複しても1枠ずつ見せたいので、ダミーは見た目用の一意なIDを付けた複製にする
  * (元の景品は originalPrizeId に残す)。
  */
-export function buildPrizesToPrepare(prizes: PrizeDto[], prizeRes: DrawPrizeResponse): RoulettePrizeDto[] {
+export function buildPrizesToPrepare(prizes: PrizeDto[], prizeRes: DrawPrizeResponse, rng: () => number = Math.random): RoulettePrizeDto[] {
   const shown: RoulettePrizeDto[] = [];
 
   const winner = prizes.find((p) => p.id === prizeRes.winnerPrizeId);
@@ -30,7 +31,8 @@ export function buildPrizesToPrepare(prizes: PrizeDto[], prizeRes: DrawPrizeResp
     if (p) shown.push({ ...p, id: `${p.id}#dup-${idx}`, originalPrizeId: p.id });
   });
 
-  return shown;
+  // 回転前から当選景品の位置が分からないよう、並びをランダムにする。
+  return shuffleArray(shown, rng);
 }
 
 export interface PerformDrawDeps {

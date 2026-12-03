@@ -16,6 +16,10 @@ export type UseRouletteOptions = {
   now?: () => number;
   emitDelayMs?: number;
   initialPrizes?: InternalRouletteItem[];
+  /** 初期の回転角(ラジアン)。未指定なら乱数で決める(回転前から当選位置が分からないように)。 */
+  initialRotation?: number;
+  /** 乱数(テスト用)。既定は Math.random。 */
+  rng?: () => number;
 };
 
 /** ルーレットの回転のアニメーション。フレームごとに加速 → 一定 → 減速して、指定した景品で止める。 */
@@ -35,7 +39,7 @@ export function useRouletteAnimator(
   const spinning = ref(false);
 
   let animationId: number | null = null;
-  let currentRotation = 0;
+  let currentRotation = opts?.initialRotation ?? (opts?.rng ?? Math.random)() * Math.PI * 2;
   let currentSpeedValue = 0;
 
   const raf = opts?.raf ?? globalThis.requestAnimationFrame.bind(globalThis);
@@ -95,7 +99,7 @@ export function useRouletteAnimator(
     currentRouletteItems: InternalRouletteItem[],
     sectorAngle: number,
     duration: number = 3,
-    occurrence: number = 1,
+    occurrence?: number,
     pattern: StopPattern = "normal"
   ): Promise<string | null> => {
     if (disposed) return null;
@@ -103,7 +107,7 @@ export function useRouletteAnimator(
       throw new Error("Duration must be positive");
     }
 
-    if (occurrence <= 0) {
+    if (occurrence !== undefined && occurrence <= 0) {
       throw new Error("occurrence must be >= 1");
     }
 
@@ -121,15 +125,24 @@ export function useRouletteAnimator(
     if (candidates.length === 0) {
       throw new Error("Target prize not found");
     }
-    let finalPrize = candidates.at(occurrence - 1) as
-      | InternalRouletteItem
-      | undefined;
-    // If requested occurrence doesn't exist, fallback to the last occurrence
-    if (!finalPrize) {
-      finalPrize = candidates[candidates.length - 1];
+    let chosenSectorIndex: number;
+    if (occurrence !== undefined) {
+      // 明示指定: 従来どおり、その番目の候補。無ければ最後の候補。
+      const finalPrize = candidates.at(occurrence - 1) ?? candidates[candidates.length - 1];
+      chosenSectorIndex = finalPrize.index;
+    } else {
+      // 省略: 盤面上の対象セクターすべて(drawWheel と同じ分割数)からランダムに1つ。
+      const totalSectors = Math.max(8, currentRouletteItems.length);
+      const sectorCandidates: number[] = [];
+      for (const item of candidates) {
+        for (let idx = item.index; idx < totalSectors; idx += currentRouletteItems.length) {
+          sectorCandidates.push(idx);
+        }
+      }
+      chosenSectorIndex = sectorCandidates[Math.floor((opts?.rng ?? Math.random)() * sectorCandidates.length)];
     }
 
-    const targetAngle = calculateTargetRotation(finalPrize.index, sectorAngle);
+    const targetAngle = calculateTargetRotation(chosenSectorIndex, sectorAngle);
 
     // If there's a pending stop from a previous call, resolve it now
     // because this new stop supersedes it.
@@ -223,6 +236,7 @@ export function useRouletteAnimator(
     get currentSpeed() {
       return currentSpeedValue;
     },
+    getRotation: () => currentRotation,
     get currentRotation() {
       return currentRotation;
     },

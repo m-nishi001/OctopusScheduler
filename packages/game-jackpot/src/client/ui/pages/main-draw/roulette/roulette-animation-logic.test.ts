@@ -14,6 +14,7 @@ vi.mock("./roulette-animator", () => {
     stopSpin: vi.fn(() => Promise.resolve("mock-result")),
     dispose: vi.fn(),
     spinning: { value: false },
+    getRotation: vi.fn(() => 0),
   } as any;
   return {
     useRouletteAnimator: (_opts: any, _drawCb: any) => animatorMock,
@@ -204,7 +205,7 @@ describe("useRouletteAnimation - full coverage", () => {
       expect.any(Array),
       expect.any(Number),
       3,
-      1
+      undefined
     );
     expect(result).toBe("p1");
 

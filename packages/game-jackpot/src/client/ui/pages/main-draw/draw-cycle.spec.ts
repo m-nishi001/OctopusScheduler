@@ -122,7 +122,7 @@ describe("サイクルを実際に進める(DrawFlowController と組み合わ�
     expect(ctx.prizeAnim.value.startSpin).toHaveBeenCalledTimes(1);
 
     await advance(); // 止めて、当選ダイアログを出す
-    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(6, "p1", 1); // 管理画面で決めた、止まるまでの秒数
+    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(6, "p1"); // 管理画面で決めた、止まるまでの秒数
     expect(ctx.showPrizeWinningDialog.value).toBe(true);
     expect(ctx.prizeLotteryBgm.stop).toHaveBeenCalledTimes(1); // 景品抽選BGMは停止開始で即止める
     expect(playWinningBgm).toHaveBeenCalledWith("win.mp3", 6, ctx); // 当選BGMは停止秒に合わせて消える
@@ -182,7 +182,7 @@ describe("景品抽選BGM(通常)", () => {
     const [start, , stop] = normalPrizeSteps(ctx);
     await expect(start.run()).resolves.toBeUndefined();
     await expect(stop.run()).resolves.toBeUndefined();
-    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(4, "p1", 1);
+    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(4, "p1");
   });
 });
 
@@ -198,7 +198,7 @@ describe("音が終わらなくても進行は止まらない(退行: 抽選BGM�
     const [start, , stop] = normalPrizeSteps(ctx);
     await start.run();
     await stop.run();
-    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(4, "p1", 1);
+    expect(ctx.prizeAnim.value.stopSpin).toHaveBeenCalledWith(4, "p1");
   });
 });
 

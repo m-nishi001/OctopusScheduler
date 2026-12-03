@@ -48,7 +48,7 @@ async function spinDown(ctx: DrawContext, spin: PrizeSpin, onDecelerate: (stopSe
   const sec = spin.stopSec();
   await onDecelerate(sec);
   throwIfCancelled(ctx.signal);
-  await ctx.prizeAnim.value?.stopSpin?.(sec, target, 1);
+  await ctx.prizeAnim.value?.stopSpin?.(sec, target);
   throwIfCancelled(ctx.signal);
   await spin.settled?.();
 }
