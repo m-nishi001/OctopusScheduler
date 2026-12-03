@@ -79,6 +79,13 @@ test("login: パスワードだけで token を得る", async (t) => {
   assert.deepEqual(rpcOf(f.seen[0]), { name: "accounts_login", args: { id: "admin", password: "pw" } });
 });
 
+test("login: ID かパスワードが違うときも status === 401 で reject する", async (t) => {
+  const uploader = load();
+  const f = fakeFetch(() => new Response(JSON.stringify({ status: "error", message: "Invalid id or password", retryable: false }), { status: 200 }));
+  t.after(f.restore);
+  await assert.rejects(uploader.login("https://app.example", "wrong"), (e) => e.status === 401 && /401/.test(e.message));
+});
+
 test("importCategories: 決まった順に取り込み、最後に通知を1回だけ送る", async (t) => {
   const uploader = load();
   const worker = await lib.startFakeWorker();

@@ -3,7 +3,7 @@ import type { DataCategory } from "@octopus/session-hub";
 import type { PrepareResult } from "./prepare-host-data";
 
 const prepare = vi.fn<() => Promise<PrepareResult>>();
-vi.mock("./prepare-host-data", () => ({ prepareHostData: () => prepare() }));
+vi.mock("./prepare-host-data", () => ({ prepareHostData: () => prepare(), pullHostAssets: async () => undefined }));
 
 import { hostDataBus } from "@octopus/composables";
 import { mergePendingCategories, refreshHostData } from "./refresh-host-data";

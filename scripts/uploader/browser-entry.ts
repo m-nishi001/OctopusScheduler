@@ -7,7 +7,7 @@ import { CATEGORIES } from "./file-discovery";
 import type { Category } from "./file-discovery";
 import { createRemotePorts, MAX_HASHES_PER_EXISTS } from "./ports";
 import { sniffImageMime } from "./browser-photo-stub";
-import { AuthError, createRemoteClient } from "./remote-client";
+import { AuthError, InvalidCredentialsError, createRemoteClient } from "./remote-client";
 
 const ADMIN_ID = "admin";
 const EXISTS_RPC: Record<string, string> = {
@@ -63,7 +63,7 @@ async function guard<T>(task: () => Promise<T>): Promise<T> {
   try {
     return await task();
   } catch (e) {
-    if (e instanceof AuthError) throw Object.assign(new Error(`401 ${e.message}`), { status: 401 });
+    if (e instanceof AuthError || e instanceof InvalidCredentialsError) throw Object.assign(new Error(`401 ${e.message}`), { status: 401 });
     throw e;
   }
 }

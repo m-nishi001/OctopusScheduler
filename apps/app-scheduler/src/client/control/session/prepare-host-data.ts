@@ -22,6 +22,15 @@ function prefetchMedia(): void {
   })();
 }
 
+/** 素材の一覧と中身を取り込み、終わるまで待つ(ライブ反映用。失敗は警告に残し、表示中の内容を維持する)。 */
+export async function pullHostAssets(): Promise<void> {
+  try {
+    await container.resolve(AssetRepository).pull();
+  } catch (error) {
+    console.warn("素材の最新化に失敗(表示中の内容を維持)", error);
+  }
+}
+
 let inFlight: Promise<PrepareResult> | null = null;
 
 /**
