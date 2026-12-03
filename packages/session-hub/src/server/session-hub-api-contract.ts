@@ -18,6 +18,8 @@ import type {
   SubmitAnswerArgs,
   SubmitAnswerResult,
   CloseSessionArgs,
+  NotifyDataUpdatedArgs,
+  NotifyDataUpdatedResult,
   CreateSessionArgs,
   CommitJackpotDrawArgs,
   EnsureJackpotPlanArgs,
@@ -51,6 +53,7 @@ export const SESSION_HUB_ENDPOINTS = [
   "createSession",
   "listSessions",
   "closeSession",
+  "notifyDataUpdated",
   "joinOperator",
   "setPortalSession",
   "joinPortal",
@@ -82,6 +85,8 @@ export interface SessionHubApi {
   createSession(args: CreateSessionArgs, options?: ApiCallOptions): Promise<SessionMeta>;
   listSessions(args?: undefined, options?: ApiCallOptions): Promise<SessionSummary[]>;
   closeSession(args: CloseSessionArgs, options?: ApiCallOptions): Promise<void>;
+  /** 管理データの更新を、進行中セッションのホスト/ミラー/管理画面へ通知する(管理者のみ。GAS では何もしない)。 */
+  notifyDataUpdated(args: NotifyDataUpdatedArgs, options?: ApiCallOptions): Promise<NotifyDataUpdatedResult>;
   joinOperator(args: JoinOperatorArgs, options?: ApiCallOptions): Promise<JoinResult>;
   /** 参加者ポータルの入口にするセッションを指定する(管理者のみ。同時に1つだけ)。 */
   setPortalSession(args: SetPortalSessionArgs, options?: ApiCallOptions): Promise<void>;

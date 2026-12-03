@@ -22,6 +22,8 @@ import type {
   SubmitAnswerArgs,
   SubmitAnswerResult,
   CloseSessionArgs,
+  NotifyDataUpdatedArgs,
+  NotifyDataUpdatedResult,
   CreateSessionArgs,
   IssueCommandArgs,
   IssueCommandResult,
@@ -42,6 +44,8 @@ export interface SessionHubBackend {
   createSession(args: CreateSessionArgs, ownerMemberId: string): Promise<SessionMeta>;
   listSessions(): Promise<SessionSummary[]>;
   closeSession(args: CloseSessionArgs): Promise<void>;
+  /** 管理データの更新を進行中セッションの host/mirror/admin へ通知する。GAS(KV)は push 手段が無いため何もしない。 */
+  notifyDataUpdated(args: NotifyDataUpdatedArgs): Promise<NotifyDataUpdatedResult>;
   joinOperator(args: JoinOperatorArgs, memberId: string): Promise<JoinResult>;
   setPortalSession(args: SetPortalSessionArgs): Promise<void>;
   /** ログイン済みの参加者がポータル公開中のセッションに入る。member は認証済みのメンバー。 */
@@ -66,6 +70,7 @@ export function createKvBackend(deps: ServiceDeps): SessionHubBackend {
     createSession: (args, owner) => service.createSession(deps, args, owner),
     listSessions: () => service.listSessions(deps),
     closeSession: (args) => service.closeSession(deps, args),
+    notifyDataUpdated: async () => ({ notified: 0 }),
     joinOperator: (args, memberId) => service.joinOperator(deps, args, memberId),
     setPortalSession: (args) => service.setPortalSession(deps, args),
     joinPortal: (args, member) => service.joinPortal(deps, args, member),

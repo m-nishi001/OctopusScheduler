@@ -38,6 +38,7 @@ export function createRoomApi(
       operator();
       await room.call("close", {});
     }),
+    notifyDataUpdated: () => Promise.reject(new Error("not supported in room api")),
     joinOperator: (args) => run("joinOperator", args, () => room.call("joinOperator", args, operator())),
     setPortalSession: () => Promise.reject(new Error("not supported in room api")),
     // Worker が認証済みのトークンから渡す memberId / 表示名を、本番と同じ経路で DO に渡す

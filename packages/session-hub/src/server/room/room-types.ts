@@ -43,6 +43,7 @@ export type RoomOp =
   | "poll"
   | "issueCommand"
   | "publishState"
+  | "notifyDataUpdated"
   | "openRound"
   | "closeRound"
   | "discardRound"

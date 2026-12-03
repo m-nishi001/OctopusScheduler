@@ -10,6 +10,7 @@
  */
 import type { HubErrorCode } from "./hub-error";
 import type { PollResult } from "./protocol";
+import type { DeviceRole } from "./session-types";
 
 export type ClientWsMessage =
   | {
@@ -30,7 +31,21 @@ export type ClientWsMessage =
   /** 回答ラウンドへの回答(参加者)。応答は `answered` / `rejected`。 */
   | { t: "answer"; requestId: string; key: string; no: number };
 
+/** 管理データのカテゴリ。更新通知(dataUpdated)でどの種類が変わったかを伝える。 */
+export const DATA_CATEGORIES = ["assets", "events", "members", "prizes", "screens", "quizzes"] as const;
+export type DataCategory = (typeof DATA_CATEGORIES)[number];
+
+export function isDataCategory(v: unknown): v is DataCategory {
+  return typeof v === "string" && (DATA_CATEGORIES as readonly string[]).includes(v);
+}
+
+/** 更新通知を受け取る役割。参加者(client)には送らない。 */
+export function receivesDataUpdated(role: DeviceRole): boolean {
+  return role === "host" || role === "mirror" || role === "admin";
+}
+
 export type ServerWsMessage =
+  | { t: "dataUpdated"; categories: DataCategory[]; at: number }
   | { t: "update"; result: PollResult }
   | { t: "error"; code: HubErrorCode | null; message: string }
   | { t: "issued"; requestId: string; seq: number; duplicate: boolean }

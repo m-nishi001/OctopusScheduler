@@ -11,11 +11,15 @@ import type { SessionHubBackend } from "@octopus/session-hub/backend";
 import { createKvBackend } from "@octopus/session-hub/backend";
 import type { ServiceDeps, SessionHome } from "@octopus/session-hub/engine";
 import { sessionService } from "@octopus/session-hub/engine";
+import { isDataCategory } from "@octopus/session-hub/shared";
 import { currentEnv } from "./request-context";
 
 export interface SessionRoomNamespaceEnv {
   SESSION_ROOM: DurableObjectNamespace;
 }
+
+/** 更新通知で一度に叩く部屋の上限(進行中のセッションは通常数件)。 */
+const NOTIFY_MAX_ROOMS = 30;
 
 async function callRoom(sessionId: string, op: RoomOp, args: unknown, memberId?: string): Promise<unknown> {
   if (!sessionId || typeof sessionId !== "string") throw new DomainError("[INVALID_ARGUMENT] sessionId が必要です");
@@ -49,6 +53,16 @@ export function createDoBackend(kvDeps: () => ServiceDeps): SessionHubBackend {
     createSession: (args, ownerMemberId) => kv().createSession(args, ownerMemberId),
     listSessions: () => kv().listSessions(),
     closeSession: (args) => kv().closeSession(args),
+    notifyDataUpdated: async (args) => {
+      const categories = args?.categories;
+      if (!Array.isArray(categories) || categories.length === 0 || !categories.every(isDataCategory)) {
+        throw new DomainError("[INVALID_ARGUMENT] categories が不正です");
+      }
+      // 一覧は期限切れを除いて返る。終了済みには送らず、同時に叩く部屋は上限で抑える
+      const targets = (await kv().listSessions()).filter((s) => s.status !== "closed").slice(0, NOTIFY_MAX_ROOMS);
+      const results = await Promise.allSettled(targets.map((s) => callRoom(s.id, "notifyDataUpdated", { categories })));
+      return { notified: results.filter((r) => r.status === "fulfilled").length };
+    },
     joinOperator: (args, memberId) => callRoom(args.sessionId, "joinOperator", args, memberId) as ReturnType<SessionHubBackend["joinOperator"]>,
     // 公開の指定は一覧のインデックスだけを書き換える(Durable Object は触らない)
     setPortalSession: (args) => kv().setPortalSession(args),
