@@ -35,6 +35,7 @@ export type ClientWsMessage =
 export const DATA_CATEGORIES = ["assets", "events", "members", "prizes", "screens", "quizzes"] as const;
 export type DataCategory = (typeof DATA_CATEGORIES)[number];
 
+/** 値が管理データのカテゴリ名かを判定する型ガード。 */
 export function isDataCategory(v: unknown): v is DataCategory {
   return typeof v === "string" && (DATA_CATEGORIES as readonly string[]).includes(v);
 }
