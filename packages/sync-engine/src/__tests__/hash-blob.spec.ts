@@ -35,4 +35,10 @@ describe("hashBlob", () => {
       globalThis.FileReader = original;
     }
   });
+
+  it("knownHash を持つ(中身のない)Blob は、読まずにそのハッシュを返す", async () => {
+    const stub = Object.assign(new Blob([]), { knownHash: "cd".repeat(16) });
+    expect(await hashBlob(stub)).toBe("cd".repeat(16));
+    expect(await hashBlob(new Blob([]))).not.toBe("cd".repeat(16));
+  });
 });
