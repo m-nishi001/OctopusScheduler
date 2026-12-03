@@ -11,6 +11,7 @@
  *   - 状態公開は最新のものだけ送る(連続更新を間引く)
  */
 import type { SessionHubApi } from "../../server/session-hub-api-contract";
+import type { DataCategory } from "../../shared/ws-protocol";
 import { parseHubErrorCode } from "../../shared/hub-error";
 import type { HubErrorCode } from "../../shared/hub-error";
 import type {
@@ -133,6 +134,7 @@ export class SessionConnection implements TransportSource {
     skippedCommands: 0,
   };
   private listeners = new Set<(state: ConnectionState) => void>();
+  private dataUpdatedListeners = new Set<(categories: DataCategory[]) => void>();
   private commandHandler: ((command: Command) => void | Promise<void>) | null = null;
 
   private updateChain: Promise<void> = Promise.resolve();
@@ -179,6 +181,23 @@ export class SessionConnection implements TransportSource {
   subscribe(listener: (state: ConnectionState) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** サーバーの「データが更新された」通知(WebSocket)を購読する。戻り値は購読解除の関数。 */
+  subscribeDataUpdated(listener: (categories: DataCategory[]) => void): () => void {
+    this.dataUpdatedListeners.add(listener);
+    return () => this.dataUpdatedListeners.delete(listener);
+  }
+
+  /** TransportSource: 更新通知を購読者へ流す。1つの購読者の例外は他へ影響させない。 */
+  onDataUpdated(categories: DataCategory[]): void {
+    for (const l of [...this.dataUpdatedListeners]) {
+      try {
+        l(categories);
+      } catch (error) {
+        console.warn("dataUpdated の購読者で例外", error);
+      }
+    }
   }
 
   /** ホスト端末: コマンドの適用処理を登録する。seq 順に1件ずつ、完了を待って呼ばれる。 */
@@ -309,6 +328,7 @@ export class SessionConnection implements TransportSource {
     this.cancelPublishRetry();
     this.opts.transport.stop();
     this.listeners.clear();
+    this.dataUpdatedListeners.clear();
   }
 
   setVisible(visible: boolean): void {

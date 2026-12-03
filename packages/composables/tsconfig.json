@@ -22,7 +22,7 @@
     "declarationDir": "dist/types",
     "outDir": "dist"
   },
-  "references": [{ "path": "../client-common" }],
+  "references": [{ "path": "../client-common" }, { "path": "../session-hub" }],
   "include": ["src/**/*"],
   "exclude": ["vite.config.ts", "vite.config.js", "node_modules", "dist"]
 }

@@ -49,11 +49,17 @@ export function usePrizeDrawState(source: BlobSource) {
     await preparePrizes(newPrizes);
   };
 
+  /** 景品の一覧だけを差し替える(演出中のルーレット画像・選ばれた景品には触れない)。次の抽選から新しい一覧で引く。 */
+  const setPrizes = (newPrizes: PrizeDto[]) => {
+    prizes.value = newPrizes;
+  };
+
   const updateSelectedPrize = (newSelected: PrizeDto | null) => {
     selectedPrize.value = newSelected;
   };
 
   return {
+    setPrizes,
     prizes: computed(() => prizes.value),
     selectedPrize: computed(() => selectedPrize.value),
     preparedPrizes: computed(() => preparedPrizes.value),

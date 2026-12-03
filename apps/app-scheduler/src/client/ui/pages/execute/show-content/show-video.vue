@@ -8,6 +8,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { container } from 'tsyringe';
+import { useDataUpdated } from '@octopus/composables';
 import { AssetSource } from '../../../../control/media/asset-source';
 import { VideoOutput } from '../../../../control/media/video-output';
 
@@ -23,17 +24,25 @@ const videoEl = ref<HTMLVideoElement | null>(null);
 // 動画の要素を、スクリーンの窓口(`VideoOutput`)に渡す。消す・切り替えるときの音のフェードは、窓口が行う
 watch(videoEl, (el) => (el ? output.attach(el) : output.detach()));
 
+/** 今流している動画の識別(素材 ID・大きさ・種類)。最新化で読み直しても、これが同じなら再生を作り直さない。 */
+let loadedKey = '';
+
 function release() {
     if (videoUrl.value) URL.revokeObjectURL(videoUrl.value);
     videoUrl.value = '';
+    loadedKey = '';
 }
 
 async function load() {
-    release();
     const id = route.params.id as string;
-    if (!id) return;
+    if (!id) return release();
     try {
-        videoUrl.value = URL.createObjectURL(await source.ensure(id));
+        const blob = await source.ensure(id);
+        const key = `${id}:${blob.size}:${blob.type}`;
+        if (key === loadedKey) return; // 中身が変わっていない: 再生を続ける
+        release();
+        videoUrl.value = URL.createObjectURL(blob);
+        loadedKey = key;
     } catch (e) {
         console.error('Failed to load video asset', e);
     }
@@ -43,6 +52,8 @@ onMounted(() => {
     void load();
     watch(() => route.fullPath, () => void load());
 });
+// 素材が最新化されたら読み直す(動画が変わったときだけ差し替える)
+useDataUpdated(['assets'], () => void load());
 onUnmounted(() => {
     output.detach();
     release();

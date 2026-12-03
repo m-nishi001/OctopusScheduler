@@ -10,6 +10,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { container } from 'tsyringe';
+import { useDataUpdated } from '@octopus/composables';
 import { AssetRepository } from '../../../../model/asset/asset-repository';
 import { parseScreenSpec } from '../../../../model/media/screen-spec';
 import { AssetSource } from '../../../../control/media/asset-source';
@@ -62,6 +63,8 @@ onMounted(() => {
     start();
     watch(() => route.fullPath, start);
 });
+// 素材が最新化されたら、最新の並び・画像で始め直す(古い画像の URL は start() の release で解放する)
+useDataUpdated(['assets'], start);
 onUnmounted(release);
 </script>
 

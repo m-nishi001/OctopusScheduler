@@ -47,6 +47,21 @@ describe("session-console-view", () => {
     expect(wrapper.find('[data-testid="start-panel"]').exists()).toBe(true);
   });
 
+  it("更新通知を受けたらトーストで知らせ、［ホストを最新化］で session.refreshData を送る", async () => {
+    const meta = await env.repo.create({ name: "x" });
+    const { agent, device: hostDevice } = registerHostAgent(env);
+    const seen: string[] = [];
+    agent.router.register("session", (c) => void seen.push(c.type), null);
+    await hostDevice.conn.joinOperator({ sessionId: meta.id, role: "host", label: "PC" });
+    const { wrapper, device } = await mountConsole(meta.id);
+    device.conn.onDataUpdated(["assets"]);
+    await settle();
+    expect(toasts.value.some((t) => t.message === "最新データを受信しました")).toBe(true);
+    await button(wrapper, "ホストを最新化").trigger("click");
+    await settle(5000);
+    expect(seen).toEqual(["refreshData"]);
+  });
+
   it("管理端末として入室し、セッション名・接続状態を表示する(参加コードは出さない)", async () => {
     const meta = await env.repo.create({ name: "夏祭り" });
     const { wrapper, device } = await mountConsole(meta.id);

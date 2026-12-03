@@ -342,6 +342,9 @@ export class WebSocketTransport implements SessionTransport {
           () => undefined
         );
         break;
+      case "dataUpdated":
+        source.onDataUpdated?.(msg.categories);
+        break;
       case "issued": {
         const p = this.pending.get(msg.requestId);
         if (p) {

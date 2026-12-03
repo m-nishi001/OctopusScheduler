@@ -20,6 +20,7 @@ import { registerMediaSyncPublisher } from "../media/media-sync-publisher";
 import { registerPlaybackPublisher } from "../media/playback-publisher";
 import { registerAudioVolumeSync } from "../media/audio-volume-sync";
 import { prepareHostData } from "./prepare-host-data";
+import { refreshHostData } from "./refresh-host-data";
 import { buildSessionSlice } from "@model/session/host-ready";
 
 /** 管理端末の `session.navigate` で受け取るペイロード。 */
@@ -69,6 +70,7 @@ function defaultDeps(): HostAgentSetupDeps {
  *   - 鳴っている曲を、状態 `playback` として公開する(曲が変わったときと、ホストとして入室したとき)
  *   - 公開された音量(状態 `audio`)を、音の中心に反映する
  *   - 画面遷移のたびに、いまの画面(`session.path`)を状態として公開する
+ *   - サーバーの更新通知(`dataUpdated`)と管理端末の `session.refreshData` で、ホストのデータを取り込み直す(`refreshHostData`)
  *   - 副ホスト(読み取り専用のミラー)は、公開された画面に合わせて移る(`registerMirrorFollow`)。書き込みは HostAgent が止める
  */
 export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaultDeps()): HostAgent {
@@ -90,6 +92,9 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
     }
   };
   agent.setReturnPathSource(() => deps.eventReturn.take());
+
+  // サーバーの「データが更新された」通知(WebSocket)で、該当カテゴリを取り込み直す(主ホスト・副ホストとも)
+  agent.connection.subscribeDataUpdated((categories) => void refreshHostData(categories));
 
   // 副ホストの画面を主ホストに合わせる(副ホストでない間は何もしない)
   registerMirrorFollow(agent, router);
@@ -119,6 +124,11 @@ export function setupHostAgent(router: Router, deps: HostAgentSetupDeps = defaul
   });
 
   agent.router.register("session", async (command) => {
+    if (command.type === "refreshData") {
+      // 管理端末の［ホストを最新化］。全カテゴリを取り込み直す(主ホスト・副ホストとも)
+      await refreshHostData();
+      return;
+    }
     if (command.type !== "navigate") return;
     const path = (command.payload as NavigatePayload | null)?.path;
     if (!isAllowedHostPath(path)) return;

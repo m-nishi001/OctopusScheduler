@@ -49,6 +49,7 @@ import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { useMirrorData } from '@octopus/session-hub';
 import { useRoute, useRouter } from 'vue-router';
 import { container } from 'tsyringe';
+import { useQuizLiveRefresh } from '../../composables/use-quiz-live-refresh';
 import { useQuizSound } from '../../composables/use-quiz-sound';
 import type { QuizDto } from '../../../control/dto/quiz-dto';
 import { StartQuizUseCase } from '../../../control/use-cases/start-quiz-use-case';
@@ -71,6 +72,8 @@ const quizId = route.params.id as string;
 const session = useQuizSession();
 
 const quiz = ref<QuizDto | null>(null);
+// ホストのデータ最新化でクイズが更新されたら、表示中の内容だけを差し替える(受付・BGM・進行は触らない)
+useQuizLiveRefresh(quiz, quizId);
 const questionSize = computed(() => questionSizeOf(quiz.value?.question ?? ''));
 // 選択肢の画像の表示用URL。同じ画像には同じURLを使い回し、画面を離れたら破棄する。
 const imageUrls = useObjectUrlStore();
