@@ -60,9 +60,9 @@ describe("usableKakuhenTimings（景品の数に収める）", () => {
 describe("PrizeReservationService.calculateKakuhenTimings（計画に従う）", () => {
   const service = new PrizeReservationService(new MockRandom([0]) as never);
 
-  it("計画を渡さなければ、おまかせ（乱数で選んだ2回。乱数が常に0なら最初の2回）", () => {
-    expect(service.calculateKakuhenTimings(10)).toEqual([1, 2]);
-    expect(service.calculateKakuhenTimings(10, AUTO_KAKUHEN_PLAN)).toEqual([1, 2]);
+  it("計画を渡さなければ、おまかせ（区間ごとに選んだ2回。乱数が常に0なら各区間の先頭）", () => {
+    expect(service.calculateKakuhenTimings(10)).toEqual([2, 6]);
+    expect(service.calculateKakuhenTimings(10, AUTO_KAKUHEN_PLAN)).toEqual([2, 6]);
   });
 
   it("none なら確変の回は無い", () => {

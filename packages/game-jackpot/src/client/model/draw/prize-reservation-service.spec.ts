@@ -19,25 +19,60 @@ describe("PrizeReservationService", () => {
     }
   });
 
-  it("calculateKakuhenTimings in auto mode places turns according to the random values", () => {
-    const run = (values: number[]) => new PrizeReservationService(new MockRandom(values) as any).calculateKakuhenTimings(10);
-    expect(run([0])).toEqual([1, 2]); // 最初の回にも置ける
-    expect(run([0.999999, 0])).toEqual([2, 10]); // 最後の回にも置ける
-    expect(run([0.25, 0.75])).toEqual([3, 8]); // 離れた回にも置ける
+  it("calculateKakuhenTimings in auto mode places one turn per section according to the random values", () => {
+    const run = (values: number[], total = 10, count = 2) => new PrizeReservationService(new MockRandom(values) as any).calculateKakuhenTimings(total, undefined, count);
+    expect(run([0])).toEqual([2, 6]);
+    expect(run([0.999999])).toEqual([5, 10]);
+    expect(run([0.5])).toEqual([4, 8]);
+    expect(run([0], 2, 1)).toEqual([2]);
+    expect(run([0], 4, 2)).toEqual([2, 4]);
   });
 
-  /** 乱数の並びをすべて試すと、どの回の組も同じ回数だけ出る（偏りがない）。 */
-  it("calculateKakuhenTimings in auto mode picks every combination equally often", () => {
-    const seen = new Map<string, number>();
-    for (let a = 0; a < 5; a++) {
-      for (let b = 0; b < 4; b++) {
-        const s = new PrizeReservationService(new MockRandom([(a + 0.5) / 5, (b + 0.5) / 4]) as any);
-        const key = s.calculateKakuhenTimings(5).join(",");
-        seen.set(key, (seen.get(key) ?? 0) + 1);
+  it("calculateKakuhenTimings in auto mode excludes the first turn unless every turn is kakuhen", () => {
+    for (const values of [[0], [0.999999], [0.5], [0.13, 0.87, 0.41, 0.66, 0.02]]) {
+      const s = new PrizeReservationService(new MockRandom(values) as any);
+      for (let total = 1; total <= 20; total++) {
+        for (let count = 1; count <= total; count++) {
+          const turns = s.calculateKakuhenTimings(total, undefined, count);
+          if (count === total) expect(turns).toEqual(Array.from({ length: total }, (_, i) => i + 1));
+          else expect(turns, `${total}件の${count}回`).not.toContain(1);
+        }
       }
     }
-    expect(seen.size).toBe(10);
-    expect([...seen.values()].every((n) => n === 2)).toBe(true);
+  });
+
+  it("calculateKakuhenTimings in auto mode avoids consecutive turns when possible", () => {
+    let seed = 12345;
+    const pseudo = Array.from({ length: 100 }, () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648));
+    for (const values of [[0], [0.999999], [0.5], pseudo]) {
+      const s = new PrizeReservationService(new MockRandom(values) as any);
+      for (let total = 2; total <= 30; total++) {
+        for (let count = 1; count <= Math.ceil((total - 1) / 2) && count < total; count++) {
+          const turns = s.calculateKakuhenTimings(total, undefined, count);
+          for (let i = 1; i < turns.length; i++) expect(turns[i] - turns[i - 1], `${total}件の${count}回 ${turns}`).toBeGreaterThanOrEqual(2);
+        }
+      }
+    }
+  });
+
+  it("calculateKakuhenTimings in auto mode spreads turns over sections", () => {
+    for (const values of [[0], [0.999999], [0.5], [0.3, 0.9, 0.1]]) {
+      const turns = new PrizeReservationService(new MockRandom(values) as any).calculateKakuhenTimings(10, undefined, 3);
+      expect(turns[0]).toBeGreaterThanOrEqual(2);
+      expect(turns[0]).toBeLessThanOrEqual(4);
+      expect(turns[1]).toBeGreaterThanOrEqual(5);
+      expect(turns[1]).toBeLessThanOrEqual(7);
+      expect(turns[2]).toBeGreaterThanOrEqual(8);
+      expect(turns[2]).toBeLessThanOrEqual(10);
+    }
+  });
+
+  it("calculateKakuhenTimings in auto mode still returns distinct sorted turns when consecutive turns are unavoidable", () => {
+    for (const values of [[0], [0.999999], [0.5]]) {
+      const s = new PrizeReservationService(new MockRandom(values) as any);
+      expect(s.calculateKakuhenTimings(3, undefined, 2)).toEqual([2, 3]);
+      expect(s.calculateKakuhenTimings(5, undefined, 4)).toEqual([2, 3, 4, 5]);
+    }
   });
 
   it("calculateKakuhenTimings in fixed mode uses the given turns (in range) and ignores the count", () => {
